@@ -782,7 +782,7 @@ def import_sft_pairs_file(
     seen_pairs: set[tuple[str, str]] = set()
     skipped_count = 0
     try:
-        with target.open("r", encoding="utf-8", errors="strict", newline="") as handle:
+        with target.open("r", encoding="utf-8-sig", errors="strict", newline="") as handle:
             if suffix == ".jsonl":
                 for raw_line in handle:
                     line = raw_line.strip()
@@ -804,7 +804,7 @@ def import_sft_pairs_file(
                     seen_pairs.add(pair)
                     pairs.append(pair)
             else:
-                reader = csv.DictReader(handle, delimiter="\t" if suffix == ".tsv" else ",")
+                reader = csv.DictReader(handle, delimiter="\t" if suffix == ".tsv" else ",", strict=True)
                 for row in reader:
                     if len(pairs) + skipped_count >= _MAX_SFT_IMPORT_ROWS:
                         raise StudioError("DF616", "SFT source file exceeds maximum row limit")

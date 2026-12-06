@@ -253,3 +253,90 @@ def test_windows_none_pin_handle_omits_dir_fd_kwargs(monkeypatch, tmp_path: Path
     )
     assert mlx_report["valid_count"] == 1
     assert Path(mlx_report["path"]).is_file()
+
+
+def test_import_sft_jsonl_handles_utf8_bom_crlf_whitespace_and_skips_incomplete_rows(tmp_path: Path) -> None:
+    source = tmp_path / "bom_crlf.jsonl"
+    payload = (
+        "\ufeff"
+        '{"input": "Hello", "output": "Xin chào"}\r\n'
+        "   \r\n"
+        '{"input": "Missing output"}\r\n'
+        '["not", "a", "mapping"]\r\n'
+        '{"input": "Hello", "output": "Xin chào"}\r\n'
+        '{"prompt": "Goodbye", "response": "Tạm biệt"}\r\n'
+        "\r\n"
+    )
+    source.write_bytes(payload.encode("utf-8"))
+
+    workspace = tmp_path / "ws_jsonl"
+    report = import_sft_pairs_file(workspace, source)
+    assert report["source_format"] == "jsonl"
+    assert report["record_count"] == 2
+    assert report["skipped_count"] == 3
+
+
+def test_import_sft_csv_handles_utf8_bom_crlf_quoted_fields_and_missing_columns(tmp_path: Path) -> None:
+    source = tmp_path / "bom_crlf.csv"
+    payload = (
+        "\ufeff"
+        "input,output\r\n"
+        '"Hello, ""world""",Xin chào\r\n'
+        "   ,   \r\n"
+        "Only input,\r\n"
+        "Line1,Line2\r\n"
+        "\r\n"
+    )
+    source.write_bytes(payload.encode("utf-8"))
+
+    workspace = tmp_path / "ws_csv"
+    report = import_sft_pairs_file(workspace, source)
+    assert report["source_format"] == "csv"
+    assert report["record_count"] == 2
+    assert report["skipped_count"] == 2
+
+
+def test_import_sft_tsv_handles_utf8_bom_crlf_and_empty_rows(tmp_path: Path) -> None:
+    source = tmp_path / "bom_crlf.tsv"
+    payload = (
+        "\ufeff"
+        "question\tanswer\r\n"
+        "What is 2+2?\t4\r\n"
+        "\t\r\n"
+        "Missing answer\t\r\n"
+        "Capital of Japan?\tTokyo\r\n"
+    )
+    source.write_bytes(payload.encode("utf-8"))
+
+    workspace = tmp_path / "ws_tsv"
+    report = import_sft_pairs_file(workspace, source)
+    assert report["source_format"] == "tsv"
+    assert report["record_count"] == 2
+    assert report["skipped_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("filename", "raw_bytes"),
+    [
+        ("broken.jsonl", b'{"input": "ok", "output": "yes"}\n{not valid json\n'),
+        ("invalid_utf8.jsonl", b'\xff\xfe{"input":"a","output":"b"}\n'),
+        ("broken_quote.csv", b'input,output\r\n"unclosed quote,yes\r\n'),
+        ("malformed_quote.csv", b'input,output\r\n"bad"quote,yes\r\n'),
+    ],
+)
+def test_import_sft_rejects_malformed_jsonl_and_csv_files(
+    tmp_path: Path, filename: str, raw_bytes: bytes
+) -> None:
+    source = tmp_path / filename
+    source.write_bytes(raw_bytes)
+    with pytest.raises(StudioError) as exc_info:
+        import_sft_pairs_file(tmp_path / "ws_bad", source)
+    assert exc_info.value.code == "DF617"
+
+
+def test_import_sft_csv_skips_null_byte_rows_and_errors_when_no_valid_pairs(tmp_path: Path) -> None:
+    source = tmp_path / "null_only.csv"
+    source.write_bytes(b"input,output\r\nhello,wor\x00ld\r\n")
+    with pytest.raises(StudioError) as exc_info:
+        import_sft_pairs_file(tmp_path / "ws_null", source)
+    assert exc_info.value.code in {"DF617", "DF812"}
