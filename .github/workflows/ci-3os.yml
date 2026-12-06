@@ -88,7 +88,7 @@ jobs:
         with:
           python-version: "3.12.14"
 
-      - name: Run Python tests (desktop, plugins, studio) & native OS security probes
+      - name: Run Python tests (desktop, plugins, studio, subtitles) & native OS security probes
         shell: bash
         run: |
           set -euo pipefail
@@ -100,7 +100,7 @@ jobs:
           else
             PY=".venv/Scripts/python.exe"
           fi
-          "$PY" -m pytest -q -m "not integration" tests/desktop tests/plugins tests/studio
+          "$PY" -m pytest -q -m "not integration" tests/desktop tests/plugins tests/studio tests/subtitles
           if [ "$(uname -s)" = "Linux" ]; then
             "$PY" -m pytest -rs -v tests/studio/test_security_week1.py -k "test_live_linux_landlock_enforces_workspace_write_isolation"
           elif [ "$(uname -s)" = "Darwin" ]; then
