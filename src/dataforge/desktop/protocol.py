@@ -73,11 +73,15 @@ _REQUEST_METHODS = frozenset(
         "studio.eval.run_rubric",
         "studio.eval.results.list",
         "studio.recipes.list",
+        "studio.estimate_vram",
+        "studio.export_training_preset",
+        "studio.import_training_preset",
         "studio.bundles.list",
         "studio.bundles.get",
         "studio.bundles.register_asset",
         "studio.bundles.build",
         "studio.vlm.finetune.launch",
+        "studio.whisper.finetune.launch",
         "studio.finetune.launch",
         "studio.steering.extract",
         "studio.steering.compare",
@@ -164,11 +168,15 @@ _PAYLOAD_KEYS = {
     "studio.eval.run_rubric": frozenset({"workspace", "rubric"}),
     "studio.eval.results.list": frozenset({"workspace"}),
     "studio.recipes.list": frozenset({"workspace"}),
+    "studio.estimate_vram": frozenset({"base_model"}),
+    "studio.export_training_preset": frozenset(),
+    "studio.import_training_preset": frozenset({"preset_json"}),
     "studio.bundles.list": frozenset({"workspace"}),
     "studio.bundles.get": frozenset({"workspace", "bundle_id"}),
     "studio.bundles.register_asset": frozenset({"workspace", "source_path", "media_type"}),
     "studio.bundles.build": frozenset({"workspace", "modality", "samples"}),
     "studio.vlm.finetune.launch": frozenset({"workspace", "bundle_id", "base_model"}),
+    "studio.whisper.finetune.launch": frozenset({"workspace", "bundle_id", "base_model"}),
     "studio.finetune.launch": frozenset(
         {
             "workspace",
@@ -245,10 +253,11 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
             "vaccine_vector_id",
             "lisa_layers",
             "scratchpad_code",
+            "pro_config",
         }
     ) | _FINETUNE_PHASE_ONE_KEYS,
     "studio.local.probe": frozenset({"python_executable"}),
-    "studio.finetune.launch": frozenset({"lisa_layers"}) | _FINETUNE_PHASE_ONE_KEYS,
+    "studio.finetune.launch": frozenset({"lisa_layers", "pro_config"}) | _FINETUNE_PHASE_ONE_KEYS,
     "studio.pairs.export_preference": frozenset({"trait", "output_name"}),
     "studio.eval.diff_runs": frozenset({"metrics"}),
     "studio.eval.run_rubric": frozenset({
@@ -256,6 +265,13 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     }),
     "studio.eval.results.list": frozenset({"limit", "run_id"}),
     "studio.recipes.list": frozenset(),
+    "studio.estimate_vram": frozenset({
+        "target_family", "batch_size", "max_seq_length", "lora_r", "quantization_mode",
+        "gradient_checkpointing", "available_vram_gb", "pro_config", "max_pixels", "known_model_params_b",
+    }),
+    "studio.export_training_preset": frozenset({
+        "pro_config", "name", "target_family", "notes", "hyperparameters",
+    }),
     "studio.bundles.list": frozenset({"modality", "limit"}),
     "studio.bundles.get": frozenset({"verify"}),
     "studio.bundles.register_asset": frozenset({"metadata", "rights", "parent_digest", "transform_fingerprint"}),
@@ -277,8 +293,14 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
             "runtime_spec",
             "allow_unsloth_lgpl",
             "async_mode",
+            "pro_config",
         }
     ),
+    "studio.whisper.finetune.launch": frozenset({
+        "output_name", "epochs", "lora_r", "lora_alpha", "learning_rate", "batch_size",
+        "language", "task", "max_duration_ms", "load_in_4bit", "model_revision",
+        "execution_mode", "runtime_spec", "async_mode", "pro_config",
+    }),
     "studio.steering.compare": frozenset({"prompts"}),
     "studio.adapter.compare": frozenset({"prompts"}),
     "studio.model.export": frozenset({"run_id", "vector_id", "output_name"}),
@@ -532,9 +554,8 @@ def _validate_studio_multimodal(method: str, payload: dict[str, object]) -> None
             samples = parse_studio_json(payload["samples"])
             if not isinstance(samples, list) or not samples or not all(isinstance(s, dict) for s in samples):
                 raise ProtocolFault("DF618")
-            if raw_shard := str(payload.get("shard_size") or "").strip():
-                if not 1 <= _decimal_int(raw_shard, 7):
-                    raise ProtocolFault("DF618")
+            if (raw_shard := str(payload.get("shard_size") or "").strip()) and not 1 <= _decimal_int(raw_shard, 7):
+                raise ProtocolFault("DF618")
         elif method == "studio.bundles.list":
             modality = str(payload.get("modality") or "").strip()
             if modality and modality not in {"text", "vlm", "audio_stt"}:
@@ -544,9 +565,10 @@ def _validate_studio_multimodal(method: str, payload: dict[str, object]) -> None
             if verify and verify not in {"true", "false"}:
                 raise ProtocolFault("DF618")
         elif method == "studio.vlm.finetune.launch":
-            if output_name := str(payload.get("output_name") or "").strip():
-                if len(output_name) > 128 or has_parent_traversal(output_name) or "/" in output_name or "\\" in output_name:
-                    raise ProtocolFault("DF618")
+            if (output_name := str(payload.get("output_name") or "").strip()) and (
+                len(output_name) > 128 or has_parent_traversal(output_name) or "/" in output_name or "\\" in output_name
+            ):
+                raise ProtocolFault("DF618")
             if raw_rev := str(payload.get("model_revision") or "").strip():
                 validate_hf_revision(raw_rev, required=False)
             for flag_key in ("load_in_4bit", "allow_unsloth_lgpl", "async_mode"):
@@ -561,9 +583,10 @@ def _validate_studio_multimodal(method: str, payload: dict[str, object]) -> None
                 "max_pixels": (256, 16_777_216),
             }
             for int_key, (low, high) in int_bounds.items():
-                if raw_val := str(payload.get(int_key) or "").strip():
-                    if not (low <= _decimal_int(raw_val, 8) <= high):
-                        raise ProtocolFault("DF618")
+                if (raw_val := str(payload.get(int_key) or "").strip()) and not (
+                    low <= _decimal_int(raw_val, 8) <= high
+                ):
+                    raise ProtocolFault("DF618")
     except StudioError:
         raise ProtocolFault("DF618") from None
 
@@ -601,6 +624,12 @@ def parse_request(payload: bytes) -> DesktopRequest:
     if not (expected_keys <= actual_keys <= (expected_keys | optional_keys)):
         raise ProtocolFault("DF618")
     for key, item in request_payload.items():
+        if key == "pro_config" and (isinstance(item, dict) or item is None):
+            continue
+        if method == "studio.export_training_preset" and key == "hyperparameters" and isinstance(item, dict):
+            continue
+        if method == "studio.import_training_preset" and key == "preset_json" and isinstance(item, dict):
+            continue
         if method == "plugin.invoke" and key == "payload":
             if not isinstance(item, dict):
                 raise ProtocolFault("DF618")
@@ -633,6 +662,11 @@ def parse_request(payload: bytes) -> DesktopRequest:
             )
             or (method == "studio.local.probe" and key == "python_executable")
             or (method == "studio.finetune.launch" and key == "lisa_layers")
+            or (method == "studio.export_training_preset" and key in {"name", "notes"})
+            or (
+                method == "studio.whisper.finetune.launch"
+                and key in {"output_name", "language", "model_revision"}
+            )
             or key in _FINETUNE_PHASE_ONE_KEYS
             or (
                 method == "studio.finetune.launch"
@@ -712,7 +746,9 @@ def parse_request(payload: bytes) -> DesktopRequest:
         if key == "samples":
             max_item_len = 524_288
         else:
-            max_item_len = 65_536 if key in {"code", "scratchpad_code", "rubric"} else 16_384
+            max_item_len = 65_536 if key in {
+                "code", "scratchpad_code", "rubric", "preset_json", "pro_config", "hyperparameters",
+            } else 16_384
         if (
             not isinstance(item, str)
             or (not item and not optional_empty)
@@ -821,7 +857,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
                 raise ProtocolFault("DF618")
             if key == "epochs" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or not 1 <= _decimal_int(item, 2) <= 20):
                 raise ProtocolFault("DF618")
-            if key == "lora_r" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or _decimal_int(item, 3) not in {4, 8, 16, 32, 64, 128}):
+            if key == "lora_r" and method != "studio.estimate_vram" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or _decimal_int(item, 3) not in {4, 8, 16, 32, 64, 128}):
                 raise ProtocolFault("DF618")
             if key in {"learning_rate", "layer_fraction", "alpha", "global_scale", "scale", "layer_scale"} and item:
                 try:

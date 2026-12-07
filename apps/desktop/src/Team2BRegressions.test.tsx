@@ -171,55 +171,96 @@ describe("Team 2B review bindings and pagination", () => {
 describe("Team 2B dataset and search races", () => {
   it.each([{ Page: SearchPage, name: "Search" }, { Page: ExportPage, name: "Export" }])("only publishes the latest dataset load ($name)", async ({ Page }) => {
     const old = deferred(); let calls = 0;
+    const selector = Page === SearchPage ? "option" : ".d5-export-dataset strong";
+    const suffix = Page === SearchPage ? " · Verified" : "";
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((c, p) => c === "dataset_list" ? ++calls === 1 ? old.promise : Promise.resolve(datasetPage("new")) : fallback(c, p));
     render(<Page ready />);
     act(() => refresh(["datasets"]));
-    await screen.findByText(/new/, { selector: Page === SearchPage ? "option" : "strong" });
+    await screen.findByText(`new${suffix}`, { selector });
     await act(async () => old.resolve(datasetPage("old")));
-    expect(screen.queryByText(/old/, { selector: Page === SearchPage ? "option" : "strong" })).not.toBeInTheDocument();
+    expect(screen.getByText(`new${suffix}`, { selector })).toBeInTheDocument();
+    expect(screen.queryByText(`old${suffix}`, { selector })).not.toBeInTheDocument();
   });
 
   it("changes pagination history only after successful navigation", async () => {
+    const firstPage = deferred<ReturnType<typeof datasetPage>>();
     let fail = true;
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((c, p) => {
       if (c === "dataset_list") {
-        if (p.cursor && fail) return Promise.reject(new Error("failed page"));
-        return Promise.resolve(datasetPage(p.cursor ? "b" : "a", p.cursor ? "" : "next"));
+        if (!p.cursor) return firstPage.promise;
+        if (fail) return Promise.reject(new Error("failed page"));
+        return Promise.resolve(datasetPage("b"));
       }
       return fallback(c, p);
     });
     render(<SearchPage ready />);
-    await screen.findByRole("option", { name: /a/ });
-    fireEvent.click(screen.getByRole("button", { name: "More datasets" }));
+    const more = screen.getByRole("button", { name: "More datasets" });
+    const previous = screen.getByRole("button", { name: "Previous datasets" });
+    expect(screen.getByRole("option", { name: "No processed datasets are available yet." })).toBeInTheDocument();
+    expect(more).toBeDisabled();
+    await act(async () => firstPage.resolve(datasetPage("a", "next")));
+    await screen.findByRole("option", { name: "a · Verified" });
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "Previous datasets" })).toBeDisabled();
+    expect(invokeMock).toHaveBeenCalledWith("dataset_list", { limit: "20", cursor: "next" });
+    expect(previous).toBeDisabled();
+    expect(screen.getByRole("option", { name: "a · Verified" })).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "More datasets" }));
-    await screen.findByRole("option", { name: /b/ });
-    expect(screen.getByRole("button", { name: "Previous datasets" })).toBeEnabled();
-    fail = true;
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
+    await screen.findByRole("option", { name: "b · Verified" });
+    expect(previous).toBeEnabled();
+    expect(more).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     invokeMock.mockImplementation((c, p) => c === "dataset_list" ? Promise.reject(new Error("failed back")) : fallback(c, p));
-    fireEvent.click(screen.getByRole("button", { name: "Previous datasets" }));
+    fireEvent.click(previous);
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "Previous datasets" })).toBeEnabled();
-    expect(screen.getByRole("option", { name: /b/ })).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenLastCalledWith("dataset_list", { limit: "20", cursor: "" });
+    expect(previous).toBeEnabled();
+    expect(screen.getByRole("option", { name: "b · Verified" })).toBeInTheDocument();
+    invokeMock.mockImplementation((c, p) => c === "dataset_list" && p.cursor === ""
+      ? Promise.resolve(datasetPage("a", "next"))
+      : fallback(c, p));
+    fireEvent.click(previous);
+    await screen.findByRole("option", { name: "a · Verified" });
+    expect(invokeMock).toHaveBeenLastCalledWith("dataset_list", { limit: "20", cursor: "" });
+    expect(previous).toBeDisabled();
+    expect(more).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("preserves an in-flight search across language and dataset object refreshes", async () => {
     const result = deferred();
+    const refreshed = deferred<ReturnType<typeof datasetPage>>();
+    let datasetLoads = 0;
     const fallback = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((c, p) => c === "search_query" ? result.promise : fallback(c, p));
+    invokeMock.mockImplementation((c, p) => {
+      if (c === "search_query") return result.promise;
+      if (c === "dataset_list" && ++datasetLoads === 2) return refreshed.promise;
+      return fallback(c, p);
+    });
     render(<LanguageProvider><LanguageSwitch /><SearchPage ready /></LanguageProvider>);
-    await screen.findByRole("option", { name: /a/ });
+    await screen.findByRole("option", { name: "a · Verified" });
+    vi.useFakeTimers();
+    const viLabels = translationCatalogs().vi;
     fireEvent.change(screen.getByLabelText("Words to find"), { target: { value: "alpha" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
     act(() => refresh(["datasets"]));
-    await act(async () => {});
+    expect(datasetLoads).toBe(2);
+    await act(async () => refreshed.resolve({
+      ...datasetPage("a"),
+      datasets: [{ ...dataset("a"), displayName: "Refreshed a" }],
+    }));
+    expect(screen.getByRole("option", { name: `Refreshed a · ${viLabels["export.verified"]}` })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(221); });
+    expect(screen.getByRole("button", { name: viLabels["search.searching"] })).toBeDisabled();
     await act(async () => result.resolve({ ...dataset("a"), datasetId: "a", results: [], page: { end: true, nextCursor: "" } }));
-    expect(screen.getByRole("button", { name: translationCatalogs().vi["search.search"] })).toBeEnabled();
+    expect(screen.getByRole("button", { name: viLabels["search.search"] })).toBeEnabled();
     expect(invokeMock.mock.calls.filter(([c]) => c === "search_query")).toHaveLength(1);
     expect(document.querySelector(".d5-results")).toBeInTheDocument();
   });

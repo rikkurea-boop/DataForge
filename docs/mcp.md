@@ -47,7 +47,7 @@ Client configurations contain only the binary path and CLI flags — **no port o
 
 ## MCP Tools (15 Curated `snake_case` Tools)
 
-Instead of exposing all 87 RPCs as separate tools, DataForge groups operations into 15 compact tools:
+Instead of exposing all 91 RPCs as separate tools, DataForge groups operations into 15 compact tools:
 
 | Tool | Actions / Purpose |
 | :--- | :--- |
@@ -65,7 +65,7 @@ Instead of exposing all 87 RPCs as separate tools, DataForge groups operations i
 | `dataforge_eval` | `eval_run_rubric`, `eval_results_list`, `eval_diff_runs`, `steering_extract`, `steering_compare`, `adapter_compare`, `model_export`, `weights_inspect`, `weights_edit`, `weights_stream_bake`, `vector_inspect`, `vector_edit` |
 | `dataforge_hub` | `hf_status`, `hf_search`, `hf_pull`, `hf_push`, `plugin_list`, `plugin_enable`, `plugin_disable`, `plugin_install_status` |
 | `dataforge_schema` | Query `dataforge.live.v1` RPC schema index or detailed parameter specs |
-| `dataforge_rpc` | Escape hatch for any canonical `dataforge.live.v1` RPC (`method`, `payload`) or `live.batch` (`steps` / `ops`) |
+| `dataforge_rpc` | Escape hatch for all 91 canonical `dataforge.live.v1` RPCs (`method`, `payload` — including `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` with duplicate-key `DF618` rejection) or `live.batch` (`steps` / `ops`) |
 
 ## MCP Resources
 

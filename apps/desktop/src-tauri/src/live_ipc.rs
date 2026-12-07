@@ -15,6 +15,7 @@ use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 pub const LIVE_PROTOCOL: &str = "dataforge.live.v1";
+pub(crate) const DUPLICATE_JSON_KEY: &str = "DF618: duplicate JSON object key";
 pub const LIVE_CAPABILITIES: &[&str] = &[
     "schema.v2",
     "errors.v2",
@@ -28,6 +29,24 @@ const MAX_PENDING_CLIENTS: usize = 16;
 const AUTH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_RECENT_EVENTS: usize = 50;
 const LONG_RPC_TIMEOUT: Duration = Duration::from_secs(900);
+
+pub(crate) fn parse_request_json(raw: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str::<crate::StrictJson>(raw).map(crate::StrictJson::into_value)
+}
+
+pub(crate) fn invalid_request_id(raw: &str) -> Value {
+    #[derive(Deserialize)]
+    struct Envelope {
+        id: Option<Value>,
+    }
+
+    // Recover only the response ID. Serde skips the invalid request body.
+    serde_json::from_str::<Envelope>(raw)
+        .ok()
+        .and_then(|envelope| envelope.id)
+        .filter(|id| id.is_string() || id.is_number())
+        .unwrap_or(Value::Null)
+}
 
 const VALID_ROUTES: &[&str] = &[
     "home",
@@ -140,6 +159,8 @@ pub struct MethodCatalogEntry {
     pub refresh_scopes: &'static [&'static str],
     pub long_timeout: bool,
     pub mutates: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
     pub destructive: bool,
     pub summary: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +181,20 @@ pub struct MethodSpec {
     pub summary: &'static str,
     pub params: &'static [ParamSpec],
     pub example: &'static str,
+}
+
+impl MethodSpec {
+    fn read_only(&self) -> bool {
+        !self.mutates
+    }
+}
+
+fn is_pro_training_rpc(method: &str) -> bool {
+    matches!(
+        method,
+        "studio.estimate_vram" | "studio.export_training_preset"
+            | "studio.import_training_preset" | "studio.whisper.finetune.launch"
+    )
 }
 
 const fn p_req(name: &'static str, param_type: &'static str, description: &'static str) -> ParamSpec {
@@ -365,6 +400,7 @@ const P_NOTEBOOK_EXPORT: &[ParamSpec] = &[
     p_opt("pair_trait_filter", "string", None, "Optional pair trait filter"),
     p_opt("resume_from_checkpoint", "path", None, "Optional checkpoint path"),
     p_opt("colab_gpu_fallback_order", "array", None, "Ordered fallback GPU names (H100|A100|L4|G4|T4)"),
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
 ];
 const P_LOCAL_PROBE: &[ParamSpec] = &[p_opt("python_executable", "path", Some(""), "Optional Python executable path to probe")];
 const P_IMPORT_PAIRS: &[ParamSpec] = &[
@@ -425,6 +461,29 @@ const P_BUNDLES_BUILD: &[ParamSpec] = &[
     p_req("samples", "array", "List of multimodal sample objects"),
     p_opt("shard_size", "integer", None, "Optional positive samples-per-shard count"),
 ];
+const P_ESTIMATE_VRAM: &[ParamSpec] = &[
+    p_req("base_model", "string", "Hugging Face model ID or local model path"),
+    p_opt("target_family", "string", Some("text_causal"), "Training model family"),
+    p_opt("batch_size", "integer", Some("2"), "Per-device train batch size"),
+    p_opt("max_seq_length", "integer", Some("2048"), "Maximum sequence length"),
+    p_opt("lora_r", "integer", Some("16"), "LoRA rank"),
+    p_opt("quantization_mode", "string", None, "Weight quantization (none|4bit|8bit)"),
+    p_opt("gradient_checkpointing", "string", None, "Checkpointing mode (off|standard|unsloth)"),
+    p_opt("available_vram_gb", "number", None, "Available VRAM in GiB"),
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
+    p_opt("max_pixels", "integer", None, "Image pixel budget for VLM input"),
+    p_opt("known_model_params_b", "number", None, "Known parameter count in billions"),
+];
+const P_EXPORT_TRAINING_PRESET: &[ParamSpec] = &[
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
+    p_opt("name", "string", Some(""), "Preset name"),
+    p_opt("target_family", "string", Some("text_causal"), "Training model family"),
+    p_opt("notes", "string", Some(""), "Preset notes"),
+    p_opt("hyperparameters", "object", None, "Optional preset hyperparameters"),
+];
+const P_IMPORT_TRAINING_PRESET: &[ParamSpec] = &[
+    p_req("preset_json", "object", "Training preset object or serialized JSON"),
+];
 const P_VLM_FINETUNE_LAUNCH: &[ParamSpec] = &[
     p_req("bundle_id", "string", "Verified multimodal VLM bundle ID"),
     p_req("base_model", "string", "Hugging Face model ID or local model path"),
@@ -443,6 +502,26 @@ const P_VLM_FINETUNE_LAUNCH: &[ParamSpec] = &[
     p_opt("runtime_spec", "string", None, "Optional runtime spec override"),
     p_opt("allow_unsloth_lgpl", "boolean", Some("false"), "Explicit opt-in to LGPL/AGPL Unsloth VLM fast-path"),
     p_opt("async_mode", "boolean", Some("true"), "Run training asynchronously in background"),
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
+];
+const P_WHISPER_FINETUNE_LAUNCH: &[ParamSpec] = &[
+    p_req("bundle_id", "string", "Verified multimodal audio_stt bundle ID"),
+    p_req("base_model", "string", "Hugging Face Whisper model ID or local model path"),
+    p_opt("output_name", "string", None, "Optional adapter output directory slug"),
+    p_opt("epochs", "integer", Some("1"), "Training epochs (1..20)"),
+    p_opt("lora_r", "integer", Some("16"), "LoRA rank (4|8|16|32|64|128)"),
+    p_opt("lora_alpha", "integer", None, "LoRA alpha scaling parameter"),
+    p_opt("learning_rate", "number", Some("0.0002"), "Learning rate"),
+    p_opt("batch_size", "integer", Some("1"), "Per-device train batch size"),
+    p_opt("language", "string", None, "Optional spoken language"),
+    p_opt("task", "string", Some("transcribe"), "Whisper task (transcribe|translate)"),
+    p_opt("max_duration_ms", "integer", Some("30000"), "Maximum audio clip duration in milliseconds"),
+    p_opt("load_in_4bit", "boolean", Some("false"), "Enable 4-bit quantization on CUDA"),
+    p_opt("model_revision", "string", None, "Optional 40-char pinned Hugging Face commit SHA"),
+    p_opt("execution_mode", "string", None, "Optional execution backend"),
+    p_opt("runtime_spec", "string", None, "Optional runtime spec override"),
+    p_opt("async_mode", "boolean", Some("true"), "Run training asynchronously in background"),
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
 ];
 const P_FINETUNE_LAUNCH: &[ParamSpec] = &[
     p_req("base_model", "string", "Hugging Face model ID or local model path"),
@@ -460,6 +539,7 @@ const P_FINETUNE_LAUNCH: &[ParamSpec] = &[
     p_opt("pair_trait_filter", "string", None, "Optional pair trait filter"),
     p_opt("resume_from_checkpoint", "path", None, "Optional checkpoint path"),
     p_opt("colab_gpu_fallback_order", "array", None, "Ordered fallback GPU names (H100|A100|L4|G4|T4)"),
+    p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
 ];
 const P_STEER_EXTRACT: &[ParamSpec] = &[
     p_req("base_model", "string", "Base model ID or local path"),
@@ -680,11 +760,15 @@ pub const RPC_METHODS: &[MethodSpec] = &[
     spec("studio.eval.run_rubric", true, "eval", &["eval"], false, true, false, "Grade samples with a rubric and save the evaluation results", P_EVAL_RUN_RUBRIC, r#"dforge rpc studio.eval.run_rubric '{"rubric":{"rubric_id":"example","name":"Example","rules":[{"rule_id":"exact","kind":"exact_match","target":"Yes"}]},"samples":[{"prompt":"Reply Yes","output":"Yes"}]}'"#),
     spec("studio.eval.results.list", true, "eval", &["eval"], false, false, false, "List rubric evaluation results", P_EVAL_RESULTS_LIST, r#"dforge rpc studio.eval.results.list '{}'"#),
     spec("studio.recipes.list", true, "studio", &["studio"], false, false, false, "List registered Studio training recipes and execution baselines", NO_PARAMS, r#"dforge rpc studio.recipes.list '{}'"#),
+    spec("studio.estimate_vram", false, "studio", &[], false, false, false, "Estimate LoRA training memory without probing hardware", P_ESTIMATE_VRAM, r#"dforge rpc studio.estimate_vram '{"base_model":"Qwen/Qwen2.5-0.5B-Instruct","quantization_mode":"4bit","gradient_checkpointing":"standard"}'"#),
+    spec("studio.export_training_preset", false, "studio", &[], false, false, false, "Serialize an inert Pro Training preset", P_EXPORT_TRAINING_PRESET, r#"dforge rpc studio.export_training_preset '{"name":"My preset","pro_config":{"seed":42}}'"#),
+    spec("studio.import_training_preset", false, "studio", &[], false, false, false, "Validate and decode a Pro Training preset", P_IMPORT_TRAINING_PRESET, r#"dforge rpc studio.import_training_preset -"#),
     spec("studio.bundles.list", true, "studio", &["studio"], false, false, false, "List workspace multimodal bundles without loading media bytes", P_BUNDLES_LIST, r#"dforge rpc studio.bundles.list '{"modality":"vlm"}'"#),
     spec("studio.bundles.get", true, "studio", &["studio"], false, false, false, "Load multimodal bundle manifest metadata and optional SHA-256 verification", P_BUNDLES_GET, r#"dforge rpc studio.bundles.get '{"bundle_id":"bundle-1","verify":true}'"#),
     spec("studio.bundles.register_asset", true, "studio", &["studio"], false, true, false, "Register a local image or audio file into MultimodalBundleStore", P_BUNDLES_REGISTER_ASSET, r#"dforge rpc studio.bundles.register_asset '{"source_path":"/abs/img.png","media_type":"image/png"}'"#),
     spec("studio.bundles.build", true, "studio", &["studio"], false, true, false, "Build a verified sharded multimodal bundle with split-leakage checks", P_BUNDLES_BUILD, r#"dforge rpc studio.bundles.build '{"modality":"vlm","samples":[{"sample_id":"s1","split":"train","split_group":"g1","messages":[{"role":"user","content":"Describe"}]}]}'"#),
     spec("studio.vlm.finetune.launch", true, "studio", &["studio", "eval"], true, true, false, "Compile, launch, and verify a VLM SFT run against an immutable MultimodalBundle", P_VLM_FINETUNE_LAUNCH, r#"dforge rpc studio.vlm.finetune.launch '{"bundle_id":"bundle-1","base_model":"Qwen/Qwen2.5-VL-3B-Instruct","execution_mode":"notebook_fallback"}'"#),
+    spec("studio.whisper.finetune.launch", true, "studio", &["studio", "eval"], true, true, false, "Launch Whisper LoRA fine-tuning against a verified audio bundle", P_WHISPER_FINETUNE_LAUNCH, r#"dforge --wait rpc studio.whisper.finetune.launch '{"bundle_id":"bundle-1","base_model":"openai/whisper-small"}'"#),
     spec("studio.finetune.launch", true, "studio", &["studio", "eval"], true, true, false, "Launch LoRA/QLoRA fine-tuning run", P_FINETUNE_LAUNCH, r#"dforge --wait studio ft --model unsloth/Qwen3-0.6B --manifest <manifest_id>"#),
     spec("studio.steering.extract", true, "studio", &["studio", "eval"], true, true, false, "Extract contrastive steering vector from model layers", P_STEER_EXTRACT, r#"dforge --wait studio extract --model unsloth/Qwen3-0.6B --trait concise"#),
     spec("studio.steering.compare", true, "eval", &["eval"], true, false, false, "Evaluate steering vector vs unsteered baseline", P_STEER_COMPARE, r#"dforge eval steer --vector <vector_id> --prompt "Explain LoRA""#),
@@ -1375,6 +1459,16 @@ fn handle_client_stream(
     serve_client_stream(stream, live_state, &target, pending, auth_deadline);
 }
 
+fn decode_live_request(line: &str) -> Result<Value, Value> {
+    parse_request_json(line).map_err(|err| {
+        if err.is_data() {
+            err_reply(invalid_request_id(line), DUPLICATE_JSON_KEY)
+        } else {
+            serde_json::json!({ "ok": false, "error": "invalid JSON request" })
+        }
+    })
+}
+
 fn serve_client_stream(
     mut stream: TcpStream,
     live_state: &LiveState,
@@ -1414,13 +1508,10 @@ fn serve_client_stream(
         if line.trim().is_empty() {
             continue;
         }
-        let req_val: Value = match serde_json::from_str(&line) {
+        let req_val = match decode_live_request(&line) {
             Ok(v) => v,
-            Err(_) => {
-                let _ = write_json_line(
-                    &mut stream,
-                    &serde_json::json!({ "ok": false, "error": "invalid JSON request" }),
-                );
+            Err(reply) => {
+                let _ = write_json_line(&mut stream, &reply);
                 if authenticated.is_none() {
                     break;
                 }
@@ -2667,13 +2758,20 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
         let raw = value(key);
         let max_chars = match key {
             "samples" => 524_288,
-            "rubric" => 65_536,
+            "rubric" | "preset_json" | "pro_config" | "hyperparameters" => 65_536,
             _ => 16_384,
         };
         if raw.chars().count() > max_chars {
             return Err(invalid(key));
         }
         crate::parse_strict_json(raw.as_bytes()).map_err(|_| invalid(key))
+    };
+    let positive_int = |key| {
+        let text = value(key).trim();
+        text.len() <= 4300 && text.bytes().all(|b| b.is_ascii_digit()) && text.bytes().any(|b| b != b'0')
+    };
+    let positive_number = |key| {
+        value(key).trim().parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.0)
     };
     let valid_text = |item: &Value| {
         item.as_str().is_some_and(|text| {
@@ -2695,6 +2793,18 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
             && !path.contains('\0')
             && !has_traversal(path)
     };
+
+    if map.contains_key("pro_config")
+        && matches!(
+            method,
+            "studio.estimate_vram" | "studio.export_training_preset"
+                | "studio.finetune.launch" | "studio.notebook.export"
+                | "studio.vlm.finetune.launch" | "studio.whisper.finetune.launch"
+        )
+        && !parse("pro_config")?.is_object()
+    {
+        return Err(invalid("pro_config"));
+    }
 
     if matches!(method, "studio.finetune.launch" | "studio.notebook.export" | "studio.colab.configure") {
         if !matches!(value("training_objective"), "" | "sft" | "dpo" | "orpo") {
@@ -2736,6 +2846,28 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
     }
 
     match method {
+        "studio.estimate_vram" => {
+            for key in ["batch_size", "max_seq_length", "lora_r", "max_pixels"] {
+                if map.contains_key(key) && !positive_int(key) {
+                    return Err(invalid(key));
+                }
+            }
+            for key in ["available_vram_gb", "known_model_params_b"] {
+                if map.contains_key(key) && !positive_number(key) {
+                    return Err(invalid(key));
+                }
+            }
+        }
+        "studio.export_training_preset" => {
+            if map.contains_key("hyperparameters") && !parse("hyperparameters")?.is_object() {
+                return Err(invalid("hyperparameters"));
+            }
+        }
+        "studio.import_training_preset" => {
+            if value("preset_json").len() > 65_536 || !parse("preset_json")?.is_object() {
+                return Err(invalid("preset_json"));
+            }
+        }
         "studio.eval.diff_runs" => {
             if map.contains_key("run_ids")
                 && !parse("run_ids")?.as_array().is_some_and(|ids| ids.len() >= 2 && ids.iter().all(valid_text))
@@ -2825,7 +2957,37 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
                 return Err(invalid("shard_size"));
             }
         }
-        "studio.vlm.finetune.launch" => {
+        "studio.vlm.finetune.launch" | "studio.whisper.finetune.launch" => {
+            if method == "studio.whisper.finetune.launch" {
+                for key in ["epochs", "lora_r", "lora_alpha", "batch_size", "max_duration_ms"] {
+                    if map.contains_key(key) && !positive_int(key) {
+                        return Err(invalid(key));
+                    }
+                }
+                for key in ["load_in_4bit", "async_mode"] {
+                    if map.contains_key(key) && !matches!(value(key), "true" | "false") {
+                        return Err(invalid(key));
+                    }
+                }
+                if map.contains_key("learning_rate") && !positive_number("learning_rate") {
+                    return Err(invalid("learning_rate"));
+                }
+                if map.contains_key("task") && !matches!(value("task").trim(), "transcribe" | "translate") {
+                    return Err(invalid("task"));
+                }
+                let revision = value("model_revision").trim();
+                if !revision.is_empty()
+                    && (revision.len() != 40 || !revision.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+                {
+                    return Err(invalid("model_revision"));
+                }
+                if !matches!(value("execution_mode"), "" | "local" | "local_mlx" | "ssh_remote" | "colab_api" | "notebook_fallback") {
+                    return Err(invalid("execution_mode"));
+                }
+                if value("output_name").trim() == "." {
+                    return Err(invalid("output_name"));
+                }
+            }
             for flag in ["load_in_4bit", "allow_unsloth_lgpl", "async_mode"] {
                 if !matches!(value(flag), "" | "true" | "false") {
                     return Err(invalid(flag));
@@ -2868,6 +3030,30 @@ pub fn normalize_rpc_payload(
         Value::Null => Map::new(),
         _ => return Err("DF618: rpc payload must be a JSON object".to_owned()),
     };
+
+    if spec.params.iter().any(|param| param.name == "pro_config")
+        && map.get("pro_config").is_some_and(Value::is_null)
+    {
+        map.remove("pro_config");
+    }
+    if is_pro_training_rpc(spec.canonical) {
+        for (key, value) in &map {
+            if key == "workspace" && spec.needs_workspace {
+                continue;
+            }
+            let param = spec.params.iter().find(|param| param.name == key)
+                .ok_or_else(|| "DF618: unsupported training operation field".to_owned())?;
+            let valid = value.is_string() || match param.param_type {
+                "object" => value.is_object(),
+                "integer" | "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                _ => false,
+            };
+            if !valid {
+                return Err(format!("DF618: invalid {}", param.name));
+            }
+        }
+    }
 
     if matches!(spec.canonical, "secrets.set" | "secrets.delete" | "secrets.status" | "studio.hf.auth")
         && map.keys().any(|key| key != "workspace" && !spec.params.iter().any(|p| p.name == key))
@@ -3214,6 +3400,7 @@ fn catalog_entry(m: &MethodSpec, include_params: bool) -> MethodCatalogEntry {
         refresh_scopes: m.refresh_scopes,
         long_timeout: m.long_timeout,
         mutates: m.mutates,
+        read_only: is_pro_training_rpc(m.canonical).then(|| m.read_only()),
         destructive: m.destructive,
         summary: m.summary,
         params: if include_params { Some(m.params) } else { None },
@@ -3228,20 +3415,10 @@ pub fn schema_document_filtered(
     let trimmed = filter.map(str::trim).filter(|s| !s.is_empty());
     if let Some(target) = trimmed {
         if let Some(spec) = find_method_spec(target) {
-            return Ok(serde_json::json!({
-                "protocol": LIVE_PROTOCOL,
-                "capabilities": LIVE_CAPABILITIES,
-                "method": spec.canonical,
-                "needsWorkspace": spec.needs_workspace,
-                "route": spec.route,
-                "refreshScopes": spec.refresh_scopes,
-                "longTimeout": spec.long_timeout,
-                "mutates": spec.mutates,
-                "destructive": spec.destructive,
-                "summary": spec.summary,
-                "params": spec.params,
-                "example": spec.example,
-            }));
+            let mut entry = serde_json::json!(catalog_entry(spec, true));
+            entry["protocol"] = serde_json::json!(LIVE_PROTOCOL);
+            entry["capabilities"] = serde_json::json!(LIVE_CAPABILITIES);
+            return Ok(entry);
         }
         let prefix = format!("{target}.");
         let matched: Vec<MethodCatalogEntry> = RPC_METHODS
@@ -3789,6 +3966,15 @@ mod tests {
     }
 
     #[test]
+    fn live_request_decoder_rejects_duplicate_keys_before_dry_run() {
+        let raw = r#"{"id":"bad","protocol":"dataforge.live.v1","token":"secret-test-token-123","op":"live.rpc","payload":{"method":"studio.estimate_vram","dryRun":true,"payload":{"base_model":"model","pro_config":{"seed":1,"seed":2}}}}"#;
+        let reply = decode_live_request(raw).unwrap_err();
+        assert_eq!(reply["id"], "bad");
+        assert_eq!(reply["errorDetail"]["code"], "DF618");
+        assert!(decode_live_request(&raw.replace(r#""seed":1,"seed":2"#, r#""seed":2"#)).is_ok());
+    }
+
+    #[test]
     fn authentication_deadline_does_not_slide_on_progress() {
         let start = Instant::now();
         let deadline = start + AUTH_HANDSHAKE_TIMEOUT;
@@ -4101,20 +4287,128 @@ mod tests {
 
     #[test]
     fn schema_lists_all_routes_and_all_rpc_methods() {
+        use sha2::{Digest, Sha256};
+
         let doc = schema_document();
         let methods = doc["methods"].as_array().unwrap();
         assert_eq!(methods.len(), RPC_METHODS.len());
-        assert!(methods.len() >= 77);
-        assert!(methods.iter().any(|m| m["method"] == "studio.finetune.launch"));
-        assert!(methods.iter().any(|m| m["method"] == "studio.hf.search"));
-        assert!(methods.iter().any(|m| m["method"] == "studio.hf.pull"));
-        assert!(methods.iter().any(|m| m["method"] == "studio.hf.push"));
-        assert!(methods.iter().any(|m| m["method"] == "studio.ssh.configure"));
-        assert!(methods.iter().any(|m| m["method"] == "studio.ssh.probe"));
-        assert!(methods.iter().any(|m| m["method"] == "secrets.status"));
-        assert!(methods.iter().any(|m| m["method"] == "secrets.set"));
-        assert!(methods.iter().any(|m| m["method"] == "secrets.delete"));
-        assert!(methods.iter().any(|m| m["method"] == "review.accept"));
+        assert_eq!(methods.len(), 91);
+        let added = [
+            "studio.estimate_vram",
+            "studio.export_training_preset",
+            "studio.import_training_preset",
+            "studio.whisper.finetune.launch",
+        ];
+        for method in added {
+            let whisper = method == "studio.whisper.finetune.launch";
+            let spec = find_method_spec(method).unwrap();
+            let schema = schema_document_filtered(Some(method), true).unwrap();
+            assert_eq!(spec.route, "studio");
+            assert_eq!(spec.needs_workspace, whisper);
+            assert_eq!(schema["mutates"], whisper);
+            assert_eq!(schema["readOnly"], !whisper);
+        }
+
+        let full = schema_document_filtered(None, true).unwrap();
+        let mut legacy = Vec::new();
+        for method in full["methods"].as_array().unwrap() {
+            let name = method["method"].as_str().unwrap();
+            if added.contains(&name) {
+                continue;
+            }
+            assert!(method.get("readOnly").is_none());
+            assert!(find_method_spec(name).is_some());
+            let params: Vec<Value> = method["params"].as_array().unwrap().iter()
+                .filter(|p| !(
+                    p["name"] == "pro_config" && matches!(
+                        name, "studio.finetune.launch" | "studio.notebook.export" | "studio.vlm.finetune.launch",
+                    )
+                ))
+                .map(|p| serde_json::json!([p["name"], p["type"], p["required"], p["default"]]))
+                .collect();
+            legacy.push((name, serde_json::json!([
+                name, method["needsWorkspace"], method["route"], method["refreshScopes"],
+                method["longTimeout"], method["mutates"], method["destructive"], params,
+            ])));
+        }
+        legacy.sort_unstable_by_key(|(name, _)| *name);
+        assert_eq!(legacy.len(), 87);
+        let schema: Vec<Value> = legacy.into_iter().map(|(_, schema)| schema).collect();
+        // v0.5.0 (dba06a7): every legacy name, routing flag, and parameter name/type/requirement/default.
+        assert_eq!(
+            format!("{:x}", Sha256::digest(serde_json::to_vec(&schema).unwrap())),
+            "962aaeb1cf39cb8763d0f574bfc852cb885ade71ea30cbaed39544b723a7ad17"
+        );
+    }
+
+    #[test]
+    fn pro_training_config_coerces_objects_and_preserves_omitted_legacy_parameters() {
+        for (name, mut raw) in [
+            ("studio.estimate_vram", serde_json::json!({"base_model": "openai/whisper-small"})),
+            ("studio.export_training_preset", serde_json::json!({})),
+            ("studio.finetune.launch", serde_json::json!({"base_model": "model", "manifest_artifact_id": "manifest-1"})),
+            ("studio.notebook.export", serde_json::json!({"base_model": "model"})),
+            ("studio.vlm.finetune.launch", serde_json::json!({"bundle_id": "bundle-1", "base_model": "model"})),
+            ("studio.whisper.finetune.launch", serde_json::json!({"bundle_id": "audio-1", "base_model": "openai/whisper-small"})),
+        ] {
+            let spec = find_method_spec(name).unwrap();
+            let pro = spec.params.iter().find(|p| p.name == "pro_config").unwrap();
+            assert_eq!((pro.param_type, pro.required, pro.default), ("object", false, None));
+            let ws = Some(Path::new("/tmp/ws"));
+            let baseline = normalize_rpc_payload(spec, &raw, ws).unwrap();
+            assert!(baseline.get("pro_config").is_none());
+            raw["pro_config"] = Value::Null;
+            assert_eq!(normalize_rpc_payload(spec, &raw, ws).unwrap(), baseline);
+
+            for input in [serde_json::json!({"seed": 7}), serde_json::json!(r#"{"seed":7}"#)] {
+                raw["pro_config"] = input;
+                let normalized = normalize_rpc_payload(spec, &raw, ws).unwrap();
+                assert_eq!(normalized["pro_config"], r#"{"seed":7}"#);
+                validate_required_params(spec, &normalized).unwrap();
+            }
+            for input in ["[]", "{", "null", r#"{"seed":1,"seed":2}"#] {
+                raw["pro_config"] = serde_json::json!(input);
+                let normalized = normalize_rpc_payload(spec, &raw, ws).unwrap();
+                assert_eq!(validate_required_params(spec, &normalized).unwrap_err().code, "DF618");
+            }
+        }
+    }
+
+    #[test]
+    fn training_rpc_validation_rejects_invalid_scalars_and_structures() {
+        for (name, raw) in [
+            ("studio.estimate_vram", serde_json::json!({"base_model": "model", "batch_size": true})),
+            ("studio.estimate_vram", serde_json::json!({"base_model": "model", "available_vram_gb": "1e999"})),
+            ("studio.export_training_preset", serde_json::json!({"hyperparameters": "[]"})),
+            ("studio.import_training_preset", serde_json::json!({"preset_json": []})),
+            ("studio.import_training_preset", serde_json::json!({"preset_json": "{"})),
+            ("studio.whisper.finetune.launch", serde_json::json!({"bundle_id": "b", "base_model": "model", "max_duration_ms": 1.5})),
+            ("studio.whisper.finetune.launch", serde_json::json!({"bundle_id": "b", "base_model": "model", "learning_rate": "nan"})),
+            ("studio.whisper.finetune.launch", serde_json::json!({"bundle_id": "b", "base_model": "model", "async_mode": "yes"})),
+        ] {
+            let spec = find_method_spec(name).unwrap();
+            let result = normalize_rpc_payload(spec, &raw, Some(Path::new("/tmp/ws")))
+                .map_err(|err| classify_error(&err))
+                .and_then(|payload| validate_required_params(spec, &payload));
+            assert_eq!(result.unwrap_err().code, "DF618", "{name}: {raw}");
+        }
+    }
+
+    #[test]
+    fn whisper_dry_run_rejects_explicit_empty_epochs_and_rank() {
+        let (live, preferences) = test_live_and_prefs();
+        let target = RpcTarget::Mock {
+            preferences: &preferences,
+            handler: &|_, _| panic!("dry-run reached the sidecar"),
+        };
+        for field in ["epochs", "lora_r"] {
+            let reply = dispatch_live_op_inprocess("live.rpc", &serde_json::json!({
+                "method": "studio.whisper.finetune.launch",
+                "dryRun": true,
+                "payload": {"workspace": "/tmp/ws", "bundle_id": "b", "base_model": "model", (field): ""}
+            }), &live, &target);
+            assert_eq!(reply["errorDetail"]["code"], "DF618", "{field}: {reply}");
+        }
     }
 
     #[test]

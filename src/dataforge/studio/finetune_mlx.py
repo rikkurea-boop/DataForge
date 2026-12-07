@@ -21,6 +21,7 @@ from dataforge.security.supply_chain import validate_hf_revision
 
 from .finetune_templates import (
     _render_colab_runtime_prelude,
+    _render_dataset_integrity_helper,
     _render_extract_adapter_helper,
     is_seq2seq_translation_model,
 )
@@ -44,6 +45,23 @@ _MLX_QUANT_BITS: dict[str, int] = {
     "mlx_4bit": 4,
     "mlx_8bit": 8,
 }
+_QUANTIZED_MODEL_TAG = re.compile(r"[-_](?:[234568]bit|mxfp4|nvfp4)(?=$|[-_.@])", re.IGNORECASE)
+_MLX_QUANTIZATION_ERROR = "quantization_mode='none' cannot be used with an already-quantized MLX checkpoint"
+
+
+def _validate_mlx_text_overrides(overrides: Mapping[str, Any], base_model: str) -> None:
+    if overrides.get("quantization_mode") == "none" and _QUANTIZED_MODEL_TAG.search(Path(base_model).name):
+        raise StudioError("DF618", _MLX_QUANTIZATION_ERROR)
+    for name in ("early_stopping_patience", "load_best_model_at_end", "max_grad_norm"):
+        if overrides.get(name):
+            raise StudioError("DF618", f"{name} is unavailable on text_mlx")
+    if overrides.get("weight_decay") and overrides.get("optim") not in ("sgd", "adafactor"):
+        raise StudioError("DF618", "weight_decay on text_mlx requires the sgd or adafactor optimizer")
+    if overrides.get("lr_scheduler_type") in ("cosine_with_restarts", "polynomial"):
+        raise StudioError("DF618", "The selected lr_scheduler_type is unavailable on text_mlx")
+    if overrides.get("target_modules") == "all_linear":
+        raise StudioError("DF618", "all_linear is unavailable on text_mlx; use attention_mlp or MLX module keys")
+
 
 __all__ = [
     "mlx_objective_support",
@@ -217,6 +235,8 @@ def render_mlx_training_script(
     config: FinetuneJobConfig,
     *,
     remote_dataset_path: str | None = None,
+    unsloth_active: bool | None = None,
+    dataset_source_path: str | Path | None = None,
 ) -> str:
     """Render an ast-valid Apple Silicon MLX LoRA fine-tuning script emitting DATAFORGE_EVENT telemetry."""
     if config.training_objective in {"dpo", "orpo"}:
@@ -226,29 +246,14 @@ def render_mlx_training_script(
             "DF618",
             "Apple Silicon MLX supports CausalLM architectures. Use execution_mode='local' or 'colab_api' for Seq2Seq models (NLLB/mBART).",
         )
-    dataset_path = remote_dataset_path or Path(config.sft_jsonl_path).name
-    vaccine_path = Path(config.vaccine_vector_path).name if config.vaccine_vector_path else ""
-    cfg_json = json.dumps(
-        {
-            "base_model": config.base_model,
-            "dataset_path": dataset_path,
-            "output_name": config.output_name,
-            "epochs": int(config.epochs),
-            "lora_r": int(config.lora_r),
-            "lora_alpha": int(config.lora_alpha),
-            "learning_rate": float(config.learning_rate),
-            "max_seq_length": int(config.max_seq_length),
-            "batch_size": int(config.batch_size),
-            "vaccine_vector_path": vaccine_path or None,
-            "lisa_layers": int(config.lisa_layers),
-            "model_revision": config.model_revision.strip(),
-            "trust_remote_code": False,
-        },
-        indent=2,
-        ensure_ascii=False,
+    from .finetune import normalize_text_training_settings
+
+    payload = normalize_text_training_settings(
+        config, target_family="text_mlx", execution_mode="local_mlx", dataset_path=remote_dataset_path or None,
+        unsloth_active=unsloth_active, dataset_source_path=dataset_source_path,
     )
     prelude = _render_colab_runtime_prelude(
-        cfg_json,
+        json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False),
         required_packages=_MLX_PACKAGES,
         auto_install=False,
     )
@@ -257,6 +262,7 @@ def render_mlx_training_script(
 from __future__ import annotations
 
 import math
+import random
 import re
 import time
 
@@ -266,6 +272,23 @@ import time
 {helpers}
 
 
+{_render_dataset_integrity_helper()}
+
+
+def _check_mlx_training_runtime() -> None:
+    import mlx_lm
+
+    version = getattr(mlx_lm, "__version__", None)
+    release = re.fullmatch(
+        r"([0-9]+)\\.([0-9]+)\\.([0-9]+)(?:\\.post[0-9]+)?(?:\\+[a-zA-Z0-9.]+)?",
+        version,
+    ) if isinstance(version, str) else None
+    if release is None or tuple(map(int, release.groups())) < (0, 32, 0):
+        raise RuntimeError(
+            f"DF618: MLX training requires mlx-lm>=0.32.0 for trust_remote_code=False (found {{version or 'unknown'}})"
+        )
+
+
 _ITER_RE = re.compile(
     r"Iter\\s+(?P<step>\\d+)\\s*:\\s*Train\\s+loss\\s+(?P<loss>[0-9eE.+\\-]+)"
     r"(?:.*?Learning\\s+Rate\\s+(?P<lr>[0-9eE.+\\-]+))?"
@@ -273,6 +296,71 @@ _ITER_RE = re.compile(
     r"(?:.*?Peak\\s+mem\\s+(?P<mem>[0-9eE.+\\-]+)\\s*GB)?",
     re.IGNORECASE,
 )
+_ANSI_CSI_RE = re.compile(r"\\x1b\\[[0-?]*[ -/]*[@-~]")
+_TABULAR_ITER_RE = re.compile(
+    r"^\\s*[|│]?\\s*(?P<step>\\d+)(?:\\s*[|│]\\s*|\\s+)"
+    r"(?P<loss>[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?)(?=\\s|[|│]|$)"
+)
+
+
+def _check_mlx_checkpoint_quantization(config_path: Path, *, is_sidecar: bool = False) -> None:
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    error_message = "DF618: {_MLX_QUANTIZATION_ERROR}"
+    if is_sidecar:
+        if isinstance(config, dict) and config:
+            raise RuntimeError(error_message)
+        return
+
+    configs = [config]
+    while configs:
+        value = configs.pop()
+        if isinstance(value, dict):
+            if any(value.get(key) is not None for key in ("quantization", "quantization_config")):
+                raise RuntimeError(error_message)
+            configs.extend(value.values())
+        elif isinstance(value, list):
+            configs.extend(value)
+
+
+def _resolve_and_check_model_ref(base_model: str, model_revision: str) -> str:
+    checkpoint = Path(base_model)
+    is_local = checkpoint.exists()
+    if CONFIG.get("quantization_mode") != "none":
+        return base_model if is_local else _resolve_model_ref(base_model, model_revision)
+
+    sidecar_filename = "hf_quant_config.json"
+    if not is_local:
+        from huggingface_hub import hf_hub_download, snapshot_download
+        from huggingface_hub.errors import EntryNotFoundError, LocalEntryNotFoundError
+
+        revision = str(model_revision or "").strip()
+        revision_kw = {{"revision": revision}} if revision else {{}}
+        config_path = Path(hf_hub_download(repo_id=base_model, filename="config.json", **revision_kw))
+        _check_mlx_checkpoint_quantization(config_path)
+        # Keep the cache commit in the path even when config.json is a symlink to a blob.
+        if not revision and config_path.parent.parent.name == "snapshots":
+            revision = config_path.parent.name
+            revision_kw = {{"revision": revision}}
+        try:
+            sidecar_path = Path(hf_hub_download(repo_id=base_model, filename=sidecar_filename, **revision_kw))
+        except LocalEntryNotFoundError:
+            # A cache miss leaves the remote file's existence unknown.
+            raise
+        except EntryNotFoundError:
+            pass
+        else:
+            _check_mlx_checkpoint_quantization(sidecar_path, is_sidecar=True)
+
+        base_model = str(snapshot_download(repo_id=base_model, **revision_kw))
+        checkpoint = Path(base_model)
+        if not (checkpoint / "config.json").is_file():
+            raise RuntimeError("DF618: MLX Hub snapshot is missing config.json")
+
+    for filename in ("config.json", sidecar_filename):
+        config_path = checkpoint / filename
+        if config_path.is_file():
+            _check_mlx_checkpoint_quantization(config_path, is_sidecar=filename == sidecar_filename)
+    return base_model
 
 
 def load_sft_records(path: str) -> list[dict[str, object]]:
@@ -296,7 +384,16 @@ def _prepare_mlx_dataset(rows: list[dict[str, object]], data_dir: Path) -> tuple
         else:
             formatted.append(json.dumps({{"text": str(row.get("text") or "")}}, ensure_ascii=False))
     data_dir.mkdir(parents=True, exist_ok=True)
-    if len(formatted) == 1:
+    ratio = CONFIG.get("eval_split_ratio")
+    if ratio == 0:
+        train_lines, valid_lines = formatted, []
+    elif ratio is not None:
+        if len(formatted) < 2:
+            raise RuntimeError("DF618: A validation split requires at least two training records")
+        random.Random(CONFIG.get("seed", 0)).shuffle(formatted)
+        val_count = math.ceil(len(formatted) * ratio)
+        train_lines, valid_lines = formatted[:-val_count], formatted[-val_count:]
+    elif len(formatted) == 1:
         train_lines = formatted
         valid_lines = formatted
     else:
@@ -304,12 +401,56 @@ def _prepare_mlx_dataset(rows: list[dict[str, object]], data_dir: Path) -> tuple
         train_lines = formatted[:-val_count]
         valid_lines = formatted[-val_count:]
     (data_dir / "train.jsonl").write_text("\\n".join(train_lines) + "\\n", encoding="utf-8")
-    (data_dir / "valid.jsonl").write_text("\\n".join(valid_lines) + "\\n", encoding="utf-8")
+    valid_path = data_dir / "valid.jsonl"
+    if valid_lines:
+        valid_path.write_text("\\n".join(valid_lines) + "\\n", encoding="utf-8")
+    else:
+        valid_path.unlink(missing_ok=True)
     return len(train_lines), len(valid_lines)
 
 
+def _apply_mlx_pro_settings(lora_cfg, total_iters, accumulation_steps):
+    for name, mlx_name in (
+        ("seed", "seed"),
+        ("gradient_accumulation_steps", "grad_accumulation_steps"),
+        ("eval_steps", "steps_per_eval"),
+        ("optim", "optimizer"),
+    ):
+        if name in CONFIG:
+            lora_cfg[mlx_name] = CONFIG[name]
+    if "gradient_checkpointing" in CONFIG:
+        lora_cfg["grad_checkpoint"] = CONFIG["gradient_checkpointing"] == "standard"
+    if CONFIG.get("eval_split_ratio", 0) > 0:
+        lora_cfg["val_batches"] = -1
+    if CONFIG.get("weight_decay"):
+        lora_cfg["optimizer_config"] = {{CONFIG["optim"]: {{"weight_decay": CONFIG["weight_decay"]}}}}
+    modules = CONFIG.get("target_modules", "auto")
+    if modules != "auto":
+        attention = [f"self_attn.{{name}}_proj" for name in ("q", "k", "v", "o")]
+        mlp = [f"mlp.{{name}}_proj" for name in ("gate", "up", "down")]
+        lora_cfg["lora_parameters"]["keys"] = {{
+            "attention_only": attention, "attention_mlp": attention + mlp,
+        }}[modules] if isinstance(modules, str) else modules
+    scheduler = CONFIG.get("lr_scheduler_type")
+    warmup_ratio = CONFIG.get("warmup_ratio", 0)
+    if scheduler is not None or warmup_ratio:
+        learning_rate = lora_cfg["learning_rate"]
+        update_count = total_iters // accumulation_steps
+        warmup = math.ceil(update_count * warmup_ratio) if scheduler != "constant" else 0
+        decay_steps = max(1, update_count - warmup)
+        if scheduler == "cosine":
+            name, arguments = "cosine_decay", [learning_rate, decay_steps]
+        elif scheduler == "linear":
+            name, arguments = "linear_schedule", [learning_rate, 0.0, decay_steps]
+        else:
+            name, arguments = "linear_schedule", [learning_rate, learning_rate, 1]
+        lora_cfg["lr_schedule"] = {{"name": name, "arguments": arguments, "warmup": warmup}}
+
+
 def main() -> None:
+    _verify_training_dataset()
     ensure_dependencies()
+    _check_mlx_training_runtime()
     _guard_non_bnb_checkpoint(CONFIG["base_model"])
 
     if CONFIG.get("vaccine_vector_path"):
@@ -317,6 +458,9 @@ def main() -> None:
             "vaccine_warning",
             message="Steering Vaccine LoRA hook is PyTorch-only and was skipped on Apple Silicon MLX; train proceeds cleanly on Unified Memory.",
         )
+
+    emit("loading_model", base_model=CONFIG["base_model"], device="mlx", backend="local_mlx")
+    model_ref = _resolve_and_check_model_ref(CONFIG["base_model"], str(CONFIG.get("model_revision") or ""))
 
     out_dir = Path("dataforge_out")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -327,29 +471,25 @@ def main() -> None:
     adapter_dir.mkdir(parents=True, exist_ok=True)
 
     rows = load_sft_records(CONFIG["dataset_path"])
-    train_count, _valid_count = _prepare_mlx_dataset(rows, data_dir)
+    train_count, valid_count = _prepare_mlx_dataset(rows, data_dir)
 
     batch_size = max(1, int(CONFIG.get("batch_size") or 1))
+    if "effective_settings_digest" in CONFIG:
+        batch_size = min(batch_size, train_count, valid_count or train_count)
     epochs = max(1, int(CONFIG.get("epochs") or 1))
     steps_per_epoch = max(1, math.ceil(train_count / batch_size))
-    total_iters = max(1, epochs * steps_per_epoch)
+    accumulation_steps = CONFIG.get("gradient_accumulation_steps", 1)
+    total_iters = math.ceil(epochs * steps_per_epoch / accumulation_steps) * accumulation_steps
     lisa_layers = int(CONFIG.get("lisa_layers") or 0)
     num_layers = lisa_layers if lisa_layers > 0 else 8
     lora_r = int(CONFIG["lora_r"])
     lora_alpha = float(CONFIG.get("lora_alpha") or lora_r)
 
-    emit(
-        "loading_model",
-        base_model=CONFIG["base_model"],
-        device="mlx",
-        backend="local_mlx",
-    )
-    model_ref = _resolve_model_ref(CONFIG["base_model"], str(CONFIG.get("model_revision") or ""))
-
     # JSON is valid YAML 1.2, so mlx_lm accepts lora_config.json without needing extra deps.
     lora_cfg_path = out_dir / "lora_config.json"
     lora_cfg = {{
         "model": model_ref,
+        "trust_remote_code": False,
         "train": True,
         "data": str(data_dir),
         "fine_tune_type": "lora",
@@ -365,12 +505,13 @@ def main() -> None:
         "adapter_path": str(adapter_dir),
         "lora_parameters": {{
             "rank": lora_r,
-            "alpha": lora_alpha,
-            "dropout": 0.0,
+            "dropout": CONFIG.get("lora_dropout", 0.0),
             "scale": round(lora_alpha / max(1, lora_r), 4),
         }},
     }}
-    lora_cfg_path.write_text(json.dumps(lora_cfg, indent=2), encoding="utf-8")
+    if "effective_settings_digest" in CONFIG:
+        _apply_mlx_pro_settings(lora_cfg, total_iters, accumulation_steps)
+    lora_cfg_path.write_text(json.dumps(lora_cfg, indent=2, allow_nan=False), encoding="utf-8")
 
     hw_begin = _sample_mac_hw()
     emit("train_begin", total_steps=total_iters, **hw_begin)
@@ -397,14 +538,16 @@ def main() -> None:
             if len(tail_lines) > 40:
                 del tail_lines[:-40]
             print(line, flush=True)
-        match = _ITER_RE.search(line)
+        metrics_line = _ANSI_CSI_RE.sub("", line)
+        match = _ITER_RE.search(metrics_line) or _TABULAR_ITER_RE.match(metrics_line)
         if not match:
             continue
         step_val = int(match.group("step"))
         loss_val = round(float(match.group("loss")), 4)
-        lr_raw = match.group("lr")
-        its_raw = match.group("its")
-        mem_raw = match.group("mem")
+        fields = match.groupdict()
+        lr_raw = fields.get("lr")
+        its_raw = fields.get("its")
+        mem_raw = fields.get("mem")
         loss_history.append({{"step": step_val, "loss": loss_val}})
         elapsed = max(1e-3, time.monotonic() - started_at)
         steps_per_sec = round(float(its_raw), 3) if its_raw else round(step_val / elapsed, 3)
@@ -440,6 +583,7 @@ def main() -> None:
                 "adapter_format": "mlx_lora",
                 "base_model": CONFIG["base_model"],
                 "lora_r": lora_r,
+                "lora_alpha": lora_alpha,
             }},
             indent=2,
         ),
@@ -497,7 +641,10 @@ def render_mlx_adapter_compare_script(
     if model_revision.strip():
         validate_hf_revision(model_revision, required=True)
     eval_prompts = normalize_prompt_batch(prompt, prompts)
-    tokens = int(max_new_tokens)
+    try:
+        tokens = int(max_new_tokens)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise StudioError("DF618", "max_new_tokens must be between 16 and 1024") from exc
     if tokens < 16 or tokens > 1024:
         raise StudioError("DF618", "max_new_tokens must be between 16 and 1024")
     adapter_zip_name = Path(adapter_zip_path).name
@@ -514,6 +661,7 @@ def render_mlx_adapter_compare_script(
         },
         indent=2,
         ensure_ascii=False,
+        allow_nan=False,
     )
     prelude = _render_colab_runtime_prelude(
         cfg_json,
@@ -684,6 +832,7 @@ def render_mlx_export_script(
         },
         indent=2,
         ensure_ascii=False,
+        allow_nan=False,
     )
     prelude = _render_colab_runtime_prelude(
         cfg_json,

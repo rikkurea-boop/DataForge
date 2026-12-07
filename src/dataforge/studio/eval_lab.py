@@ -24,10 +24,21 @@ from .models import (
     stable_digest,
     utc_now_iso,
 )
+from .speech_metrics import (
+    _MAX_TEXT_CHARS,
+    _MAX_WORDS,
+    _error_rate,
+    _SpeechMetric,
+    _SpeechResult,
+    _SpeechWork,
+    _summarize_speech_metrics,
+)
 
+_SPEECH_RULE_METRICS: dict[str, _SpeechMetric] = {"max_wer": "wer", "max_cer": "cer"}
+_SPEECH_MAX_UNITS = {"wer": _MAX_WORDS, "cer": _MAX_TEXT_CHARS}
 EVAL_RUBRIC_RULE_KINDS = frozenset({
     "exact_match", "contains", "not_contains", "regex", "json_valid",
-    "json_schema", "min_length", "max_length", "token_overlap", "word_count",
+    "json_schema", "min_length", "max_length", "token_overlap", "word_count", *_SPEECH_RULE_METRICS,
 })
 MAX_RULES = 50
 MAX_SAMPLES = 500
@@ -60,6 +71,99 @@ def _number(value: object, name: str, low: float = -float("inf"), high: float = 
         or not low <= value <= high
     ):
         raise _invalid(name)
+
+
+def _validate_speech_expectations(expectations: object) -> None:
+    if not isinstance(expectations, dict) or expectations.keys() - _SPEECH_RULE_METRICS.values():
+        raise _invalid("speech_expectations")
+    for metric, check in expectations.items():
+        name = f"speech_expectations {metric}"
+        if not isinstance(check, dict) or check.keys() != {"value", "threshold", "passed"}:
+            raise _invalid(name)
+        _number(check["value"], f"{name} value", 0, float(_SPEECH_MAX_UNITS[metric]))
+        _number(check["threshold"], f"{name} threshold", 0, 2)
+        if check["passed"] is not bool(check["value"] <= check["threshold"]):
+            raise _invalid(f"{name} passed")
+
+
+def _validate_speech_report(report: object, *, sample_count: int, grouped: bool = False) -> None:
+    if not isinstance(report, dict):
+        raise _invalid("speech_metrics report")
+    allowed = {"total_samples", "normalization_config"}
+    total = report.get("total_samples")
+    if type(total) is not int or not 0 <= total <= sample_count:
+        raise _invalid("speech_metrics total_samples")
+    config = report.get("normalization_config")
+    if (
+        not isinstance(config, dict)
+        or config.keys() != {"lowercase", "strip_punctuation", "collapse_whitespace", "nfkc", "strip_spaces"}
+        or not all(type(value) is bool for value in config.values())
+    ):
+        raise _invalid("speech_metrics normalization_config")
+    if grouped:
+        allowed.add("rule_ids")
+        rule_ids = report.get("rule_ids")
+        if not isinstance(rule_ids, list) or len(rule_ids) > MAX_RULES:
+            raise _invalid("speech_metrics rule_ids")
+        for rule_id in rule_ids:
+            require_text(rule_id, "speech_metrics rule_ids", max_chars=128)
+
+    has_metric = False
+    for metric, unit in (("wer", "word"), ("cer", "char")):
+        corpus_key, mean_key = f"corpus_{metric}", f"mean_sample_{metric}"
+        ref_key, edits_key = f"total_ref_{unit}s", f"total_{unit}_edits"
+        keys = (corpus_key, mean_key, ref_key, edits_key)
+        if report.keys().isdisjoint(keys):
+            continue
+        has_metric = True
+        allowed.update(keys)
+        max_units = _SPEECH_MAX_UNITS[metric]
+        max_count = total * max_units
+        for key in (ref_key, edits_key):
+            count = report.get(key)
+            if type(count) is not int or not 0 <= count <= max_count:
+                raise _invalid(f"speech_metrics {key}")
+        _number(report.get(corpus_key), f"speech_metrics {corpus_key}", 0, float(max_count))
+        _number(report.get(mean_key), f"speech_metrics {mean_key}", 0, float(max_units) if total else 0.0)
+        edits = report[edits_key]
+        ref_count = report[ref_key]
+        corpus_rate = report[corpus_key]
+        expected_corpus = _error_rate(edits, ref_count)
+        corpus_matches = (
+            math.isclose(corpus_rate, expected_corpus, rel_tol=1e-9, abs_tol=0.0)
+            if edits and ref_count else corpus_rate == expected_corpus
+        )
+        if not corpus_matches:
+            raise _invalid(f"speech_metrics {corpus_key}")
+        mean_rate = report[mean_key]
+        if edits == 0:
+            valid_mean = mean_rate == 0.0
+        elif ref_count == 0:
+            # A metric may be measured on only a subset of the report's samples.
+            valid_mean = any(
+                1 <= (nonempty := round(mean_rate * measured)) <= min(measured, edits)
+                and math.isclose(mean_rate, nonempty / measured, rel_tol=1e-9, abs_tol=0.0)
+                for measured in range(1, total + 1)
+            )
+        else:
+            valid_mean = mean_rate > 0.0
+        if not valid_mean:
+            raise _invalid(f"speech_metrics {mean_key}")
+        if total == 1 and not math.isclose(mean_rate, corpus_rate, rel_tol=1e-9, abs_tol=0.0):
+            raise _invalid(f"speech_metrics {mean_key}")
+    if not has_metric or report.keys() != allowed:
+        raise _invalid("speech_metrics report")
+
+
+def _validate_speech_metrics(metrics: object, *, sample_count: int) -> None:
+    if isinstance(metrics, dict) and "groups" in metrics:
+        groups = metrics["groups"]
+        if metrics.keys() != {"groups"} or not isinstance(groups, list) or not 1 <= len(groups) <= MAX_RULES + 1:
+            raise _invalid("speech_metrics groups")
+        for report in groups:
+            _validate_speech_report(report, sample_count=sample_count, grouped=True)
+    else:
+        _validate_speech_report(metrics, sample_count=sample_count)
 
 
 def _items(
@@ -127,6 +231,8 @@ class EvalRubricRule(_EvalContract):
     threshold: float | None = None
     case_sensitive: bool = False
     description: str = ""
+    lowercase: bool | None = None
+    strip_punctuation: bool | None = None
 
     def __post_init__(self) -> None:
         require_text(self.rule_id, "rule_id", max_chars=128)
@@ -138,11 +244,24 @@ class EvalRubricRule(_EvalContract):
             _text(self.target, "target", optional=True, max_chars=limit)
         if self.schema is not None and not isinstance(self.schema, dict):
             raise _invalid("schema")
-        if self.threshold is not None:
+        if self.kind in _SPEECH_RULE_METRICS:
+            _number(self.threshold, f"{self.kind} threshold", 0, 2)
+        elif self.threshold is not None:
             _number(self.threshold, "threshold", low=0)
+        for name in ("lowercase", "strip_punctuation"):
+            value = getattr(self, name)
+            if value is not None and (self.kind not in _SPEECH_RULE_METRICS or type(value) is not bool):
+                raise _invalid(name)
         if not isinstance(self.case_sensitive, bool):
             raise _invalid("case_sensitive")
         _text(self.description, "description", optional=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = super().to_dict()
+        for name in ("lowercase", "strip_punctuation"):
+            if data[name] is None:
+                del data[name]
+        return data
 
 
 @dataclass(frozen=True)
@@ -160,6 +279,9 @@ class EvalRubricSpec(_EvalContract):
             raise _invalid("rules")
         _number(self.pass_threshold, "pass_threshold", 0, 100)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "rules": [rule.to_dict() for rule in self.rules]}
+
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Self:
         return cls._from_dict(raw, rules=EvalRubricRule)
@@ -174,12 +296,16 @@ class EvalSampleScore(_EvalContract):
     score: float = 0.0
     passed: bool = False
     rule_scores: tuple[dict[str, Any], ...] = ()
+    speech_expectations: dict[str, Any] | None = None
+    reference_missing: bool | None = None
 
     def __post_init__(self) -> None:
         require_text(self.sample_id, "sample_id", max_chars=128)
         _text(self.prompt, "prompt")
         _text(self.output, "output", optional=True)
         _text(self.reference, "reference", optional=True)
+        if self.reference_missing is not None and (self.reference_missing is not True or self.reference != ""):
+            raise _invalid("reference_missing")
         _number(self.score, "score", 0, 100)
         if not isinstance(self.passed, bool):
             raise _invalid("passed")
@@ -195,6 +321,15 @@ class EvalSampleScore(_EvalContract):
                         json.dumps(value, allow_nan=False)
                     except (TypeError, ValueError, RecursionError):
                         raise _invalid(f"rule_scores {key}") from None
+        if self.speech_expectations is not None:
+            _validate_speech_expectations(self.speech_expectations)
+
+    def to_dict(self) -> dict[str, Any]:
+        data = super().to_dict()
+        for name in ("speech_expectations", "reference_missing"):
+            if data[name] is None:
+                del data[name]
+        return data
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Self:
@@ -254,6 +389,7 @@ class EvalSuiteResult(_EvalContract):
     samples: tuple[EvalSampleScore, ...]
     created_at: str = field(default_factory=utc_now_iso)
     artifact_path: str = ""
+    speech_metrics: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         for name in ("eval_id", "suite_name", "rubric_id", "created_at"):
@@ -273,9 +409,14 @@ class EvalSuiteResult(_EvalContract):
         ):
             raise _invalid("sample_count or passed_count")
         _text(self.artifact_path, "artifact_path", optional=True)
+        if self.speech_metrics is not None:
+            _validate_speech_metrics(self.speech_metrics, sample_count=self.sample_count)
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "samples": [sample.to_dict() for sample in self.samples]}
+        data = {**super().to_dict(), "samples": [sample.to_dict() for sample in self.samples]}
+        if self.speech_metrics is None:
+            del data["speech_metrics"]
+        return data
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Self:
@@ -662,7 +803,7 @@ def _grade_rule(
     return float(passed), passed, f"{kind} {'passed' if passed else 'failed'}"
 
 
-def _sample_from_input(sample: dict[str, Any], index: int) -> EvalSampleScore:
+def _sample_from_input(sample: dict[str, Any], index: int, *, speech: bool) -> EvalSampleScore:
     if not isinstance(sample.get("output"), str):
         raise _invalid("sample output")
     fallback = f"sample-{index}"
@@ -675,18 +816,107 @@ def _sample_from_input(sample: dict[str, Any], index: int) -> EvalSampleScore:
             candidate = str(value or "")
             if candidate.strip():
                 prompt = candidate
+    reference = sample.get("reference", None if speech else "")
+    reference_missing = True if speech and reference is None else None
     return EvalSampleScore(
         sample_id=sample.get("sample_id", fallback),
         prompt=prompt or fallback,
         output=sample["output"],
-        reference=sample.get("reference", ""),
+        reference="" if reference_missing else reference,
+        reference_missing=reference_missing,
     )
 
 
+def _speech_rate(result: _SpeechResult, metric: _SpeechMetric) -> float:
+    word, char = result
+    if metric == "wer":
+        assert word is not None
+        return word["wer"]
+    assert char is not None
+    return char["cer"]
+
+
+def _speech_suite(
+    rows: tuple[dict[str, Any], ...], samples: tuple[EvalSampleScore, ...], rules: tuple[EvalRubricRule, ...],
+    rule_metrics: dict[str, _SpeechMetric],
+) -> tuple[dict[str, dict[int, _SpeechResult]], dict[int, dict[str, Any]], dict[str, Any] | None]:
+    if not rule_metrics:
+        return {}, {}, None
+    groups: dict[tuple[str | None, bool, bool], list[str]] = {}
+    for rule in rules:
+        if rule.rule_id in rule_metrics:
+            lowercase = rule.lowercase if rule.lowercase is not None else not rule.case_sensitive
+            groups.setdefault((rule.target, lowercase, rule.strip_punctuation is not False), []).append(rule.rule_id)
+
+    # Optional inline expectations use the sample reference and default normalization.
+    expected: dict[int, dict[_SpeechMetric, float]] = {}
+    enabled_metrics = tuple(dict.fromkeys(rule_metrics.values()))
+    for index, row in enumerate(rows):
+        for metric in enabled_metrics:
+            name = f"expected_{metric}"
+            if name in row:
+                _number(row[name], name, 0, 2)
+                if samples[index].reference_missing:
+                    raise _invalid(f"sample reference for {name}")
+                expected.setdefault(index, {})[metric] = row[name]
+    default_group = (None, True, True)
+    if expected:
+        groups.setdefault(default_group, [])
+
+    work = _SpeechWork()
+    by_rule = {}
+    expectation_results = {}
+    reports = []
+    for group, rule_ids in groups.items():
+        target, lowercase, strip_punctuation = group
+        group_metrics = {rule_metrics[rule_id] for rule_id in rule_ids}
+        report_metrics = group_metrics.copy()
+        measured = {}
+        for index, sample in enumerate(samples):
+            if target is None and sample.reference_missing:
+                continue
+            reference = sample.reference if target is None else target
+            metrics = group_metrics | expected.get(index, {}).keys() if group == default_group else group_metrics
+            if not metrics:
+                continue
+            report_metrics.update(metrics)
+            measured[index] = work.evaluate(
+                reference, sample.output, lowercase=lowercase, strip_punctuation=strip_punctuation, metrics=metrics,
+            )
+        for rule_id in rule_ids:
+            by_rule[rule_id] = measured
+        if group == default_group:
+            for index, limits in expected.items():
+                checks = {}
+                for metric, threshold in limits.items():
+                    value = _speech_rate(measured[index], metric)
+                    checks[metric] = {"value": value, "threshold": threshold, "passed": value <= threshold}
+                expectation_results[index] = checks
+        report = _summarize_speech_metrics(
+            measured.values(), lowercase=lowercase, strip_punctuation=strip_punctuation, metrics=report_metrics,
+        )
+        reports.append({"rule_ids": rule_ids, **report})
+
+    if len(reports) == 1:
+        report = reports[0]
+        del report["rule_ids"]
+        return by_rule, expectation_results, report
+    return by_rule, expectation_results, {"groups": reports}
+
+
 def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
-    """Evaluate each supplied output locally and weight its rule scores."""
-    samples = tuple(_sample_from_input(sample, index) for index, sample in enumerate(request.samples, 1))
+    """Weight rubric scores and report corpus speech metrics when requested.
+
+    Speech rules share a corpus report when their reference source and settings
+    agree. Otherwise each group reports its own corpus and rule IDs. Inline
+    expected_wer/expected_cer values for enabled metrics are per-sample maximums
+    reported separately from the weighted rubric score.
+    """
     rules = request.rubric.rules
+    rule_metrics = {rule.rule_id: _SPEECH_RULE_METRICS[rule.kind] for rule in rules if rule.kind in _SPEECH_RULE_METRICS}
+    samples = tuple(
+        _sample_from_input(sample, index, speech=bool(rule_metrics)) for index, sample in enumerate(request.samples, 1)
+    )
     longest_output = max((len(sample.output) for sample in samples), default=0)
     regex_rule_count = sum(rule.kind == "regex" for rule in rules)
     per_eval_cap = max(25_000, _MAX_SUITE_REGEX_WORK // max(1, len(samples) * regex_rule_count))
@@ -709,19 +939,32 @@ def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
         eval_id = stable_digest("eval", request.to_dict())
     except (TypeError, ValueError, RecursionError):
         raise _invalid("request JSON") from None
+    speech_scores, expectation_results, speech_metrics = _speech_suite(request.samples, samples, rules, rule_metrics)
     need_json = any(rule.kind in {"json_valid", "json_schema"} for rule in rules)
     scale = max(rule.weight for rule in rules) or 1.0
     weights = [rule.weight / scale for rule in rules]
     total_weight = math.fsum(weights)
     scored = []
-    for sample in samples:
+    for index, sample in enumerate(samples):
         parsed_json = _strict_json(sample.output) if need_json else (False, None)
         details = []
         for rule in rules:
-            score, passed, reason = _grade_rule(rule, sample, operands.get(rule.rule_id), parsed_json)
+            metric = rule_metrics.get(rule.rule_id)
+            observed = {}
+            if metric is None:
+                score, passed, reason = _grade_rule(rule, sample, operands.get(rule.rule_id), parsed_json)
+            elif index in speech_scores[rule.rule_id]:
+                value = _speech_rate(speech_scores[rule.rule_id][index], metric)
+                threshold = rule.threshold
+                assert threshold is not None
+                passed = value <= threshold
+                score, reason = float(passed), f"{metric.upper()} {value:.4f}, threshold {threshold:g}"
+                observed[metric] = value
+            else:
+                score, passed, reason = 0.0, False, "No target or reference supplied"
             details.append({
                 "rule_id": rule.rule_id, "kind": rule.kind, "passed": passed,
-                "score": score, "weight": rule.weight, "reason": reason,
+                "score": score, "weight": rule.weight, "reason": reason, **observed,
             })
         weighted_score = math.fsum(item["score"] * weight for item, weight in zip(details, weights))
         score = 100 * (weighted_score / total_weight) if total_weight else 0.0
@@ -729,6 +972,8 @@ def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
             sample_id=sample.sample_id, prompt=sample.prompt, output=sample.output,
             reference=sample.reference, score=score, passed=score >= request.rubric.pass_threshold,
             rule_scores=tuple(details),
+            speech_expectations=expectation_results.get(index),
+            reference_missing=sample.reference_missing,
         ))
     passed_count = sum(sample.passed for sample in scored)
     return EvalSuiteResult(
@@ -742,6 +987,7 @@ def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
         sample_count=len(scored),
         passed_count=passed_count,
         samples=tuple(scored),
+        speech_metrics=speech_metrics,
     )
 
 

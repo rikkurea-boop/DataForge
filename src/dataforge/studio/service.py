@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import json
 import math
@@ -51,11 +50,11 @@ from dataforge.security.supply_chain import (
     validate_hf_revision,
 )
 
-from . import service_eval, service_weights
+from . import service_eval, service_multimodal, service_training, service_weights
 from .bundles import (
+    DEFAULT_WHISPER_MAX_DURATION_MS,
     MultimodalBundleStore,
     MultimodalSample,
-    cleanup_readonly_view,
 )
 from .colab import (
     DEFAULT_COLAB_SPECS,
@@ -80,11 +79,7 @@ from .compute import (
     LocalMlxComputeBackend,
 )
 from .finetune import (
-    _SEQ2SEQ_PACKAGES,
-    _UNSLOTH_PACKAGES,
-    _notebook_upload_cell,
     FinetuneJobConfig,
-    build_ipynb_notebook,
     default_local_run_hint,
     is_seq2seq_translation_model,
     render_adapter_compare_script,
@@ -150,7 +145,6 @@ from .recipes import (
     RecipeRegistry,
     TrainingRecipe,
     build_default_recipe_registry,
-    verify_output_manifest,
 )
 from .ssh import (
     SshComputeBackend,
@@ -160,7 +154,7 @@ from .ssh import (
     secrets_delete_payload,
     secrets_set_payload,
     secrets_status_payload,
-    stage_bundle_over_ssh,
+    stage_bundle_over_ssh,  # noqa: F401 - Used by service_multimodal for SSH dispatch.
 )
 from .steering import (
     render_steering_compare_script,
@@ -174,6 +168,7 @@ from .telemetry import (
     bounded_telemetry_events,
     to_jupyter_contents_path,
 )
+from .training_config import ProTrainingConfig
 from .weights import inspect_steering_vector
 
 ColabClientFactory = Callable[[str], ColabApiClient]
@@ -1180,119 +1175,38 @@ class StudioService:
         pair_trait_filter: str | None = None,
         resume_from_checkpoint: str | None = None,
         colab_gpu_fallback_order: Sequence[str] | None = None,
+        pro_config: ProTrainingConfig | Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Generate and save a standalone nbformat 4.5 Colab notebook for Studio fine-tuning."""
-        clean_model = require_text(base_model, "base_model", max_chars=256)
-        cfg = self.get_config()
-        resolved_spec = (runtime_spec or "").strip() or cfg.default_spec
-        resolved_order = (
-            cfg.colab_gpu_fallback_order if colab_gpu_fallback_order is None
-            else normalize_colab_fallback_order(colab_gpu_fallback_order)
-        )
-        try:
-            epochs_i = int((epochs or "1").strip() or "1")
-            lora_r_i = int((lora_r or "16").strip() or "16")
-            lr_f = float((learning_rate or "0.0002").strip() or "0.0002")
-            lisa_i = int((lisa_layers or "0").strip() or "0")
-        except ValueError:
-            raise StudioError("DF618", "epochs, lora_r, learning_rate, and lisa_layers must be numeric") from None
-        if epochs_i < 1 or lora_r_i < 1 or not math.isfinite(lr_f) or lr_f <= 0 or lisa_i < 0:
-            raise StudioError("DF618", "Notebook hyperparameters are out of valid range")
-
-        slug = safe_export_slug(clean_model.split("/")[-1], fallback="dataforge_colab")
-        is_preference = training_objective in {"dpo", "orpo"}
-        dataset_name = "preference_dataset.jsonl" if is_preference else "sft_dataset.jsonl"
-        ft_cfg = FinetuneJobConfig(
-            base_model=clean_model,
-            sft_jsonl_path=dataset_name,
-            output_name=slug,
-            epochs=epochs_i,
-            lora_r=lora_r_i,
-            learning_rate=lr_f,
-            runtime_spec=resolved_spec,
-            lisa_layers=lisa_i,
+        return service_training.service_export_colab_notebook(
+            self,
+            base_model=base_model,
+            manifest_artifact_id=manifest_artifact_id,
+            epochs=epochs,
+            lora_r=lora_r,
+            learning_rate=learning_rate,
+            runtime_spec=runtime_spec,
+            vaccine_vector_id=vaccine_vector_id,
+            lisa_layers=lisa_layers,
+            scratchpad_code=scratchpad_code,
             training_objective=training_objective,
             beta=beta,
             preference_source=preference_source,
             pair_trait_filter=pair_trait_filter,
             resume_from_checkpoint=resume_from_checkpoint,
-            colab_gpu_fallback_order=resolved_order,
+            colab_gpu_fallback_order=colab_gpu_fallback_order,
+            pro_config=pro_config,
         )
-        if not is_preference and manifest_artifact_id.strip():
-            with contextlib.suppress(StudioError, DesktopDataError):
-                bundle = export_unsloth_sft_jsonl(
-                    self.workspace,
-                    manifest_artifact_id=manifest_artifact_id.strip(),
-                )
-                dataset_name = Path(bundle.sft_jsonl_path).name
-
-        vaccine_path: str | None = None
-        if vaccine_vector_id.strip():
-            vaccine_path = self._load_vector(vaccine_vector_id.strip()).vector_path
-            with self._open_finetune_artifact(vaccine_path, "vaccine vector"):
-                pass
-        is_seq2seq = is_seq2seq_translation_model(clean_model)
-        pip_pkgs = " ".join(_SEQ2SEQ_PACKAGES if is_seq2seq else (*_UNSLOTH_PACKAGES, "safetensors"))
-        cells: list[tuple[str, str]] = [
-            (
-                "markdown",
-                (
-                    f"# DataForge Studio: Colab Fine-Tune (`{slug}`)\n\n"
-                    f"- **Base model:** `{clean_model}`\n"
-                    f"- **Target runtime:** `{resolved_spec}` | **Epochs:** `{epochs_i}` | **LoRA r:** `{lora_r_i}` | **LR:** `{lr_f}`"
-                ),
-            ),
-            (
-                "code",
-                f"!nvidia-smi\n%pip install -q {pip_pkgs}\n",
-            ),
-        ]
-        dataset_metadata: dict[str, Any] = {}
-        if is_preference:
-            report = self._export_finetune_preferences(
-                ft_cfg, manifest_artifact_id=manifest_artifact_id, output_name=slug,
-            )
-            inline_limit = 256 * 1024
-            with self._open_finetune_artifact(report["path"], "exported preference dataset") as dataset:
-                inline = os.fstat(dataset.fileno()).st_size <= inline_limit
-                data = dataset.read(inline_limit + 1) if inline else b""
-            inline = inline and len(data) <= inline_limit
-            if inline:
-                # Base64 keeps JSON escaping from expanding the IPC response beyond its frame limit.
-                encoded = base64.b64encode(data).decode("ascii")
-                dataset_cell = (
-                    "from base64 import b64decode\n"
-                    "from pathlib import Path\n"
-                    f"Path({dataset_name!r}).write_bytes(b64decode({encoded!r}))\n"
-                )
-            else:
-                dataset_name = Path(report["path"]).name
-                dataset_cell = _notebook_upload_cell(dataset_name)
-            dataset_metadata = {"dataset_inlined": inline, "preference_dataset_path": report["path"]}
-            cells.append(("code", dataset_cell))
-        if vaccine_path:
-            cells.append(("code", _notebook_upload_cell(Path(vaccine_path).name)))
-        ft_cfg = replace(ft_cfg, sft_jsonl_path=dataset_name, vaccine_vector_path=vaccine_path)
-        script_text = render_unsloth_training_script(ft_cfg, remote_dataset_path=dataset_name)
-        cells.append(("code", script_text))
-        if scratchpad_code.strip():
-            cells.append(("code", scratchpad_code.rstrip() + "\n"))
-
-        filename = f"{slug}_colab.ipynb"
-        notebook = build_ipynb_notebook(filename, cells)
-        notebook_json = json.dumps(notebook, indent=2, ensure_ascii=False) + "\n"
-        self.notebooks_dir.mkdir(parents=True, exist_ok=True)
-        dest = self.notebooks_dir / filename
-        atomic_write_text(dest, notebook_json)
-        return {
-            "filename": filename,
-            "relative_path": f"studio/notebooks/{filename}",
-            "cell_count": len(cells),
-            "notebook_json": notebook_json,
-            **dataset_metadata,
-        }
 
     notebook_export = export_colab_notebook
+
+    def estimate_vram(self, **kwargs: Any) -> dict[str, Any]:
+        return service_training.service_estimate_vram(self, **kwargs)
+
+    def export_training_preset(self, **kwargs: Any) -> dict[str, Any]:
+        return service_training.service_export_training_preset(self, **kwargs)
+
+    def import_training_preset(self, **kwargs: Any) -> dict[str, Any]:
+        return service_training.service_import_training_preset(self, **kwargs)
 
     def colab_list_specs(self) -> dict[str, Any]:
         cfg = self.get_config()
@@ -1730,6 +1644,7 @@ class StudioService:
         pair_trait_filter: str | None = None,
         resume_from_checkpoint: str | None = None,
         colab_gpu_fallback_order: Sequence[str] | None = None,
+        pro_config: ProTrainingConfig | Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         cfg = self.get_config()
         resolved_revision = validate_hf_revision(model_revision, required=False) or ""
@@ -1763,6 +1678,7 @@ class StudioService:
             pair_trait_filter=pair_trait_filter,
             resume_from_checkpoint=resume_from_checkpoint,
             colab_gpu_fallback_order=resolved_order,
+            pro_config=pro_config,
         )
         is_seq2seq = is_seq2seq_translation_model(base_model)
         recipe_task = "text_seq2seq" if is_seq2seq else f"text_{training_objective}"
@@ -1815,20 +1731,17 @@ class StudioService:
             vaccine_vector_path=vaccine_vec_path,
         )
         nb_path = self.notebooks_dir / f"{run_id}_unsloth.ipynb"
-        job_plan = self._recipe_registry.compile(
+        job_plan = service_training.compile_text_training(
+            self,
             task=recipe_task,
             model_family=model_family,
             bundle=ft_cfg,
             capabilities=capabilities,
-            options={
-                "task": recipe_task,
-                "model_family": model_family,
-                "dataset_digest": artifacts.get("preference_sha256") or "",
-            },
+            dataset_digest=artifacts.get("preference_sha256") or "",
             notebook_destination=nb_path,
-            script_renderer=render_unsloth_training_script,
-            notebook_writer=write_unsloth_notebook,
         )
+        digest_metadata = service_training.effective_settings_metadata(job_plan.options)
+        dataset_bundle.update(digest_metadata)
         script_text = job_plan.script_text
         script_path = self.scripts_dir / f"{run_id}_unsloth.py"
         atomic_write_text(script_path, script_text)
@@ -1846,6 +1759,7 @@ class StudioService:
             "recipe_id": job_plan.recipe_id,
             "recipe_version": job_plan.recipe_version,
             "plan_digest": job_plan.plan_digest,
+            **digest_metadata,
         }
         if is_preference:
             base_cfg_summary["beta"] = beta
@@ -2299,465 +2213,71 @@ class StudioService:
         runtime_spec: str | None = None,
         allow_unsloth_lgpl: bool = False,
         async_mode: bool = False,
+        pro_config: ProTrainingConfig | Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Compile, launch, and verify a VLM SFT run against an immutable MultimodalBundle."""
-        cfg = self.get_config()
-        resolved_mode: ExecutionMode = execution_mode or cfg.execution_mode
-        if resolved_mode not in VALID_EXECUTION_MODES:
-            raise StudioError(
-                "DF618",
-                "execution_mode must be colab_api, notebook_fallback, local, local_mlx, or ssh_remote",
-            )
-        resolved_revision = validate_hf_revision(model_revision, required=False) or ""
-        resolved_spec = self._runtime_spec_for_mode(resolved_mode, cfg, runtime_spec)
-        is_local_mode = resolved_mode in LOCAL_EXECUTION_MODES
-        is_ssh_mode = resolved_mode == "ssh_remote"
-
-        with MultimodalBundleStore.for_workspace(self.workspace) as store:
-            manifest = store.load_bundle(bundle_id)
-            store.verify_bundle(bundle_id)
-        if manifest.modality != "vlm":
-            raise StudioError("DF618", f"VLM launch requires modality='vlm', got {manifest.modality!r}")
-
-        capabilities = RecipeCapabilities(
-            execution_mode=resolved_mode,
-            allow_unsloth_lgpl=bool(allow_unsloth_lgpl),
-        )
-        # Fail fast for Preview-only local_mlx before touching tokens or staging dirs.
-        self._recipe_registry.resolve(task="vlm_sft", model_family="vlm", execution_mode=resolved_mode)
-
-        now = utc_now_iso()
-        run_id = f"vlm-{uuid4().hex}"
-        resolved_out_name = output_name or run_id
-        nb_path = self.notebooks_dir / f"{run_id}_vlm_sft.ipynb"
-        script_path = self.scripts_dir / f"{run_id}_vlm_sft.py"
-        download_dir = self.studio_dir / "adapters" / run_id
-
-        base_options: dict[str, Any] = {
-            "base_model": base_model,
-            "model_revision": resolved_revision,
-            "output_name": resolved_out_name,
-            "epochs": epochs,
-            "lora_r": lora_r,
-            "lora_alpha": lora_r if lora_alpha is None else lora_alpha,
-            "learning_rate": learning_rate,
-            "batch_size": batch_size,
-            "max_seq_length": max_seq_length,
-            "min_pixels": min_pixels,
-            "max_pixels": max_pixels,
-            "load_in_4bit": bool(load_in_4bit),
-        }
-        job_plan = self._recipe_registry.compile(
-            task="vlm_sft",
-            model_family="vlm",
-            bundle=manifest,
-            capabilities=capabilities,
-            options=base_options,
-            notebook_destination=nb_path,
+        return service_multimodal.vlm_finetune_launch_pro(
+            self,
+            bundle_id=bundle_id,
+            base_model=base_model,
+            output_name=output_name,
+            epochs=epochs,
+            lora_r=lora_r,
+            lora_alpha=lora_alpha,
+            learning_rate=learning_rate,
+            batch_size=batch_size,
+            max_seq_length=max_seq_length,
+            min_pixels=min_pixels,
+            max_pixels=max_pixels,
+            load_in_4bit=load_in_4bit,
+            model_revision=model_revision,
+            execution_mode=execution_mode,
+            runtime_spec=runtime_spec,
+            allow_unsloth_lgpl=allow_unsloth_lgpl,
+            async_mode=async_mode,
+            pro_config=pro_config,
         )
 
-        _, token = self._resolve_execution(resolved_mode)
-        atomic_write_text(script_path, job_plan.script_text)
-
-        artifacts: dict[str, str] = {
-            "notebook_path": str(nb_path),
-            "script_path": str(script_path),
-        }
-        active_plan = {"plan": job_plan}
-        base_cfg_summary: dict[str, Any] = {
-            "task": "vlm_sft",
-            "epochs": int(epochs),
-            "lora_r": int(lora_r),
-            "lora_alpha": int(base_options["lora_alpha"]),
-            "learning_rate": float(learning_rate),
-            "batch_size": int(batch_size),
-            "max_seq_length": int(max_seq_length),
-            "min_pixels": int(min_pixels),
-            "max_pixels": int(max_pixels),
-            "load_in_4bit": bool(load_in_4bit),
-            "allow_unsloth_lgpl": bool(allow_unsloth_lgpl),
-            "bundle_id": manifest.bundle_id,
-            "bundle_digest": manifest.bundle_digest,
-            "sample_count": sum(int(v) for v in manifest.split_counts.values()),
-            "recipe_id": job_plan.recipe_id,
-            "recipe_version": job_plan.recipe_version,
-            "plan_digest": job_plan.plan_digest,
-        }
-
-        def _make_record(
-            cur_status: str,
-            *,
-            events: tuple[dict[str, Any], ...] = (),
-            extra_artifacts: Mapping[str, str] | None = None,
-            error: str | None = None,
-            actual_runtime_spec: str | None = None,
-            gpu_auto_shutdown: bool = False,
-            local_compute: bool = False,
-            ssh_remote: bool = False,
-            verified_output: Mapping[str, Any] | None = None,
-        ) -> StudioRunRecord:
-            events = tuple(_redact_colab_output(bounded_telemetry_events(events)))
-            merged_artifacts = dict(artifacts)
-            if extra_artifacts:
-                merged_artifacts.update(extra_artifacts)
-            merged_summary = dict(base_cfg_summary)
-            merged_summary["plan_digest"] = active_plan["plan"].plan_digest
-            if verified_output is not None:
-                merged_summary["verified_output_manifest"] = dict(verified_output)
-            final_runtime_spec = resolved_spec
-            if local_compute:
-                merged_summary["local_compute"] = True
-                merged_summary["gpu_auto_shutdown"] = False
-                if actual_runtime_spec:
-                    final_runtime_spec = actual_runtime_spec
-            elif ssh_remote:
-                merged_summary["ssh_remote"] = True
-                merged_summary["gpu_auto_shutdown"] = False
-                if actual_runtime_spec:
-                    final_runtime_spec = actual_runtime_spec
-            else:
-                if actual_runtime_spec and actual_runtime_spec != resolved_spec:
-                    final_runtime_spec = actual_runtime_spec
-                    merged_summary["requested_runtime_spec"] = resolved_spec
-                if gpu_auto_shutdown:
-                    merged_summary["gpu_auto_shutdown"] = True
-            completed_ev = next(
-                (
-                    ev
-                    for ev in reversed(events)
-                    if isinstance(ev, Mapping) and ev.get("stage") == "training_completed"
-                ),
-                {},
-            )
-            if "train_loss" in completed_ev:
-                merged_summary["train_loss"] = completed_ev["train_loss"]
-            if "train_rows" in completed_ev:
-                merged_summary["train_rows"] = completed_ev["train_rows"]
-            rec = StudioRunRecord(
-                run_id=run_id,
-                kind="finetune",
-                status=cur_status,
-                execution_mode=resolved_mode,
-                base_model=base_model,
-                runtime_spec=final_runtime_spec,
-                created_at=now,
-                updated_at=utc_now_iso(),
-                config_summary=merged_summary,
-                artifacts=merged_artifacts,
-                events=events,
-                error=error,
-            )
-            self._save_run(rec)
-            return rec
-
-        can_execute_live = (
-            (resolved_mode == "colab_api" and bool(token))
-            or resolved_mode == "local"
-            or is_ssh_mode
+    def whisper_finetune_launch(
+        self,
+        *,
+        bundle_id: str,
+        base_model: str,
+        output_name: str | None = None,
+        epochs: int = 1,
+        lora_r: int = 16,
+        lora_alpha: int | None = None,
+        learning_rate: float = 2e-4,
+        batch_size: int = 1,
+        language: str | None = None,
+        task: Literal["transcribe", "translate"] = "transcribe",
+        max_duration_ms: int = DEFAULT_WHISPER_MAX_DURATION_MS,
+        load_in_4bit: bool = False,
+        model_revision: str = "",
+        execution_mode: ExecutionMode | None = None,
+        runtime_spec: str | None = None,
+        async_mode: bool = True,
+        pro_config: ProTrainingConfig | Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return service_multimodal.whisper_finetune_launch(
+            self,
+            bundle_id=bundle_id,
+            base_model=base_model,
+            output_name=output_name,
+            epochs=epochs,
+            lora_r=lora_r,
+            lora_alpha=lora_alpha,
+            learning_rate=learning_rate,
+            batch_size=batch_size,
+            language=language,
+            task=task,
+            max_duration_ms=max_duration_ms,
+            load_in_4bit=load_in_4bit,
+            model_revision=model_revision,
+            execution_mode=execution_mode,
+            runtime_spec=runtime_spec,
+            async_mode=async_mode,
+            pro_config=pro_config,
         )
-        if can_execute_live:
-            live_lock = threading.Lock()
-
-            def _execute_live(
-                on_stage_cb: Callable[[str], None] | None = None,
-                on_event_cb: Callable[[dict[str, Any]], None] | None = None,
-                cancel_event: threading.Event | None = None,
-                on_process_start: Callable[[Any], None] | None = None,
-            ) -> dict[str, Any]:
-                if resolved_mode == "local":
-                    view_parent = Path(tempfile.mkdtemp(prefix="dataforge-vlm-view-"))
-                    view_dir = view_parent / manifest.bundle_id
-                    try:
-                        with MultimodalBundleStore.for_workspace(self.workspace) as live_store:
-                            mounted = live_store.materialize_readonly_view(manifest.bundle_id, view_dir)
-                        live_plan = self._recipe_registry.compile(
-                            task="vlm_sft",
-                            model_family="vlm",
-                            bundle=manifest,
-                            capabilities=capabilities,
-                            options={**base_options, "readonly_view_dir": mounted},
-                            notebook_destination=nb_path,
-                        )
-                        active_plan["plan"] = live_plan
-                        atomic_write_text(script_path, live_plan.script_text)
-                        return self._launch_compute(
-                            mode="local",
-                            uploads=(),
-                            script=live_plan.script_text,
-                            job_tag=run_id,
-                            download_dir=download_dir,
-                            readonly_mount_dirs=live_plan.readonly_mount_dirs,
-                            bundle_manifest_path=mounted / "manifest.json",
-                            allow_network=live_plan.allow_network,
-                            on_stage=on_stage_cb,
-                            on_event=on_event_cb,
-                            cancel_event=cancel_event,
-                            on_process_start=on_process_start,
-                        )
-                    finally:
-                        cleanup_readonly_view(view_dir)
-                        shutil.rmtree(view_parent, ignore_errors=True)
-
-                if is_ssh_mode:
-                    if on_stage_cb is not None:
-                        on_stage_cb("uploading_dataset")
-                    with MultimodalBundleStore.for_workspace(self.workspace) as live_store:
-                        transfer = stage_bundle_over_ssh(
-                            cfg.ssh_host,
-                            vault=self.secret_vault,
-                            bundle_store=live_store,
-                            bundle_id=manifest.bundle_id,
-                            cancel_event=cancel_event,
-                        )
-                    live_plan = self._recipe_registry.compile(
-                        task="vlm_sft",
-                        model_family="vlm",
-                        bundle=manifest,
-                        capabilities=capabilities,
-                        options={**base_options, "bundle_root": transfer.published_location},
-                        notebook_destination=nb_path,
-                    )
-                    active_plan["plan"] = live_plan
-                    atomic_write_text(script_path, live_plan.script_text)
-                    return self._launch_compute(
-                        mode="ssh_remote",
-                        uploads=(),
-                        script=live_plan.script_text,
-                        job_tag=run_id,
-                        download_dir=download_dir,
-                        allow_network=live_plan.allow_network,
-                        on_stage=on_stage_cb,
-                        on_event=on_event_cb,
-                        cancel_event=cancel_event,
-                        on_process_start=on_process_start,
-                    )
-
-                view_parent = Path(tempfile.mkdtemp(prefix="dataforge-vlm-colab-"))
-                view_dir = view_parent / manifest.bundle_id
-                try:
-                    with MultimodalBundleStore.for_workspace(self.workspace) as live_store:
-                        mounted = live_store.materialize_readonly_view(manifest.bundle_id, view_dir)
-                    uploads: list[tuple[str, Path]] = [
-                        (f"bundles/{manifest.bundle_id}/manifest.json", mounted / "manifest.json"),
-                    ]
-                    for shard in manifest.shards:
-                        uploads.append(
-                            (f"bundles/{manifest.bundle_id}/{shard.rel_path}", mounted / shard.rel_path)
-                        )
-                    for asset in manifest.assets:
-                        uploads.append(
-                            (f"bundles/{manifest.bundle_id}/{asset.rel_path}", mounted / asset.rel_path)
-                        )
-                    return self._launch_compute(
-                        mode="colab_api",
-                        token=token,
-                        spec_id=resolved_spec,
-                        uploads=uploads,
-                        script=job_plan.script_text,
-                        job_tag=run_id,
-                        download_dir=download_dir,
-                        allow_gpu_fallback=cfg.allow_gpu_fallback,
-                        colab_gpu_fallback_order=cfg.colab_gpu_fallback_order,
-                        allow_network=job_plan.allow_network,
-                        on_stage=on_stage_cb,
-                        on_event=on_event_cb,
-                        cancel_event=cancel_event,
-                        on_process_start=on_process_start,
-                    )
-                finally:
-                    cleanup_readonly_view(view_dir)
-                    shutil.rmtree(view_parent, ignore_errors=True)
-
-            if async_mode:
-                live_events: list[dict[str, Any]] = []
-                initial_stage = "running_training" if (is_local_mode or is_ssh_mode) else "allocating_gpu"
-                stage_state = {"status": initial_stage}
-                run_key = (str(self.workspace.resolve()), run_id)
-                cancel_event = threading.Event()
-                handle = ComputeRunHandle(
-                    run_id=run_id,
-                    backend_name=resolved_mode,
-                    cancel_event=cancel_event,
-                )
-                initial_run = _make_record(
-                    initial_stage,
-                    local_compute=is_local_mode,
-                    ssh_remote=is_ssh_mode,
-                )
-
-                def _on_process_start(proc: Any) -> None:
-                    terminate_now = False
-                    with _ACTIVE_RUN_LOCK:
-                        handle.proc = proc
-                        if cancel_event.is_set():
-                            terminate_now = True
-                    if terminate_now:
-                        terminate_local_process_tree(proc)
-
-                def _is_cancelled() -> bool:
-                    if cancel_event.is_set():
-                        return True
-                    with contextlib.suppress(StudioError, OSError, json.JSONDecodeError):
-                        if self._load_run(run_id).status == "cancelled":
-                            cancel_event.set()
-                            return True
-                    return False
-
-                def _on_stage(stage: str) -> None:
-                    with live_lock:
-                        if _is_cancelled():
-                            return
-                        stage_state["status"] = stage
-                        _make_record(
-                            stage,
-                            events=tuple(live_events),
-                            local_compute=is_local_mode,
-                            ssh_remote=is_ssh_mode,
-                        )
-
-                def _on_event(ev: dict[str, Any]) -> None:
-                    with live_lock:
-                        if _is_cancelled():
-                            return
-                        append_telemetry_event(live_events, ev)
-                        _make_record(
-                            stage_state["status"],
-                            events=tuple(live_events),
-                            local_compute=is_local_mode,
-                            ssh_remote=is_ssh_mode,
-                        )
-
-                def _save_cancelled() -> None:
-                    cancelled_events = list(live_events)
-                    if not cancelled_events or cancelled_events[-1].get("stage") != "cancelled":
-                        append_telemetry_event(cancelled_events, {"stage": "cancelled", "message": "Cancelled by user"})
-                    _make_record(
-                        "cancelled",
-                        events=tuple(cancelled_events),
-                        local_compute=is_local_mode,
-                        ssh_remote=is_ssh_mode,
-                    )
-
-                def _worker() -> None:
-                    try:
-                        remote_res = _execute_live(
-                            on_stage_cb=_on_stage,
-                            on_event_cb=_on_event,
-                            cancel_event=cancel_event,
-                            on_process_start=_on_process_start,
-                        )
-                        downloaded = remote_res.get("downloaded_artifacts")
-                        with live_lock:
-                            if _is_cancelled():
-                                _save_cancelled()
-                                return
-                            verified_output = verify_output_manifest(
-                                download_dir,
-                                active_plan["plan"].expected_outputs,
-                                expected_bundle_digest=manifest.bundle_digest,
-                                expected_plan_digest=active_plan["plan"].plan_digest,
-                            )
-                            _make_record(
-                                "completed",
-                                events=tuple(remote_res.get("events") or live_events),
-                                extra_artifacts=downloaded if isinstance(downloaded, Mapping) else None,
-                                actual_runtime_spec=str(remote_res.get("resolved_runtime_spec") or resolved_spec),
-                                gpu_auto_shutdown=bool(remote_res.get("gpu_auto_shutdown")),
-                                local_compute=bool(remote_res.get("local_compute") or is_local_mode),
-                                ssh_remote=bool(remote_res.get("ssh_remote") or is_ssh_mode),
-                                verified_output=verified_output,
-                            )
-                    except StudioRunCancelled:
-                        with live_lock:
-                            _save_cancelled()
-                    except Exception as exc:  # noqa: BLE001 - fail closed into run record.
-                        with live_lock:
-                            if _is_cancelled():
-                                _save_cancelled()
-                                return
-                            _make_record(
-                                "failed",
-                                events=tuple(live_events),
-                                error=_sanitize_studio_error(redact_colab_sensitive_text(str(exc))),
-                                local_compute=is_local_mode,
-                                ssh_remote=is_ssh_mode,
-                            )
-                    finally:
-                        with _ACTIVE_RUN_LOCK:
-                            _ACTIVE_RUN_HANDLES.pop(run_key, None)
-
-                worker = threading.Thread(
-                    target=_worker,
-                    name=f"dataforge-studio-{run_id}",
-                    daemon=False,
-                )
-                handle.worker = worker
-                with _ACTIVE_RUN_LOCK:
-                    _ACTIVE_RUN_HANDLES[run_key] = handle
-                    try:
-                        worker.start()
-                    except RuntimeError:
-                        _ACTIVE_RUN_HANDLES.pop(run_key, None)
-                        _make_record("failed", error="Studio worker could not start")
-                        raise StudioError("DF099", "Studio worker could not start") from None
-                return {
-                    "run": initial_run.to_dict(),
-                    "bundle": manifest.to_dict(),
-                    "plan_digest": active_plan["plan"].plan_digest,
-                    "requires_oauth_for_live_api": False,
-                }
-
-            sync_events: list[dict[str, Any]] = []
-
-            def _on_sync_event(event: dict[str, Any]) -> None:
-                with live_lock:
-                    append_telemetry_event(sync_events, event)
-
-            try:
-                remote_res = _execute_live(on_event_cb=_on_sync_event)
-                verified_output = verify_output_manifest(
-                    download_dir,
-                    active_plan["plan"].expected_outputs,
-                    expected_bundle_digest=manifest.bundle_digest,
-                    expected_plan_digest=active_plan["plan"].plan_digest,
-                )
-            except Exception as exc:
-                with live_lock:
-                    _make_record(
-                        "failed",
-                        events=tuple(sync_events),
-                        error=_sanitize_studio_error(redact_colab_sensitive_text(str(exc))),
-                        local_compute=is_local_mode,
-                        ssh_remote=is_ssh_mode,
-                    )
-                raise
-            downloaded = remote_res.get("downloaded_artifacts")
-            with live_lock:
-                run = _make_record(
-                    "completed",
-                    events=tuple(remote_res.get("events") or sync_events),
-                    extra_artifacts=downloaded if isinstance(downloaded, Mapping) else None,
-                    actual_runtime_spec=str(remote_res.get("resolved_runtime_spec") or resolved_spec),
-                    gpu_auto_shutdown=bool(remote_res.get("gpu_auto_shutdown")),
-                    local_compute=bool(remote_res.get("local_compute") or is_local_mode),
-                    ssh_remote=bool(remote_res.get("ssh_remote") or is_ssh_mode),
-                    verified_output=verified_output,
-                )
-            return {
-                "run": run.to_dict(),
-                "bundle": manifest.to_dict(),
-                "plan_digest": active_plan["plan"].plan_digest,
-                "requires_oauth_for_live_api": False,
-            }
-
-        requires_oauth = resolved_mode == "colab_api" and not token
-        run = _make_record("ready_for_colab_notebook")
-        return {
-            "run": run.to_dict(),
-            "bundle": manifest.to_dict(),
-            "plan_digest": active_plan["plan"].plan_digest,
-            "requires_oauth_for_live_api": requires_oauth,
-        }
 
     def steering_extract(
         self,

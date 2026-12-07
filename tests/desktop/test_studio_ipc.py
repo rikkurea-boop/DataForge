@@ -2,35 +2,379 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
 import pytest
 
 from dataforge.cli.single_node import init_workspace
+from dataforge.desktop.__main__ import serve
 from dataforge.desktop.adapter import DesktopAdapter
 from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import encode_frame, parse_request, read_frame
+from dataforge.desktop.protocol import (
+    PROTOCOL_VERSION,
+    encode_frame,
+    parse_request,
+    read_frame,
+)
 from dataforge.studio.colab import ColabTokenStore
 
 
-def _send(adapter: DesktopAdapter, req_id: str, method: str, payload: dict[str, str]) -> dict:
-    raw = json.dumps(
-        {
-            "protocol": "dataforge.desktop.v1",
+def _request_frame(req_id: str, method: str, payload: dict[str, object]) -> bytes:
+    return encode_frame(
+        json.dumps({
+            "protocol": PROTOCOL_VERSION,
             "type": "request",
             "id": req_id,
             "method": method,
             "payload": payload,
-        }
-    ).encode("utf-8")
-    frame = encode_frame(raw)
-    import io
+        }).encode("utf-8")
+    )
 
-    unframed = read_frame(io.BytesIO(frame))
+
+def _send(adapter: DesktopAdapter, req_id: str, method: str, payload: dict[str, object]) -> dict:
+    unframed = read_frame(io.BytesIO(_request_frame(req_id, method, payload)))
     assert unframed is not None
     req = parse_request(unframed)
     return adapter.dispatch(req)
+
+
+@pytest.fixture
+def training_rpc():
+    adapter = DesktopAdapter(start_workers=False)
+
+    def send(method: str, **payload):
+        return _send(adapter, "00000000-0000-4000-8000-000000000200", method, payload)
+
+    return send
+
+
+def test_training_preflight_and_preset_roundtrip_without_workspace(training_rpc, monkeypatch) -> None:
+    import dataforge.studio
+
+    def unexpected_service(*_args, **_kwargs):
+        pytest.fail("Read-only training RPCs must bypass StudioService")
+
+    monkeypatch.setattr(dataforge.studio, "StudioService", unexpected_service)
+    estimate = training_rpc(
+        "studio.estimate_vram",
+        base_model="example/vision-model",
+        target_family="vlm",
+        batch_size="2",
+        max_seq_length="1024",
+        lora_r="12",
+        max_pixels="200704",
+        available_vram_gb="32",
+        known_model_params_b="3",
+        pro_config={"quantization_mode": "4bit", "gradient_checkpointing": "standard"},
+    )
+    assert estimate["status"] == "fits"
+    assert estimate["known_model_params_b"] == 3
+    assert estimate["available_vram_gb"] == 32
+    assert 0 < estimate["min_gb"] < estimate["max_gb"] < 32
+    assert training_rpc("studio.estimate_vram", base_model="unknown/model")["status"] == "unknown"
+    assert training_rpc(
+        "studio.estimate_vram",
+        base_model="openai/whisper-small",
+        target_family="whisper",
+        available_vram_gb="16",
+        quantization_mode="none",
+        gradient_checkpointing="off",
+    )["status"] == "fits"
+
+    exported = training_rpc(
+        "studio.export_training_preset",
+        pro_config='{"seed":42,"target_modules":["q_proj","v_proj"],"packing":false}',
+        hyperparameters={"batch_size": 2},
+        target_family="text_causal",
+        name="Example",
+        notes="Reproducible preset",
+    )
+    expected = {
+        "schema_version": "dataforge.training_preset.v1",
+        "name": "Example",
+        "notes": "Reproducible preset",
+        "target_family": "text_causal",
+        "pro_config": {"seed": 42, "target_modules": ["q_proj", "v_proj"], "packing": False},
+        "hyperparameters": {"batch_size": 2},
+    }
+    assert exported["preset"] == json.loads(exported["preset_json"]) == expected
+    assert training_rpc("studio.import_training_preset", preset_json=exported["preset_json"]) == expected
+    assert training_rpc("studio.import_training_preset", preset_json=exported["preset"]) == expected
+    assert training_rpc("studio.export_training_preset")["preset"]["pro_config"] == {}
+    assert training_rpc(
+        "studio.export_training_preset", hyperparameters='{"epochs":2}', pro_config={"seed": 7}
+    )["preset"]["hyperparameters"] == {"epochs": 2}
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("batch_size", "false"),
+    ("max_seq_length", "1.5"),
+    ("lora_r", "0"),
+    ("max_pixels", "NaN"),
+    ("available_vram_gb", "1e999"),
+    ("available_vram_gb", "1_000"),
+    ("known_model_params_b", "true"),
+    ("known_model_params_b", "-inf"),
+])
+def test_estimate_vram_rejects_invalid_input(training_rpc, field, value) -> None:
+    with pytest.raises(ProtocolFault) as fault:
+        training_rpc("studio.estimate_vram", base_model="openai/whisper-tiny", **{field: value})
+    assert fault.value.code == "DF618"
+
+
+@pytest.mark.parametrize("field", ["target_family", "quantization_mode", "gradient_checkpointing"])
+def test_estimate_vram_rejects_invalid_enum_before_estimation(training_rpc, monkeypatch, field) -> None:
+    from dataforge.studio import preflight
+
+    def estimate(**_kwargs):
+        pytest.fail("Invalid VRAM settings reached the estimator")
+
+    monkeypatch.setattr(preflight, "estimate_training_vram", estimate)
+    with pytest.raises(ProtocolFault) as fault:
+        training_rpc("studio.estimate_vram", base_model="unknown/model", **{field: "banana"})
+    assert fault.value.code == "DF618"
+
+
+@pytest.mark.parametrize("config", [
+    "{",
+    "[]",
+    "null",
+    '{"seed":1,"seed":2}',
+    '{"lora_dropout":1e999}',
+    {"seed": True},
+    {"seed": "true"},
+    {"packing": "false"},
+    {"unknown": 1},
+])
+def test_training_preview_rejects_invalid_pro_config(training_rpc, config) -> None:
+    for method, args in (
+        ("studio.estimate_vram", {"base_model": "openai/whisper-tiny"}),
+        ("studio.export_training_preset", {}),
+    ):
+        with pytest.raises(ProtocolFault) as fault:
+            training_rpc(method, **args, pro_config=config)
+        assert fault.value.code == "DF618"
+
+
+@pytest.mark.parametrize(("method", "payload"), [
+    ("studio.export_training_preset", {"hyperparameters": "[1]"}),
+    ("studio.export_training_preset", {"hyperparameters": {"unsupported": 42}}),
+    ("studio.import_training_preset", {"preset_json": []}),
+    ("studio.import_training_preset", {"preset_json": "{"}),
+    ("studio.import_training_preset", {"preset_json": '{"schema_version":"unsupported","pro_config":{}}'}),
+    ("studio.import_training_preset", {"preset_json": '{"schema_version":"dataforge.training_preset.v1","pro_config":{"seed":true}}'}),
+])
+def test_training_preset_rejects_invalid_metadata_and_json(training_rpc, method, payload) -> None:
+    with pytest.raises(ProtocolFault) as fault:
+        training_rpc(method, **payload)
+    assert fault.value.code == "DF618"
+
+
+@pytest.mark.parametrize("encode", [False, True], ids=["object", "json-string"])
+@pytest.mark.parametrize(("field", "value"), [("epochs", True), ("learning_rate", False)])
+def test_training_preset_rejects_boolean_numeric_hyperparameters(training_rpc, encode, field, value) -> None:
+    hyperparameters = {field: value}
+    preset = {
+        "schema_version": "dataforge.training_preset.v1",
+        "pro_config": {},
+        "hyperparameters": hyperparameters,
+    }
+    with pytest.raises(ProtocolFault) as export_fault:
+        training_rpc(
+            "studio.export_training_preset",
+            hyperparameters=json.dumps(hyperparameters) if encode else hyperparameters,
+        )
+    assert export_fault.value.code == "DF618"
+    with pytest.raises(ProtocolFault) as import_fault:
+        training_rpc("studio.import_training_preset", preset_json=json.dumps(preset) if encode else preset)
+    assert import_fault.value.code == "DF618"
+
+
+@pytest.mark.parametrize(("method", "launch", "required", "explicit_keyword"), [
+    (
+        "studio.finetune.launch", "finetune_launch",
+        {
+            "manifest_artifact_id": "manifest-1", "epochs": "1", "lora_r": "16",
+            "learning_rate": "0.0002", "runtime_spec": "", "execution_mode": "", "vaccine_vector_id": "",
+        },
+        False,
+    ),
+    ("studio.notebook.export", "export_colab_notebook", {}, True),
+    ("studio.vlm.finetune.launch", "vlm_finetune_launch", {"bundle_id": "bundle-1"}, False),
+])
+def test_legacy_launches_forward_only_valid_supplied_pro_config(
+    training_rpc, tmp_path, monkeypatch, method, launch, required, explicit_keyword,
+) -> None:
+    from dataforge.studio import StudioService
+    from dataforge.studio.training_config import ProTrainingConfig
+
+    init_workspace(tmp_path)
+    payload = {"workspace": str(tmp_path), "base_model": "example/model", **required}
+    calls = []
+    missing = object()
+
+    def capture(_self, **kwargs):
+        calls.append(kwargs)
+        return {}
+
+    def explicit(self, *, pro_config=missing, **kwargs):
+        if pro_config is not missing:
+            kwargs["pro_config"] = pro_config
+        return capture(self, **kwargs)
+
+    monkeypatch.setattr(StudioService, launch, explicit if explicit_keyword else capture)
+    training_rpc(method, **payload)
+    training_rpc(method, **payload, pro_config=None)
+    training_rpc(method, **payload, pro_config='{"seed":7}')
+    assert len(calls) == 3
+    assert "pro_config" not in calls[0]
+    assert calls[1] == calls[0]
+    assert calls[2] == {**calls[0], "pro_config": ProTrainingConfig(seed=7)}
+    for config in ("{", "null", {"seed": False}):
+        with pytest.raises(ProtocolFault) as fault:
+            training_rpc(method, **payload, pro_config=config)
+        assert fault.value.code == "DF618"
+    assert len(calls) == 3
+
+    def old_launch(_self):
+        pytest.fail("A launch with unsupported Pro Training settings reached the service")
+
+    monkeypatch.setattr(StudioService, launch, old_launch)
+    with pytest.raises(ProtocolFault) as fault:
+        training_rpc(method, **payload, pro_config={})
+    assert fault.value.code == "DF619"
+
+
+def test_whisper_launch_dispatches_typed_arguments(training_rpc, tmp_path, monkeypatch) -> None:
+    from dataforge.studio import StudioService
+    from dataforge.studio.training_config import ProTrainingConfig
+
+    init_workspace(tmp_path)
+    calls = []
+
+    def launch(_self, **kwargs):
+        calls.append(kwargs)
+        return {"run": {"run_id": "whisper-1", "status": "queued"}}
+
+    monkeypatch.setattr(StudioService, "whisper_finetune_launch", launch, raising=False)
+    required = {"workspace": str(tmp_path), "bundle_id": "audio-1", "base_model": "openai/whisper-small"}
+    assert training_rpc(
+        "studio.whisper.finetune.launch",
+        **required,
+        output_name="speech-adapter",
+        epochs="2",
+        lora_r="8",
+        lora_alpha="16",
+        learning_rate="0.0001",
+        batch_size="3",
+        language="vi",
+        task="transcribe",
+        max_duration_ms="15000",
+        load_in_4bit="true",
+        model_revision="a" * 40,
+        execution_mode="colab_api",
+        runtime_spec="gpu_t4",
+        async_mode="false",
+        pro_config={"seed": 42},
+    ) == {"run": {"run_id": "whisper-1", "status": "queued"}}
+    assert calls[0] == {
+        "bundle_id": "audio-1", "base_model": "openai/whisper-small", "output_name": "speech-adapter",
+        "epochs": 2, "lora_r": 8, "lora_alpha": 16, "learning_rate": 0.0001, "batch_size": 3,
+        "language": "vi", "task": "transcribe", "max_duration_ms": 15000, "load_in_4bit": True,
+        "model_revision": "a" * 40, "execution_mode": "colab_api", "runtime_spec": "gpu_t4",
+        "async_mode": False, "pro_config": ProTrainingConfig(seed=42),
+    }
+    training_rpc("studio.whisper.finetune.launch", **required)
+    assert calls[1]["async_mode"] is True
+    assert calls[1]["max_duration_ms"] == 30_000
+    assert "pro_config" not in calls[1]
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("epochs", "true"), ("lora_r", "20.5"), ("lora_alpha", "8.0"), ("batch_size", "-1"),
+    ("max_duration_ms", "0"), ("learning_rate", "inf"), ("learning_rate", "-1"),
+    ("learning_rate", "1_0"),
+    ("load_in_4bit", "yes"), ("async_mode", "yes"), ("task", "summarize"),
+    ("output_name", "../adapter"), ("model_revision", "main"),
+    ("pro_config", "{"), ("pro_config", "[]"), ("pro_config", {"seed": "false"}),
+])
+def test_whisper_launch_rejects_invalid_input_before_dispatch(
+    training_rpc, tmp_path, monkeypatch, field, value,
+) -> None:
+    import dataforge.studio
+
+    init_workspace(tmp_path)
+
+    def construct(_workspace):
+        pytest.fail("Invalid Whisper settings constructed StudioService")
+
+    monkeypatch.setattr(dataforge.studio, "StudioService", construct)
+    with pytest.raises(ProtocolFault) as fault:
+        training_rpc(
+            "studio.whisper.finetune.launch", workspace=str(tmp_path),
+            bundle_id="audio-1", base_model="openai/whisper-small", **{field: value},
+        )
+    assert fault.value.code == "DF618"
+
+
+def test_whisper_launch_rejects_cleanly_on_older_service(training_rpc, tmp_path, monkeypatch) -> None:
+    import dataforge.studio
+
+    init_workspace(tmp_path)
+
+    class LegacyService:
+        def __init__(self, _workspace):
+            pass
+
+    monkeypatch.setattr(dataforge.studio, "StudioService", LegacyService)
+    for kwargs, code in (({"pro_config": "[]"}, "DF618"), ({}, "DF619")):
+        with pytest.raises(ProtocolFault) as fault:
+            training_rpc(
+                "studio.whisper.finetune.launch", workspace=str(tmp_path),
+                bundle_id="audio-1", base_model="openai/whisper-small", **kwargs,
+            )
+        assert fault.value.code == code
+
+
+def test_whisper_unsupported_pro_config_returns_df619_and_keeps_serving(tmp_path, monkeypatch) -> None:
+    import dataforge.studio
+
+    class LegacyService:
+        def __init__(self, _workspace):
+            pass
+
+        def whisper_finetune_launch(
+            self, *, bundle_id, base_model, output_name, epochs, lora_r, lora_alpha,
+            learning_rate, batch_size, language, task, max_duration_ms, load_in_4bit,
+            model_revision, execution_mode, runtime_spec, async_mode,
+        ):
+            return {"bundle_id": bundle_id}
+
+    init_workspace(tmp_path)
+    monkeypatch.setattr(dataforge.studio, "StudioService", LegacyService)
+    rejected_id = "00000000-0000-4000-8000-000000000201"
+    accepted_id = "00000000-0000-4000-8000-000000000202"
+    payload = {"workspace": str(tmp_path), "bundle_id": "audio-1", "base_model": "openai/whisper-small"}
+    method = "studio.whisper.finetune.launch"
+    incoming = io.BytesIO(
+        encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
+        + _request_frame(rejected_id, method, {**payload, "pro_config": {"seed": 7}})
+        + _request_frame(accepted_id, method, payload)
+    )
+    output = io.BytesIO()
+
+    assert serve(incoming, output) == 0
+    output.seek(0)
+    assert json.loads(read_frame(output))["type"] == "ready"
+    rejected = json.loads(read_frame(output))
+    assert rejected["id"] == rejected_id and rejected["ok"] is False
+    assert [diagnostic["code"] for diagnostic in rejected["diagnostics"]] == ["DF619"]
+    accepted = json.loads(read_frame(output))
+    assert accepted["id"] == accepted_id and accepted["ok"] is True
+    assert accepted["result"] == {"bundle_id": "audio-1"}
+    assert read_frame(output) is None
 
 
 def test_studio_ipc_end_to_end_and_secret_redaction(tmp_path: Path) -> None:

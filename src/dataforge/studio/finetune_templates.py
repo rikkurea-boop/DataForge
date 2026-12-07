@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 _SEQ2SEQ_MODEL_MARKERS: tuple[str, ...] = (
@@ -46,6 +46,160 @@ _LOCAL_SEQ2SEQ_PACKAGES: tuple[str, ...] = (
     "accelerate",
     "safetensors",
 )
+_BNB_OPTIMIZERS = ("adamw_8bit", "paged_adamw_8bit")
+
+
+def _packages_with_text_quantization(
+    packages: tuple[str, ...], config: Mapping[str, Any],
+) -> tuple[str, ...]:
+    needs_bnb = config.get("quantization_mode") in ("4bit", "8bit") or config.get("optim") in _BNB_OPTIMIZERS
+    if needs_bnb and "bitsandbytes" not in packages:
+        return (*packages, "bitsandbytes")
+    return packages
+
+
+def _render_text_pro_helpers() -> str:
+    return f'''def _check_training_runtime(device):
+    optim = CONFIG.get("optim")
+    quantized = CONFIG.get("quantization_mode") in ("4bit", "8bit")
+    uses_bnb = quantized or optim in {_BNB_OPTIMIZERS!r}
+    if device != "cuda" and (uses_bnb or optim == "adamw_torch_fused"):
+        setting = "quantization_mode" if quantized else "optim"
+        raise RuntimeError(f"DF618: {{setting}} requires an NVIDIA CUDA training device")
+    if uses_bnb and importlib.util.find_spec("bitsandbytes") is None:
+        raise RuntimeError("DF618: The configured optimizer or quantization mode requires bitsandbytes")
+
+
+def _bnb_model_kwargs(torch, device, mode):
+    from transformers import BitsAndBytesConfig
+
+    if mode == "4bit":
+        quantization = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=_select_torch_dtype(torch, device),
+            bnb_4bit_use_double_quant=True,
+        )
+    else:
+        quantization = BitsAndBytesConfig(load_in_8bit=True)
+    return {{"quantization_config": quantization, "device_map": "auto"}}
+
+
+def _check_loaded_quantization(model):
+    mode = CONFIG.get("quantization_mode")
+    if mode == "none" and getattr(model, "is_quantized", False):
+        raise RuntimeError("DF618: quantization_mode='none' requires an unquantized checkpoint")
+    if mode in ("4bit", "8bit") and not getattr(model, f"is_loaded_in_{{mode}}", False):
+        raise RuntimeError(f"DF618: Model did not load with the requested {{mode}} quantization")
+
+
+def _lora_targets(default, attention, mlp):
+    choice = CONFIG.get("target_modules", "auto")
+    if choice == "auto":
+        return default
+    if choice == "all_linear":
+        return "all-linear"
+    if choice == "attention_only":
+        return attention
+    if choice == "attention_mlp":
+        return attention + mlp
+    return choice
+
+
+def _split_training_dataset(dataset):
+    ratio = CONFIG.get("eval_split_ratio", 0)
+    if not ratio:
+        return dataset, None
+    if len(dataset) < 2:
+        raise RuntimeError("DF618: A validation split requires at least two training records")
+    splits = dataset.train_test_split(test_size=ratio, seed=CONFIG.get("seed", 42))
+    return splits["train"], splits["test"]
+
+
+def _apply_pro_trainer_args(kwargs, signature, eval_dataset):
+    for name in (
+        "gradient_accumulation_steps", "lr_scheduler_type", "weight_decay",
+        "max_grad_norm", "seed", "optim", "neftune_noise_alpha", "eval_steps",
+    ):
+        if name in CONFIG:
+            kwargs[name] = CONFIG[name]
+    if "warmup_ratio" in CONFIG:
+        kwargs.pop("warmup_steps", None)
+        # Current Transformers accepts a fractional warmup_steps. Older versions use warmup_ratio.
+        field = "warmup_ratio" if "warmup_ratio" in signature else "warmup_steps"
+        kwargs[field] = CONFIG["warmup_ratio"]
+    if "gradient_checkpointing" in CONFIG:
+        kwargs["gradient_checkpointing"] = CONFIG["gradient_checkpointing"] == "standard"
+    if "load_best_model_at_end" in CONFIG:
+        kwargs["load_best_model_at_end"] = CONFIG["load_best_model_at_end"]
+    if eval_dataset is not None:
+        field = "evaluation_strategy" if "evaluation_strategy" in signature and "eval_strategy" not in signature else "eval_strategy"
+        kwargs[field] = "steps" if "eval_steps" in CONFIG else "epoch"
+        if CONFIG.get("load_best_model_at_end"):
+            kwargs.update(save_strategy="steps", save_steps=CONFIG["eval_steps"], metric_for_best_model="eval_loss")
+
+
+def _step_eval_callbacks(training_args):
+    patience = CONFIG.get("early_stopping_patience")
+    require_best = CONFIG.get("load_best_model_at_end") or patience is not None
+    strategy = getattr(training_args, "eval_strategy", getattr(training_args, "evaluation_strategy", None))
+    if strategy != "steps":
+        return []
+    from math import isfinite
+    from transformers import TrainerCallback
+
+    class _FinalStepEvalCallback(TrainerCallback):
+        def on_train_begin(self, args, state, control, **kwargs):
+            if require_best and state.max_steps <= 0:
+                raise RuntimeError("DF618: Best-model selection requires at least one training step")
+            self.last_eval_step = next(
+                (entry["step"] for entry in reversed(state.log_history) if "eval_loss" in entry), None,
+            )
+
+        def on_step_end(self, args, state, control, **kwargs):
+            if state.global_step >= state.max_steps and self.last_eval_step != state.global_step:
+                control.should_evaluate = True
+                if require_best:
+                    control.should_save = True
+
+        def on_evaluate(self, args, state, control, metrics, **kwargs):
+            loss = metrics.get("eval_loss")
+            if require_best and (loss is None or not isfinite(loss)):
+                raise RuntimeError("DF618: Best-model selection requires a finite eval_loss")
+            self.last_eval_step = state.global_step
+
+        def on_train_end(self, args, state, control, **kwargs):
+            if not require_best:
+                return
+            if self.last_eval_step is None:
+                raise RuntimeError("DF618: Training ended before producing eval_loss")
+            if not state.best_model_checkpoint or not Path(state.best_model_checkpoint).is_dir():
+                raise RuntimeError("DF618: Best-model selection did not produce a checkpoint")
+
+    callbacks = [_FinalStepEvalCallback()]
+    if patience is not None:
+        from transformers import EarlyStoppingCallback
+
+        callbacks.append(EarlyStoppingCallback(early_stopping_patience=patience))
+    return callbacks'''
+
+
+def _render_dataset_integrity_helper() -> str:
+    return '''def _verify_training_dataset() -> None:
+    expected = CONFIG.get("dataset_sha256")
+    if expected is None:
+        return
+    import hashlib
+
+    digest = hashlib.sha256()
+    try:
+        with open(CONFIG["dataset_path"], "rb") as dataset:
+            while chunk := dataset.read(1024 * 1024):
+                digest.update(chunk)
+    except OSError as exc:
+        raise RuntimeError("DF618: Could not read the staged training dataset") from exc
+    if digest.hexdigest() != expected:
+        raise RuntimeError("DF618: Staged dataset SHA-256 mismatch")'''
 
 
 def is_seq2seq_translation_model(base_model: str) -> bool:

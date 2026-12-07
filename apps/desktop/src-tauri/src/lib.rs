@@ -4188,6 +4188,159 @@ fn studio_optional_payload<const N: usize>(
         .collect()
 }
 
+fn insert_pro_training_config(
+    payload: &mut Map<String, Value>,
+    pro_config: Option<Value>,
+) -> Result<(), DesktopDiagnostic> {
+    if let Some(config) = pro_config {
+        if !config.is_object() {
+            return Err(DesktopDiagnostic::new("DF618"));
+        }
+        payload.insert("pro_config".to_owned(), config);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn studio_estimate_vram(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    base_model: String,
+    target_family: Option<String>,
+    quantization_mode: Option<String>,
+    gradient_checkpointing: Option<String>,
+    batch_size: Option<u64>,
+    max_seq_length: Option<u64>,
+    lora_r: Option<u64>,
+    max_pixels: Option<u64>,
+    available_vram_gb: Option<f64>,
+    known_model_params_b: Option<f64>,
+    pro_config: Option<Value>,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = studio_optional_payload([
+        ("base_model", Some(base_model)),
+        ("target_family", target_family),
+        ("quantization_mode", quantization_mode),
+        ("gradient_checkpointing", gradient_checkpointing),
+        ("batch_size", batch_size.map(|value| value.to_string())),
+        ("max_seq_length", max_seq_length.map(|value| value.to_string())),
+        ("lora_r", lora_r.map(|value| value.to_string())),
+        ("max_pixels", max_pixels.map(|value| value.to_string())),
+        ("available_vram_gb", available_vram_gb.map(|value| value.to_string())),
+        ("known_model_params_b", known_model_params_b.map(|value| value.to_string())),
+    ]);
+    insert_pro_training_config(&mut payload, pro_config)?;
+    call_sidecar_async(
+        app,
+        Arc::clone(state.inner()),
+        "studio.estimate_vram",
+        Value::Object(payload),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn studio_export_training_preset(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    pro_config: Option<Value>,
+    name: Option<String>,
+    target_family: Option<String>,
+    notes: Option<String>,
+    hyperparameters: Option<Map<String, Value>>,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = studio_optional_payload([
+        ("name", name),
+        ("target_family", target_family),
+        ("notes", notes),
+    ]);
+    insert_pro_training_config(&mut payload, pro_config)?;
+    if let Some(hyperparameters) = hyperparameters {
+        payload.insert("hyperparameters".to_owned(), Value::Object(hyperparameters));
+    }
+    call_sidecar_async(
+        app,
+        Arc::clone(state.inner()),
+        "studio.export_training_preset",
+        Value::Object(payload),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn studio_import_training_preset(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preset_json: Value,
+) -> Result<Value, DesktopDiagnostic> {
+    call_sidecar_async(
+        app,
+        Arc::clone(state.inner()),
+        "studio.import_training_preset",
+        serde_json::json!({ "preset_json": preset_json }),
+    )
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn studio_whisper_finetune_launch(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    bundle_id: String,
+    base_model: String,
+    output_name: Option<String>,
+    epochs: Option<u64>,
+    lora_r: Option<u64>,
+    lora_alpha: Option<u64>,
+    learning_rate: Option<f64>,
+    batch_size: Option<u64>,
+    language: Option<String>,
+    task: Option<String>,
+    max_duration_ms: Option<u64>,
+    load_in_4bit: Option<bool>,
+    model_revision: Option<String>,
+    execution_mode: Option<String>,
+    runtime_spec: Option<String>,
+    async_mode: Option<bool>,
+    pro_config: Option<Value>,
+) -> Result<Value, DesktopDiagnostic> {
+    let mut payload = studio_optional_payload([
+        ("bundle_id", Some(bundle_id)),
+        ("base_model", Some(base_model)),
+        ("output_name", output_name),
+        ("epochs", epochs.map(|value| value.to_string())),
+        ("lora_r", lora_r.map(|value| value.to_string())),
+        ("lora_alpha", lora_alpha.map(|value| value.to_string())),
+        ("learning_rate", learning_rate.map(|value| value.to_string())),
+        ("batch_size", batch_size.map(|value| value.to_string())),
+        ("language", language),
+        ("task", task),
+        ("max_duration_ms", max_duration_ms.map(|value| value.to_string())),
+        ("load_in_4bit", load_in_4bit.map(|value| value.to_string())),
+        ("model_revision", model_revision),
+        ("execution_mode", execution_mode),
+        ("runtime_spec", runtime_spec),
+        ("async_mode", async_mode.map(|value| value.to_string())),
+    ]);
+    insert_pro_training_config(&mut payload, pro_config)?;
+    let result = workspace_long_request_async(
+        app.clone(),
+        Arc::clone(state.inner()),
+        Arc::clone(preferences.inner()),
+        "studio.whisper.finetune.launch",
+        Value::Object(payload),
+    )
+    .await?;
+    let _ = app.emit(
+        "dataforge:studio-runs-changed",
+        serde_json::json!({ "kind": "launch" }),
+    );
+    Ok(result)
+}
+
 #[tauri::command]
 async fn studio_pairs_export_preference(
     app: tauri::AppHandle,
@@ -4304,8 +4457,10 @@ async fn studio_finetune_launch(
     pair_trait_filter: Option<String>,
     resume_from_checkpoint: Option<String>,
     colab_gpu_fallback_order: Option<Vec<String>>,
+    pro_config: Option<Value>,
 ) -> Result<Value, DesktopDiagnostic> {
     let mut payload = serde_json::Map::new();
+    insert_pro_training_config(&mut payload, pro_config)?;
     payload.insert("base_model".to_owned(), Value::String(base_model));
     payload.insert(
         "manifest_artifact_id".to_owned(),
@@ -4781,8 +4936,10 @@ async fn studio_notebook_export(
     pair_trait_filter: Option<String>,
     resume_from_checkpoint: Option<String>,
     colab_gpu_fallback_order: Option<Vec<String>>,
+    pro_config: Option<Value>,
 ) -> Result<Value, DesktopDiagnostic> {
     let mut payload = serde_json::Map::new();
+    insert_pro_training_config(&mut payload, pro_config)?;
     payload.insert("base_model".to_owned(), Value::String(base_model));
     payload.insert(
         "manifest_artifact_id".to_owned(),
@@ -6068,6 +6225,10 @@ pub fn run() {
             studio_eval_run_rubric,
             studio_eval_results_list,
             studio_finetune_launch,
+            studio_estimate_vram,
+            studio_export_training_preset,
+            studio_import_training_preset,
+            studio_whisper_finetune_launch,
             studio_steering_extract,
             studio_steering_compare,
             studio_adapter_compare,
@@ -6199,6 +6360,21 @@ mod tests {
     struct TestPeer {
         directory: PathBuf,
         executable: PathBuf,
+    }
+
+    #[test]
+    fn studio_pro_config_omits_unset_and_requires_an_object() {
+        let mut payload = Map::new();
+        insert_pro_training_config(&mut payload, None).unwrap();
+        assert!(!payload.contains_key("pro_config"));
+
+        let config = serde_json::json!({ "seed": 0, "packing": false });
+        insert_pro_training_config(&mut payload, Some(config.clone())).unwrap();
+        assert_eq!(payload.get("pro_config"), Some(&config));
+
+        let error = insert_pro_training_config(&mut payload, Some(serde_json::json!([]))).unwrap_err();
+        assert_eq!(error.code, "DF618");
+        assert_eq!(payload.get("pro_config"), Some(&config));
     }
 
     #[test]

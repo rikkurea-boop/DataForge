@@ -493,7 +493,7 @@ def eval_diff_runs(
             })
             # Outputs are what the runs compete on. Only the grading inputs must match.
             sample_inputs = [
-                (sample["sample_id"], sample["prompt"], sample["reference"])
+                (sample["sample_id"], sample["prompt"], sample["reference"], bool(sample.get("reference_missing")))
                 for sample in result["samples"]
             ]
             signatures[run_id] = (

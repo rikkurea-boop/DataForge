@@ -7,13 +7,14 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import struct
 import wave
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO, Literal
+from types import TracebackType
+from typing import Any, BinaryIO, Literal, Self
 
 from dataforge.artifacts.local import LocalArtifactStore
 from dataforge.domain.artifact import ArtifactRef
@@ -30,15 +31,28 @@ from dataforge.state.repository import SQLiteStateRepository, canonical_json
 from .models import StudioError, _workspace_dir, require_text, utc_now_iso
 
 BUNDLE_SCHEMA_VERSION = "dataforge.multimodal.bundle.v1"
+DEFAULT_WHISPER_MAX_DURATION_MS = 30_000
 STUDIO_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 BundleModality = Literal["text", "vlm", "audio_stt"]
 BundleSplit = Literal["train", "val", "test"]
+AudioSttSplit = Literal["train", "eval", "val", "test"]
 ContentPartType = Literal["text", "image", "audio"]
 
 VALID_BUNDLE_MODALITIES: frozenset[str] = frozenset({"text", "vlm", "audio_stt"})
 VALID_BUNDLE_SPLITS: tuple[str, ...] = ("train", "val", "test")
 _RESERVED_BUNDLE_TOP_DIRS: frozenset[str] = frozenset({"manifest.json", "shards"})
 _STREAM_CHUNK_BYTES = 1024 * 1024
+_MAX_AUDIO_STT_MANIFEST_BYTES = 16 * 1024 * 1024
+_MAX_AUDIO_STT_LINE_BYTES = 4 * 1024 * 1024
+_AUDIO_HEADER_PREFIX_BYTES = 64 * 1024
+_MAX_FLAC_METADATA_BYTES = 64 * 1024 * 1024
+_MAX_MP4_MOOV_BYTES = 16 * 1024 * 1024
+_MP4_AUDIO_SAMPLE_ENTRIES = frozenset({
+    b"mp4a", b"alac", b"Opus", b"fLaC",
+    b"lpcm", b"ipcm", b"fpcm", b"sowt", b"twos", b"in24", b"in32", b"fl32", b"fl64",
+    b"ulaw", b"alaw", b"samr", b"sawb", b"ac-3", b"ec-3", b"mlpa",
+    b"dtsc", b"dtsh", b"dtsl", b"dtse", b"mp3 ", b".mp3", b"aac ",
+})
 
 
 def _positive_int(value: Any, name: str) -> int:
@@ -132,7 +146,6 @@ def _sniff_jpeg_dimensions(stream: BinaryIO) -> tuple[int, int] | None:
 
 def _sniff_image_dimensions(path_handle: BinaryIO) -> tuple[int, int] | None:
     try:
-        pos = path_handle.tell()
         header = path_handle.read(32)
         for fn in (_sniff_png_dimensions, _sniff_gif_dimensions):
             dims = fn(header)
@@ -141,7 +154,7 @@ def _sniff_image_dimensions(path_handle: BinaryIO) -> tuple[int, int] | None:
         if header.startswith(b"\xff\xd8"):
             return _sniff_jpeg_dimensions(path_handle)
         return None
-    except Exception:
+    except (OSError, EOFError, struct.error, ValueError, OverflowError):
         return None
     finally:
         path_handle.seek(0)
@@ -157,9 +170,9 @@ def _sniff_wav_duration_ms(path_handle: BinaryIO) -> int | None:
             rate = wav.getframerate()
             frames = wav.getnframes()
             if rate > 0 and frames >= 0:
-                return int(round((frames * 1000.0) / rate))
+                return round((frames * 1000.0) / rate)
         return None
-    except Exception:
+    except (OSError, EOFError, wave.Error, struct.error, ValueError, OverflowError, ZeroDivisionError):
         return None
     finally:
         path_handle.seek(0)
@@ -522,8 +535,12 @@ def _compute_bundle_digest(
     assets: Sequence[BundleAssetEntry],
     split_counts: Mapping[str, int],
     total_asset_bytes: int,
+    digest_version: int = 1,
 ) -> str:
+    if isinstance(digest_version, bool) or not isinstance(digest_version, int) or digest_version not in (1, 2):
+        raise StudioError("DF618", f"Unsupported bundle digest_version: {digest_version!r}")
     payload = {
+        **({"digest_version": 2} if digest_version == 2 else {}),
         "schema_version": schema_version,
         "modality": modality,
         "shards": [s.to_dict() for s in shards],
@@ -535,6 +552,7 @@ def _compute_bundle_digest(
                 "byte_size": a.byte_size,
                 "split": a.split,
                 "split_group": a.split_group,
+                **({"parent_digest": a.parent_digest} if digest_version == 2 and a.parent_digest else {}),
             }
             for a in sorted(assets, key=lambda item: item.rel_path)
         ],
@@ -559,11 +577,13 @@ class MultimodalBundleManifest:
     split_counts: dict[str, int]
     total_asset_bytes: int
     created_at: str
+    digest_version: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "bundle_id": self.bundle_id,
             "schema_version": self.schema_version,
+            **({"digest_version": self.digest_version} if self.digest_version != 1 else {}),
             "modality": self.modality,
             "bundle_digest": self.bundle_digest,
             "manifest_artifact_id": self.manifest_artifact_id,
@@ -579,6 +599,9 @@ class MultimodalBundleManifest:
         schema_version = require_text(raw.get("schema_version"), "schema_version", max_chars=128)
         if schema_version != BUNDLE_SCHEMA_VERSION:
             raise StudioError("DF618", f"Unsupported bundle schema_version: {schema_version!r}")
+        digest_version = raw.get("digest_version", 1)
+        if isinstance(digest_version, bool) or not isinstance(digest_version, int) or digest_version not in (1, 2):
+            raise StudioError("DF618", f"Unsupported bundle digest_version: {digest_version!r}")
         modality = str(raw.get("modality") or "")
         if modality not in VALID_BUNDLE_MODALITIES:
             raise StudioError("DF618", f"Unsupported bundle modality: {modality!r}")
@@ -596,6 +619,7 @@ class MultimodalBundleManifest:
             assets=assets,
             split_counts=split_counts,
             total_asset_bytes=total_asset_bytes,
+            digest_version=digest_version,
         )
         if bundle_digest != expected_digest:
             raise StudioError("DF618", "Bundle manifest digest verification failed")
@@ -610,7 +634,592 @@ class MultimodalBundleManifest:
             split_counts=split_counts,
             total_asset_bytes=total_asset_bytes,
             created_at=require_text(raw.get("created_at"), "created_at", max_chars=64),
+            digest_version=digest_version,
         )
+
+
+@dataclass(frozen=True)
+class AudioSttTrainingSample:
+    """Validated audio and transcript from a materialized bundle."""
+
+    sample_id: str
+    audio_path: Path
+    transcript: str
+    split: AudioSttSplit
+    group_id: str
+    asset_id: str
+    sha256: str
+    duration_ms: int | None
+    source_dataset_id: str | None
+    clip_start_ms: int | None = None
+    clip_end_ms: int | None = None
+
+
+def summarize_audio_stt_training_splits(samples: Sequence[AudioSttTrainingSample]) -> dict[str, int]:
+    """Count samples by their original split names."""
+    return dict(Counter(sample.split for sample in samples))
+
+
+def _training_wav_frames(
+    stream: BinaryIO, file_size: int, *, require_normalized: bool
+) -> tuple[int, int] | None:
+    stream.seek(0)
+    header = stream.read(12)
+    if len(header) != 12 or header[:4] != b"RIFF" or header[8:] != b"WAVE":
+        return None
+    riff_end = int.from_bytes(header[4:8], "little") + 8
+    if not 12 <= riff_end <= file_size:
+        return None
+
+    fmt = None
+    data_size = None
+    while stream.tell() + 8 <= riff_end:
+        chunk_id, chunk_size = struct.unpack("<4sI", stream.read(8))
+        chunk_end = stream.tell() + chunk_size
+        if chunk_end > riff_end:
+            return None
+        if chunk_id == b"fmt ":
+            if fmt is not None or chunk_size < 16:
+                return None
+            fmt = struct.unpack("<HHIIHH", stream.read(16))
+        elif chunk_id == b"data":
+            data_size = chunk_size
+            break
+        stream.seek(chunk_end + (chunk_size & 1))
+    if fmt is None or not data_size:
+        return None
+    if require_normalized:
+        format_tag, channels, sample_rate, byte_rate, block_align, bits_per_sample = fmt
+        if (
+            (format_tag, channels, sample_rate, bits_per_sample) != (1, 1, 16_000, 16)
+            or block_align != 2
+            or byte_rate != sample_rate * block_align
+        ):
+            return None
+
+    stream.seek(0)
+    try:
+        with wave.open(stream, "rb") as wav:
+            channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            frames = wav.getnframes()
+            frame_size = channels * width
+            if not frames or rate <= 0 or data_size != frames * frame_size:
+                return None
+            wav.setpos(frames - 1)
+            if len(wav.readframes(1)) != frame_size:
+                return None
+            return frames, rate
+    except (EOFError, ValueError, struct.error, wave.Error):
+        return None
+
+
+def _has_flac_audio(stream: BinaryIO, header: bytes, file_size: int) -> bool:
+    if len(header) < 42 or header[4] & 0x7F or header[5:8] != b"\0\0\x22":
+        return False
+    min_block, max_block = struct.unpack_from(">HH", header, 8)
+    stream_info = int.from_bytes(header[18:26], "big")
+    sample_rate = stream_info >> 44
+    # The three channel-count bits encode channels minus one, always 1 through 8.
+    bits_per_sample = ((stream_info >> 36) & 0x1F) + 1
+    if min_block < 16 or max_block < min_block or not sample_rate or bits_per_sample < 4:
+        return False
+
+    # Skip metadata and check the first frame regardless of the declared sample count.
+    last_block = bool(header[4] & 0x80)
+    offset = 42
+    metadata_limit = min(file_size, _MAX_FLAC_METADATA_BYTES)
+    for _ in range(1024):
+        if last_block:
+            break
+        if offset + 4 > metadata_limit:
+            return False
+        block = header[offset:offset + 4]
+        if len(block) < 4:
+            stream.seek(offset)
+            block = stream.read(4)
+        if len(block) < 4 or (block[0] & 0x7F) in (0, 127):
+            return False
+        last_block = bool(block[0] & 0x80)
+        offset += 4 + int.from_bytes(block[1:4], "big")
+    if not last_block or offset > metadata_limit:
+        return False
+    min_frame_size = int.from_bytes(header[12:15], "big")
+    frame = header[offset:offset + 19]
+    if len(frame) < min(19, file_size - offset):
+        stream.seek(offset)
+        frame = stream.read(19)
+    if len(frame) < 10 or offset + min_frame_size > file_size or frame[:2] not in (b"\xff\xf8", b"\xff\xf9"):
+        return False
+    block_code, rate_code = frame[2] >> 4, frame[2] & 0x0F
+    if block_code == 0 or rate_code == 15 or frame[3] >> 4 > 10 or frame[3] & 1 or ((frame[3] >> 1) & 7) == 3:
+        return False
+
+    # The UTF-8-style frame or sample number and optional fields precede the header CRC.
+    leading_ones = 8 - (frame[4] ^ 0xFF).bit_length()
+    max_number_bytes = 7 if frame[1] & 1 else 6
+    number_end = 4 + max(1, leading_ones)
+    if leading_ones == 1 or leading_ones > max_number_bytes or any(b & 0xC0 != 0x80 for b in frame[5:number_end]):
+        return False
+    extra_block_bytes = {6: 1, 7: 2}.get(block_code, 0)
+    extra_rate_bytes = {12: 1, 13: 2, 14: 2}.get(rate_code, 0)
+    crc_offset = number_end + extra_block_bytes + extra_rate_bytes
+    if len(frame) < crc_offset + 4:  # Header CRC, subframe, and two-byte frame CRC.
+        return False
+    if block_code == 7 and frame[number_end:number_end + 2] == b"\xff\xff":
+        return False
+    crc = 0
+    for byte in frame[:crc_offset]:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ (0x07 if crc & 0x80 else 0)) & 0xFF
+    return crc == frame[crc_offset]
+
+
+def _has_mp4_audio(stream: BinaryIO, prefix: bytes, file_size: int) -> bool:
+    remaining_headers = 4096
+
+    def boxes(start: int, end: int, *path: bytes, allow_to_eof: bool = True) -> Iterator[tuple[bytes, int, int]]:
+        # All levels share the header budget. Only caller-specified paths are traversed.
+        nonlocal remaining_headers
+        while start < end:
+            if not remaining_headers or end - start < 8:
+                raise ValueError("Invalid MP4 box header or header limit exceeded")
+            remaining_headers -= 1
+            stream.seek(start)
+            header = stream.read(8)
+            if len(header) != 8:
+                raise ValueError("Truncated MP4 box header")
+            box_size, box_type = struct.unpack(">I4s", header)
+            header_size = 8
+            if box_size == 1:
+                if end - start < 16:
+                    raise ValueError("Truncated MP4 extended box header")
+                extended_size = stream.read(8)
+                if len(extended_size) != 8:
+                    raise ValueError("Truncated MP4 extended box header")
+                box_size = int.from_bytes(extended_size, "big")
+                header_size = 16
+            elif box_size == 0 and allow_to_eof:
+                box_size = file_size - start
+            if box_type == b"uuid":
+                header_size += 16
+            if not header_size <= box_size <= end - start:
+                raise ValueError("MP4 box exceeds its container bounds or has an invalid size")
+
+            payload_start = start + header_size
+            box_end = start + box_size
+            if not path or (len(path) == 1 and box_type == path[0]):
+                yield box_type, payload_start, box_end
+            elif box_type == path[0]:
+                yield from boxes(payload_start, box_end, *path[1:])
+            start = box_end
+
+    def has_audio_track(start: int, end: int) -> bool:
+        has_audio = False
+        for _, media_start, media_end in boxes(start, end, b"trak", b"mdia"):
+            is_audio = has_sample_description = False
+            has_invalid_sample_entry = False
+            for box_type, payload_start, box_end in boxes(media_start, media_end):
+                if box_type == b"hdlr" and box_end - payload_start >= 12:
+                    stream.seek(payload_start + 8)
+                    is_audio = stream.read(4) == b"soun"
+                elif box_type == b"minf":
+                    for _, stsd_start, stsd_end in boxes(payload_start, box_end, b"stbl", b"stsd"):
+                        if stsd_end - stsd_start < 8:
+                            raise ValueError("Truncated MP4 sample description")
+                        stream.seek(stsd_start + 4)
+                        count_bytes = stream.read(4)
+                        entry_count = int.from_bytes(count_bytes, "big")
+                        if len(count_bytes) != 4 or entry_count < 1:
+                            raise ValueError("Invalid MP4 sample description entry count")
+                        seen_entries = 0
+                        for entry_type, entry_payload_start, entry_end in boxes(
+                            stsd_start + 8, stsd_end, allow_to_eof=False
+                        ):
+                            seen_entries += 1
+                            if entry_type not in _MP4_AUDIO_SAMPLE_ENTRIES or entry_end - entry_payload_start < 28:
+                                has_invalid_sample_entry = True
+                        if seen_entries != entry_count:
+                            raise ValueError("MP4 sample description entry count mismatch")
+                        has_sample_description = True
+            if is_audio and has_invalid_sample_entry:
+                raise ValueError("Invalid MP4 audio sample entry")
+            has_audio = has_audio or (is_audio and has_sample_description)
+        return has_audio
+
+    has_moov = has_mdat = False
+    try:
+        for index, (box_type, payload_start, box_end) in enumerate(boxes(0, file_size)):
+            payload_size = box_end - payload_start
+            if index == 0:
+                if box_type != b"ftyp" or payload_size < 8 or payload_size % 4:
+                    return False
+                stream.seek(payload_start)
+                brand = stream.read(4)
+                if len(brand) != 4 or not all(32 <= b <= 126 for b in brand):
+                    return False
+            elif box_type == b"moov":
+                if (
+                    has_moov
+                    or not 0 < payload_size <= _MAX_MP4_MOOV_BYTES
+                    or not has_audio_track(payload_start, box_end)
+                ):
+                    return False
+                has_moov = True
+            elif box_type == b"mdat" and payload_size:
+                has_mdat = True
+            if has_moov and has_mdat and box_end >= len(prefix):
+                return True
+    except ValueError:
+        return False
+    return has_moov and has_mdat
+
+
+# Bitrates in kbps, indexed by MPEG version family, layer, then bitrate index minus one.
+_MPEG1_BITRATES = (
+    (32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+    (32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+    (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+)
+_MPEG2_LAYER_II_III_BITRATES = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+_MPEG2_BITRATES = (
+    (32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    _MPEG2_LAYER_II_III_BITRATES,
+    _MPEG2_LAYER_II_III_BITRATES,
+)
+
+
+def _mpeg_min_frame_bytes(frame: bytes) -> int:
+    version = (frame[1] >> 3) & 3
+    mpeg1 = version == 3
+    layer = 4 - ((frame[1] >> 1) & 3)
+    has_crc = not (frame[1] & 1)
+    channel_mode = frame[3] >> 6
+    mono = channel_mode == 3
+    if layer == 3:
+        min_payload = (17 if mpeg1 else 9) if mono else (32 if mpeg1 else 17)
+    elif layer == 1:
+        if mono:
+            bound = 0
+        elif channel_mode == 1:
+            mode_ext = (frame[3] >> 4) & 3
+            bound = (mode_ext + 1) * 4
+        else:
+            bound = 32
+        min_payload = (32 + bound) // 2
+    else:
+        min_payload = 16
+    return 4 + (2 if has_crc else 0) + min_payload
+
+
+def _has_mpeg_audio(stream: BinaryIO, header: bytes, file_size: int) -> bool:
+    offset = 0
+    if header.startswith(b"ID3"):
+        if len(header) < 10:
+            return False
+        tag_version, revision, flags = header[3:6]
+        if tag_version not in (2, 3, 4) or revision == 255 or flags & (0x3F >> (tag_version - 2)):
+            return False
+        tag_size = 0
+        for byte in header[6:10]:
+            if byte & 0x80:
+                return False
+            tag_size = (tag_size << 7) | byte
+        footer_size = 10 if tag_version == 4 and flags & 0x10 else 0
+        offset = 10 + tag_size + footer_size
+        if not tag_size or offset + 4 > file_size:
+            return False
+    frame = header[offset:offset + 4]
+    if len(frame) < 4 and offset:
+        # Skip large tags without reading their artwork or other metadata.
+        stream.seek(offset)
+        frame = stream.read(4)
+    if len(frame) < 4 or frame[0] != 0xFF or frame[1] & 0xE0 != 0xE0:
+        return False
+    version = (frame[1] >> 3) & 3
+    layer = 4 - ((frame[1] >> 1) & 3)
+    bitrate_index = frame[2] >> 4
+    rate_index = (frame[2] >> 2) & 3
+    if version == 1 or layer == 4 or bitrate_index == 15 or rate_index == 3 or frame[3] & 3 == 2:
+        return False
+    mpeg1 = version == 3
+    if bitrate_index == 0:
+        # Free-format headers omit the bitrate, so look for the next matching frame.
+        min_first = _mpeg_min_frame_bytes(frame)
+        slot = 4 if layer == 1 else 1
+        first_padding = slot * ((frame[2] >> 1) & 1)
+        scan_size = min(8192, file_size - offset)
+        audio = header[offset:offset + scan_size]
+        if len(audio) < scan_size:
+            stream.seek(offset)
+            audio = stream.read(scan_size)
+        for pos in range(min_first, len(audio) - 3):
+            if audio[pos] != 0xFF:
+                continue
+            second = audio[pos:pos + 4]
+            if (
+                (second[1] & 0xFE) == (frame[1] & 0xFE)
+                and (second[2] & 0xFC) == (frame[2] & 0xFC)
+                and second[3] & 3 != 2
+            ):
+                min_second = _mpeg_min_frame_bytes(second)
+                unpadded = pos - first_padding
+                expected_second_len = unpadded + slot * ((second[2] >> 1) & 1)
+                if (
+                    unpadded > 0
+                    and unpadded % slot == 0
+                    and expected_second_len >= min_second
+                    and offset + pos + expected_second_len <= file_size
+                ):
+                    return True
+        return False
+
+    # MPEG-2 and MPEG-2.5 use half and a quarter of the MPEG-1 rates.
+    sample_rate = (44_100, 48_000, 32_000)[rate_index] >> (2, 0, 1, 0)[version]
+    bitrates = _MPEG1_BITRATES if mpeg1 else _MPEG2_BITRATES
+    bitrate_bps = bitrates[layer - 1][bitrate_index - 1] * 1000
+    padding = (frame[2] >> 1) & 1
+    if layer == 1:
+        frame_size = (12 * bitrate_bps // sample_rate + padding) * 4
+    else:
+        coefficient = 72 if layer == 3 and not mpeg1 else 144
+        frame_size = coefficient * bitrate_bps // sample_rate + padding
+    return frame_size >= _mpeg_min_frame_bytes(frame) and offset + frame_size <= file_size
+
+
+def _has_audio_container_header(stream: BinaryIO, header: bytes, file_size: int) -> bool:
+    if header.startswith(b"fLaC"):
+        return _has_flac_audio(stream, header, file_size)
+    if header.startswith(b"OggS"):
+        if len(header) < 27 or header[4] != 0 or header[5] & ~0x06:
+            return False
+        header_size = 27 + header[26]
+        segments = header[27:header_size]
+        if not segments or header_size + sum(segments) > min(len(header), file_size):
+            return False
+        packet_len = 0
+        terminated = False
+        for segment in segments:
+            packet_len += segment
+            if segment < 255:
+                terminated = True
+                break
+        if not terminated:
+            return False
+        packet = header[header_size:header_size + packet_len]
+        if packet.startswith(b"OpusHead"):
+            if len(packet) < 19 or packet[9] == 0:
+                return False
+            if packet[18] == 0:
+                return packet[9] in (1, 2)
+            return len(packet) >= 21 + packet[9] and packet[19] > 0 and packet[20] <= packet[19]
+        return any(
+            len(packet) >= minimum_size and packet.startswith(signature)
+            for signature, minimum_size in (
+                (b"\x01vorbis", 30), (b"\x7fFLAC", 51), (b"Speex   ", 80)
+            )
+        )
+    if header[4:8] == b"ftyp":
+        return _has_mp4_audio(stream, header, file_size)
+    return _has_mpeg_audio(stream, header, file_size)
+
+
+def _iter_audio_stt_rows(root: Path, shards: Sequence[BundleShardRecord]) -> Iterator[dict[str, Any]]:
+    for shard in shards:
+        line_number = 0
+        try:
+            with open_artifact_file(contained_destination(root, shard.rel_path)) as stream:
+                if os.fstat(stream.fileno()).st_size != shard.byte_size:
+                    raise ValueError("shard byte_size mismatch")
+                hasher = hashlib.sha256()
+                count = 0
+                lines = iter(lambda: stream.readline(_MAX_AUDIO_STT_LINE_BYTES + 1), b"")
+                for line_number, line in enumerate(lines, start=1):
+                    if len(line) > _MAX_AUDIO_STT_LINE_BYTES:
+                        raise ValueError(f"JSONL line exceeds {_MAX_AUDIO_STT_LINE_BYTES} bytes")
+                    hasher.update(line)
+                    if line.strip():
+                        row = json.loads(line)
+                        if not isinstance(row, dict):
+                            raise ValueError("sample must be an object")
+                        count += 1
+                        yield row
+                if (
+                    f"sha256:{hasher.hexdigest()}" != shard.sha256
+                    or stream.tell() != shard.byte_size
+                    or count != shard.sample_count
+                ):
+                    raise ValueError("shard integrity mismatch")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise StudioError("DF618", f"Invalid audio STT shard {shard.rel_path!r} at line {line_number}: {exc}") from exc
+
+
+def _audio_stt_content(row: Mapping[str, Any], sample_id: str) -> tuple[Mapping[str, Any], str]:
+    audio_parts = []
+    assistant_text = []
+    messages = row.get("messages")
+    if not isinstance(messages, list):
+        raise StudioError("DF618", f"Sample {sample_id!r} must have a messages list")
+    for message in messages:
+        if not isinstance(message, dict) or not isinstance(message.get("role"), str):
+            raise StudioError("DF618", f"Sample {sample_id!r} has an invalid message")
+        assistant = message["role"] == "assistant"
+        content = message.get("content")
+        if isinstance(content, str):
+            if assistant and content.strip():
+                assistant_text.append(content.strip())
+            continue
+        if not isinstance(content, list):
+            raise StudioError("DF618", f"Sample {sample_id!r} has invalid message content")
+        for part in content:
+            if not isinstance(part, dict):
+                raise StudioError("DF618", f"Sample {sample_id!r} has an invalid content part")
+            if part.get("type") == "audio":
+                audio_parts.append(part)
+            elif part.get("type") != "text":
+                raise StudioError("DF618", f"Sample {sample_id!r} has unsupported media part {part.get('type')!r}")
+            elif assistant and isinstance(part.get("text"), str) and part["text"].strip():
+                assistant_text.append(part["text"].strip())
+    if len(audio_parts) != 1:
+        raise StudioError("DF618", f"Sample {sample_id!r} must contain exactly one audio part")
+    target = row.get("target")
+    if target is None:
+        target = "\n".join(assistant_text)
+    transcript = require_text(target, f"sample {sample_id!r} transcript", max_chars=262_144)
+    return audio_parts[0], transcript
+
+
+def validate_audio_stt_training_manifest(
+    manifest_or_path: Mapping[str, Any] | str | Path,
+    *,
+    max_duration_ms: int | None = DEFAULT_WHISPER_MAX_DURATION_MS,
+    require_wav: bool = True,
+) -> list[AudioSttTrainingSample]:
+    """Validate a mounted bundle's manifest file, directory, or manifest mapping with a bundle_root.
+
+    By default this requires 16 kHz mono 16-bit PCM WAV and limits audio to
+    30 seconds. Pass max_duration_ms=None to disable the limit. An unknown
+    duration is allowed only when require_wav=False and the limit is disabled.
+    An explicit target takes precedence over assistant text.
+    Eval rows retain their name and share the canonical val split.
+    """
+    if max_duration_ms is not None:
+        _positive_int(max_duration_ms, "max_duration_ms")
+    try:
+        if isinstance(manifest_or_path, Mapping):
+            raw = manifest_or_path
+            root = Path(raw["bundle_root"]).absolute()
+        else:
+            path = Path(manifest_or_path).absolute()
+            if path.is_dir():
+                path /= "manifest.json"
+            root = path.parent
+            with open_artifact_file(path) as stream:
+                encoded = stream.read(_MAX_AUDIO_STT_MANIFEST_BYTES + 1)
+                if len(encoded) > _MAX_AUDIO_STT_MANIFEST_BYTES:
+                    raise ValueError(f"manifest exceeds {_MAX_AUDIO_STT_MANIFEST_BYTES} bytes")
+                raw = json.loads(encoded)
+        if not isinstance(raw, Mapping) or raw.get("modality") != "audio_stt":
+            raise StudioError("DF618", "Audio STT training requires manifest modality='audio_stt'")
+        manifest = MultimodalBundleManifest.from_dict(raw)
+    except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
+        raise StudioError("DF618", f"Invalid audio STT manifest: {exc}") from exc
+
+    assets = {destination_key(entry.rel_path): entry for entry in manifest.assets}
+    if len(assets) != len(manifest.assets):
+        raise StudioError("DF618", "Audio STT manifest contains duplicate asset paths")
+    wav_timings: dict[str, tuple[int, int] | None] = {}
+    samples: list[AudioSttTrainingSample] = []
+    sample_ids: set[str] = set()
+    split_by_group: dict[str, str] = {}
+    split_by_digest: dict[str, str] = {}
+    split_by_asset_id: dict[str, str] = {}
+    for row in _iter_audio_stt_rows(root, manifest.shards):
+        sample_id = require_text(row.get("sample_id"), "sample_id", max_chars=256)
+        if sample_id in sample_ids:
+            raise StudioError("DF618", f"Duplicate audio STT sample_id {sample_id!r}")
+        sample_ids.add(sample_id)
+        split = row.get("split")
+        if split not in ("train", "eval", "val", "test"):
+            raise StudioError("DF618", f"Sample {sample_id!r} has invalid split {split!r}")
+        canonical_split = "val" if split == "eval" else split
+        group_id = require_text(row.get("split_group"), f"sample {sample_id!r} split_group", max_chars=256)
+        audio, transcript = _audio_stt_content(row, sample_id)
+        rel_path = require_text(audio.get("rel_path"), f"sample {sample_id!r} audio rel_path", max_chars=512)
+        try:
+            asset = assets.get(destination_key(rel_path))
+            if asset is None or audio.get("asset_digest", asset.asset_digest) != asset.asset_digest:
+                raise ValueError("audio asset is missing from the manifest or its digest differs")
+            if (
+                asset.split != canonical_split
+                or split_by_group.setdefault(group_id, canonical_split) != canonical_split
+                or split_by_digest.setdefault(asset.asset_digest, canonical_split) != canonical_split
+                or (
+                    asset.parent_digest
+                    and split_by_digest.setdefault(asset.parent_digest, canonical_split) != canonical_split
+                )
+                or split_by_asset_id.setdefault(asset.artifact_id, canonical_split) != canonical_split
+            ):
+                raise ValueError("split leakage involving the audio asset or split_group")
+            audio_path = contained_destination(root, asset.rel_path)
+            if asset.rel_path not in wav_timings:
+                with open_artifact_file(audio_path) as stream:
+                    file_size = os.fstat(stream.fileno()).st_size
+                    if file_size != asset.byte_size:
+                        raise ValueError("audio asset byte_size mismatch")
+                    header = stream.read(12)
+                    timing = None
+                    if require_wav or header.startswith(b"RIFF"):
+                        timing = _training_wav_frames(stream, file_size, require_normalized=require_wav)
+                        if timing is None:
+                            expected = "normalized WAV" if require_wav else "WAV"
+                            raise ValueError(f"expected a valid {expected} with positive duration")
+                        frames, sample_rate = timing
+                        if max_duration_ms is not None and frames * 1000 > max_duration_ms * sample_rate:
+                            raise ValueError(f"audio duration exceeds max_duration_ms={max_duration_ms}")
+                    else:
+                        header += stream.read(_AUDIO_HEADER_PREFIX_BYTES - len(header))
+                        if not asset.media_type.lower().startswith("audio/") or not _has_audio_container_header(
+                            stream, header, file_size
+                        ):
+                            raise ValueError("expected a supported audio container header")
+                        if max_duration_ms is not None:
+                            raise ValueError(f"audio duration is unknown for max_duration_ms={max_duration_ms}")
+                    stream.seek(0)
+                    if _stream_hash_and_size(stream) != (asset.asset_digest, asset.byte_size):
+                        raise ValueError("audio asset integrity mismatch")
+                    wav_timings[asset.rel_path] = timing
+        except (OSError, RuntimeError, ValueError, struct.error) as exc:
+            raise StudioError("DF618", f"Invalid audio asset {rel_path!r} for sample {sample_id!r}: {exc}") from exc
+        source_dataset_id = row.get("source_dataset_id", raw.get("source_dataset_id"))
+        if source_dataset_id is not None:
+            source_dataset_id = require_text(source_dataset_id, f"sample {sample_id!r} source_dataset_id")
+        timing = wav_timings[asset.rel_path]
+        duration_ms = round(timing[0] * 1000 / timing[1]) if timing is not None else None
+        clip_start_ms, clip_end_ms = audio.get("clip_start_ms"), audio.get("clip_end_ms")
+        if clip_start_ms is not None or clip_end_ms is not None:
+            clip_start_ms = _non_negative_int(clip_start_ms, f"sample {sample_id!r} clip_start_ms")
+            clip_end_ms = _positive_int(clip_end_ms, f"sample {sample_id!r} clip_end_ms")
+            if timing is None or clip_start_ms >= clip_end_ms or clip_end_ms * timing[1] > timing[0] * 1000:
+                raise StudioError(
+                    "DF618", f"Sample {sample_id!r} requires 0 <= clip_start_ms < clip_end_ms within the exact audio duration"
+                )
+        samples.append(AudioSttTrainingSample(
+            sample_id=sample_id,
+            audio_path=audio_path,
+            transcript=transcript,
+            split=split,
+            group_id=group_id,
+            asset_id=asset.artifact_id,
+            sha256=asset.asset_digest,
+            duration_ms=duration_ms,
+            source_dataset_id=source_dataset_id,
+            clip_start_ms=clip_start_ms,
+            clip_end_ms=clip_end_ms,
+        ))
+    if not samples:
+        raise StudioError("DF618", "Audio STT bundle contains no samples")
+    return samples
 
 
 def _restore_writable_tree(root: Path) -> None:
@@ -672,10 +1281,15 @@ class MultimodalBundleStore:
         if self._owns_repo:
             self.state_repo.close()
 
-    def __enter__(self) -> MultimodalBundleStore:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.close()
 
     def get_asset(self, asset_digest: str) -> MultimodalAssetRecord | None:
@@ -980,6 +1594,7 @@ class MultimodalBundleStore:
 
         ordered_assets = tuple(sorted(bundle_assets_by_key.values(), key=lambda entry: entry.rel_path))
         ordered_shards = tuple(shards)
+        digest_version = 2 if any(a.parent_digest for a in ordered_assets) else 1
         bundle_digest = _compute_bundle_digest(
             schema_version=BUNDLE_SCHEMA_VERSION,
             modality=modality,
@@ -987,6 +1602,7 @@ class MultimodalBundleStore:
             assets=ordered_assets,
             split_counts=split_counts,
             total_asset_bytes=total_asset_bytes,
+            digest_version=digest_version,
         )
         digest_hex = bundle_digest.split(":", 1)[1]
         bundle_id = f"mmb-{digest_hex[:16]}"
@@ -1004,6 +1620,7 @@ class MultimodalBundleStore:
             split_counts=split_counts,
             total_asset_bytes=total_asset_bytes,
             created_at=created_at,
+            digest_version=digest_version,
         )
 
         # Idempotent return when exact same bundle content was already published.
@@ -1294,7 +1911,9 @@ class MultimodalBundleStore:
 
 __all__ = [
     "BUNDLE_SCHEMA_VERSION",
+    "DEFAULT_WHISPER_MAX_DURATION_MS",
     "STUDIO_MIGRATIONS_DIR",
+    "AudioSttTrainingSample",
     "BundleAssetEntry",
     "BundleModality",
     "BundleShardRecord",
@@ -1307,4 +1926,6 @@ __all__ = [
     "MultimodalContentPart",
     "MultimodalSample",
     "cleanup_readonly_view",
+    "summarize_audio_stt_training_splits",
+    "validate_audio_stt_training_manifest",
 ]

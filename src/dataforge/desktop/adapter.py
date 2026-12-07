@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -11,10 +12,12 @@ import stat
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, get_args
 from uuid import uuid4
 
+from dataforge.desktop.errors import ProtocolFault
 from dataforge.desktop.protocol import (
     DesktopRequest,
     parse_studio_beta,
@@ -22,7 +25,10 @@ from dataforge.desktop.protocol import (
     parse_studio_json,
 )
 
-DATAFORGE_VERSION = "0.5.0"
+if TYPE_CHECKING:
+    from dataforge.studio.training_config import ProTrainingConfig
+
+DATAFORGE_VERSION = "0.6.0"
 _MAX_PATH_CHARS = 4096
 _TEXT_SUFFIXES = frozenset({".txt", ".md"})
 _SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt", ".ass", ".ssa"})
@@ -50,6 +56,84 @@ def _finetune_options(payload: dict[str, object]) -> dict[str, Any]:
     if order := payload.get("colab_gpu_fallback_order"):
         options["colab_gpu_fallback_order"] = parse_studio_fallback_order(order)
     return options
+
+
+def _training_object(value: object) -> dict[str, Any]:
+    parsed = value if isinstance(value, dict) else parse_studio_json(value)
+    if not isinstance(parsed, dict):
+        raise ProtocolFault("DF618")
+    return parsed
+
+
+def _pro_training_config(value: object) -> ProTrainingConfig:
+    from dataforge.studio.training_config import parse_pro_training_config
+
+    return parse_pro_training_config(None if value is None else _training_object(value))
+
+
+def _optional_pro_training_config(payload: dict[str, object]) -> ProTrainingConfig | None:
+    raw = payload.get("pro_config")
+    return _pro_training_config(raw) if raw is not None else None
+
+
+def _pro_config_options(
+    launch: Callable[..., Any], config: ProTrainingConfig | None,
+) -> dict[str, ProTrainingConfig]:
+    if config is None:
+        return {}
+    try:
+        params = inspect.signature(launch).parameters
+    except (TypeError, ValueError):
+        raise ProtocolFault("DF619") from None
+    if any(
+        param.kind == inspect.Parameter.VAR_KEYWORD
+        or (
+            param.name == "pro_config"
+            and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        )
+        for param in params.values()
+    ):
+        return {"pro_config": config}
+    raise ProtocolFault("DF619")
+
+
+def _validate_preset_hyperparameters(hyperparameters: dict[str, Any]) -> None:
+    for key in (
+        "epochs", "lora_r", "learning_rate", "max_seq_length", "batch_size",
+        "lisa_layers", "beta", "min_pixels", "max_pixels", "max_duration_ms",
+    ):
+        if isinstance(hyperparameters.get(key), bool):
+            raise ProtocolFault("DF618")
+
+
+def _training_int(value: object) -> int:
+    try:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+            parsed = int(value)
+            if parsed > 0:
+                return parsed
+    except ValueError:
+        pass
+    raise ProtocolFault("DF618")
+
+
+def _training_float(value: object) -> float:
+    try:
+        if isinstance(value, str) and (text := value.strip()).isascii() and "_" not in text:
+            parsed = float(text)
+            if math.isfinite(parsed) and parsed > 0:
+                return parsed
+    except (ValueError, OverflowError):
+        pass
+    raise ProtocolFault("DF618")
+
+
+def _training_bool(value: object) -> bool:
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    raise ProtocolFault("DF618")
 
 
 def _plugin_view(info) -> dict[str, object]:
@@ -662,13 +746,125 @@ class DesktopAdapter:
         return self._plugin_registry, self._plugin_host
 
     def _studio_request(self, method: str, payload: dict[str, object]) -> dict[str, Any]:
-        from dataforge.desktop.errors import ProtocolFault
         from dataforge.studio import StudioError, StudioService
 
-        workspace = self._path(payload["workspace"])
-        self._require_workspace(workspace)
-        service = StudioService(workspace)
         try:
+            if method == "studio.estimate_vram":
+                from dataforge.studio.preflight import estimate_training_vram
+                from dataforge.studio.training_config import (
+                    TARGET_FAMILIES,
+                    GradientCheckpointing,
+                    QuantizationMode,
+                )
+
+                for key, choices in (
+                    ("target_family", TARGET_FAMILIES),
+                    ("quantization_mode", get_args(QuantizationMode)),
+                    ("gradient_checkpointing", get_args(GradientCheckpointing)),
+                ):
+                    if key in payload and (
+                        not isinstance(value := payload[key], str) or value not in choices
+                    ):
+                        raise ProtocolFault("DF618")
+                settings = {
+                    key: _training_int(payload[key])
+                    for key in ("batch_size", "max_seq_length", "lora_r", "max_pixels")
+                    if key in payload
+                }
+                vram = {
+                    key: _training_float(payload[key])
+                    for key in ("available_vram_gb", "known_model_params_b")
+                    if key in payload
+                }
+                return estimate_training_vram(
+                    base_model=str(payload["base_model"]),
+                    target_family=str(payload.get("target_family", "text_causal")),
+                    quantization_mode=str(payload["quantization_mode"]) if "quantization_mode" in payload else None,
+                    gradient_checkpointing=(
+                        str(payload["gradient_checkpointing"]) if "gradient_checkpointing" in payload else None
+                    ),
+                    pro_config=_optional_pro_training_config(payload),
+                    **settings,
+                    **vram,
+                )
+            if method == "studio.export_training_preset":
+                from dataforge.studio.recipe_io import (
+                    dumps_training_preset,
+                    export_training_preset,
+                )
+
+                config = _pro_training_config(payload.get("pro_config"))
+                metadata: dict[str, Any] = {
+                    key: payload[key] for key in ("name", "target_family", "notes") if key in payload
+                }
+                if "hyperparameters" in payload:
+                    hyperparameters = _training_object(payload["hyperparameters"])
+                    _validate_preset_hyperparameters(hyperparameters)
+                    metadata["hyperparameters"] = hyperparameters
+                return {
+                    "preset": export_training_preset(config, **metadata),
+                    "preset_json": dumps_training_preset(config, **metadata),
+                }
+            if method == "studio.import_training_preset":
+                from dataforge.studio.recipe_io import parse_training_preset_json
+
+                raw_preset = payload["preset_json"]
+                if isinstance(raw_preset, dict):
+                    try:
+                        raw_preset = json.dumps(
+                            raw_preset, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                        )
+                    except (TypeError, ValueError, RecursionError):
+                        raise ProtocolFault("DF618") from None
+                if not isinstance(raw_preset, str):
+                    raise ProtocolFault("DF618")
+                preset = parse_training_preset_json(raw_preset)
+                _validate_preset_hyperparameters(preset["hyperparameters"])
+                return {**preset, "pro_config": preset["pro_config"].to_canonical_dict()}
+
+            if method == "studio.whisper.finetune.launch":
+                from dataforge.security.supply_chain import validate_hf_revision
+                from dataforge.studio.bundles import DEFAULT_WHISPER_MAX_DURATION_MS
+                from dataforge.studio.models import require_text
+
+                output_name = str(payload.get("output_name") or "").strip()
+                if len(output_name) > 128 or output_name in {".", ".."} or "/" in output_name or "\\" in output_name:
+                    raise ProtocolFault("DF618")
+                task = str(payload.get("task", "transcribe")).strip()
+                if task not in {"transcribe", "translate"}:
+                    raise ProtocolFault("DF618")
+                revision = str(payload.get("model_revision") or "").strip()
+                model_revision = validate_hf_revision(revision, required=False) or ""
+                kwargs: dict[str, Any] = {
+                    "bundle_id": require_text(payload["bundle_id"], "bundle_id", max_chars=256),
+                    "base_model": require_text(payload["base_model"], "base_model"),
+                    "output_name": output_name or None,
+                    "epochs": _training_int(payload.get("epochs", "1")),
+                    "lora_r": _training_int(payload.get("lora_r", "16")),
+                    "lora_alpha": _training_int(payload["lora_alpha"]) if "lora_alpha" in payload else None,
+                    "learning_rate": _training_float(payload.get("learning_rate", "0.0002")),
+                    "batch_size": _training_int(payload.get("batch_size", "1")),
+                    "language": str(payload.get("language") or "").strip() or None,
+                    "task": task,
+                    "max_duration_ms": _training_int(payload.get("max_duration_ms", str(DEFAULT_WHISPER_MAX_DURATION_MS))),
+                    "load_in_4bit": _training_bool(payload.get("load_in_4bit", "false")),
+                    "model_revision": model_revision,
+                    "execution_mode": str(payload.get("execution_mode") or "").strip() or None,
+                    "runtime_spec": str(payload.get("runtime_spec") or "").strip() or None,
+                    "async_mode": _training_bool(payload.get("async_mode", "true")),
+                }
+                config = _optional_pro_training_config(payload)
+                workspace = self._path(payload["workspace"])
+                self._require_workspace(workspace)
+                service = StudioService(workspace)
+                launch = getattr(service, "whisper_finetune_launch", None)
+                if not callable(launch):
+                    raise ProtocolFault("DF619")
+                return launch(**kwargs, **_pro_config_options(launch, config))
+
+            workspace = self._path(payload["workspace"])
+            self._require_workspace(workspace)
+            service = StudioService(workspace)
             if method == "studio.overview":
                 return service.overview()
             if method == "studio.colab.status":
@@ -714,6 +910,7 @@ class DesktopAdapter:
                     lisa_layers=str(payload.get("lisa_layers") or ""),
                     scratchpad_code=str(payload.get("scratchpad_code") or ""),
                     **_finetune_options(payload),
+                    **_pro_config_options(service.export_colab_notebook, _optional_pro_training_config(payload)),
                 )
             if method == "studio.local.probe":
                 return service.local_probe(
@@ -873,6 +1070,7 @@ class DesktopAdapter:
                     runtime_spec=str(payload.get("runtime_spec") or "").strip() or None,
                     allow_unsloth_lgpl=str(payload.get("allow_unsloth_lgpl") or "").strip().lower() == "true",
                     async_mode=(raw_async != "false"),
+                    **_pro_config_options(service.vlm_finetune_launch, _optional_pro_training_config(payload)),
                 )
             if method == "studio.finetune.launch":
                 raw_lisa = str(payload.get("lisa_layers") or "").strip()
@@ -888,6 +1086,7 @@ class DesktopAdapter:
                     lisa_layers=int(raw_lisa) if raw_lisa else 0,
                     async_mode=True,
                     **_finetune_options(payload),
+                    **_pro_config_options(service.finetune_launch, _optional_pro_training_config(payload)),
                 )
             if method == "studio.steering.extract":
                 return service.steering_extract(

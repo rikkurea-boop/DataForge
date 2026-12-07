@@ -4,6 +4,7 @@ import {
   desktopIpc,
   type BackendStatus,
   type DroppedWeightsResult,
+  type ProTrainingConfig,
   type StudioAdapterComparison,
   type StudioBakeMode,
   type StudioColabFallbackState,
@@ -25,6 +26,11 @@ import {
   type StudioStreamSurgeryMode,
   type StudioTrainingObjective,
   type StudioVector,
+  type TrainingPresetHyperparameters,
+  type TrainingPresetImportResult,
+  type TrainingTargetFamily,
+  type VramEstimateResult,
+  type WhisperFinetuneLaunchPayload,
   type WorkspaceResult,
 } from "./desktopIpc";
 import { InfoPopover } from "./ContextHelp";
@@ -78,6 +84,18 @@ export interface StudioPageProps {
 
 function isLocalExecutionMode(mode: StudioExecutionMode): boolean {
   return mode === "local" || mode === "local_mlx";
+}
+
+function downloadStudioFile(contents: string, filename: string, mimeType: string) {
+  if (typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(new Blob([contents], { type: mimeType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function DiffText({ segments }: { segments: DiffSegment[] }) {
@@ -293,6 +311,50 @@ function isPositiveInteger(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+const PRO_NUMBER_FIELDS = [
+  { key: "lora_alpha", min: 1, step: 1 },
+  { key: "lora_dropout", min: 0, max: 0.5, step: "any" },
+  { key: "gradient_accumulation_steps", min: 1, max: 128, step: 1 },
+  { key: "warmup_ratio", min: 0, max: 0.5, step: "any" },
+  { key: "weight_decay", min: 0, max: 0.3, step: "any" },
+  { key: "max_grad_norm", min: 0, max: 10, step: "any" },
+  { key: "eval_split_ratio", min: 0, max: 0.5, step: "any" },
+  { key: "seed", min: 0, max: 2147483647, step: 1 },
+] as const;
+
+const PRO_SELECT_FIELDS = {
+  quantization_mode: ["none", "4bit", "8bit"],
+  lr_scheduler_type: ["linear", "cosine", "cosine_with_restarts", "polynomial", "constant", "constant_with_warmup"],
+  gradient_checkpointing: ["off", "standard", "unsloth"],
+} as const satisfies { [K in "quantization_mode" | "lr_scheduler_type" | "gradient_checkpointing"]: readonly NonNullable<ProTrainingConfig[K]>[] };
+
+const TARGET_MODULE_PRESETS = ["auto", "all_linear", "attention_only", "attention_mlp"] as const;
+
+function readTextPresetSettings(settings: TrainingPresetHyperparameters) {
+  function positiveNumber(value: unknown, integer = false) {
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) throw new Error();
+    const number = Number(value);
+    if ((!Number.isFinite(number) || number <= 0) || (integer && !isPositiveInteger(number))) throw new Error();
+    return String(number);
+  }
+  const { runtime_spec: runtimeSpec, training_objective: objective, preference_source: source, pair_trait_filter: trait } = settings;
+  const beta = positiveNumber(settings.beta);
+  const lisaLayers = settings.lisa_layers === 0 || settings.lisa_layers === "0"
+    ? "0" : positiveNumber(settings.lisa_layers, true);
+  if ((runtimeSpec !== undefined && (typeof runtimeSpec !== "string" || !runtimeSpec.trim()))
+    || (objective !== undefined && objective !== "sft" && objective !== "dpo" && objective !== "orpo")
+    || (source !== undefined && source !== "pairs" && source !== "dataset")
+    || (trait !== undefined && (typeof trait !== "string" || trait.length > 128))
+    || (beta !== undefined && !isPreferenceBeta(Number(beta)))) throw new Error();
+  return {
+    epochs: positiveNumber(settings.epochs, true),
+    loraR: positiveNumber(settings.lora_r, true),
+    learningRate: positiveNumber(settings.learning_rate),
+    lisaLayers, runtimeSpec: runtimeSpec?.trim(), objective, beta, source, trait: trait?.trim(),
+  } as const;
+}
+
 function isSeq2SeqModelName(baseModel: string): boolean {
   const lowered = baseModel.toLowerCase();
   return SEQ2SEQ_MODEL_MARKERS.some((marker) => lowered.includes(marker));
@@ -397,6 +459,26 @@ function ModelStudioContent({
   const [presetImportOpen, setPresetImportOpen] = useState(false);
   const [presetJsonDraft, setPresetJsonDraft] = useState("");
   const [presetImportError, setPresetImportError] = useState<string | null>(null);
+  const [proOpen, setProOpen] = useState(false);
+  const proPanelId = useId();
+  const vramEstimatorId = useId();
+  const [proOverrides, setProOverrides] = useState<ProTrainingConfig>({});
+  const [targetModules, setTargetModules] = useState("");
+  const [estimatorContextLength, setEstimatorContextLength] = useState("");
+  const [availableVram, setAvailableVram] = useState("");
+  const [vramEstimate, setVramEstimate] = useState<{ key: string; result?: VramEstimateResult }>();
+  const [estimatingVram, setEstimatingVram] = useState(false);
+  const [proPresetDraft, setProPresetDraft] = useState<string | null>(null);
+  const [importedPresetMeta, setImportedPresetMeta] = useState<Pick<TrainingPresetImportResult, "name" | "notes" | "hyperparameters">>();
+  const [proPresetError, setProPresetError] = useState<string | null>(null);
+  const [workingOnPreset, setWorkingOnPreset] = useState(false);
+  const [whisperOpen, setWhisperOpen] = useState(false);
+  const whisperPanelId = useId();
+  const [whisperBundle, setWhisperBundle] = useState("");
+  const [whisperModel, setWhisperModel] = useState("openai/whisper-small");
+  const [whisperLanguage, setWhisperLanguage] = useState("");
+  const [whisperTask, setWhisperTask] = useState<NonNullable<WhisperFinetuneLaunchPayload["task"]>>("transcribe");
+  const [whisperDuration, setWhisperDuration] = useState("30000");
   const [hideTelemetryOutputs, setHideTelemetryOutputs] = useState(false);
   const colabInitRef = useRef(false);
   const resourceRef = useRef<HTMLDivElement | null>(null);
@@ -1034,6 +1116,141 @@ function ModelStudioContent({
     ...(checkpointPath ? { resumeFromCheckpoint: checkpointPath } : {}),
     ...(colabGpuFallbackOrder ? { colabGpuFallbackOrder } : {}),
   };
+  const proPayload = Object.keys(proOverrides).length ? { pro_config: proOverrides } : {};
+  const targetFamily: TrainingTargetFamily = mlxTraining ? "text_mlx" : seq2seq ? "text_seq2seq" : "text_causal";
+  const estimatePayload = {
+    baseModel: baseModel.trim(),
+    targetFamily,
+    ...(validLoraRank ? { loraR: Number(loraR) } : {}),
+    ...(estimatorContextLength ? { maxSeqLength: Number(estimatorContextLength) } : {}),
+    ...(availableVram ? { availableVramGb: Number(availableVram) } : {}),
+    ...proPayload,
+  };
+  const estimateKey = JSON.stringify(estimatePayload);
+  const estimate = vramEstimate?.key === estimateKey ? vramEstimate.result : undefined;
+  const canEstimate = Boolean(baseModel.trim()) && validLoraRank
+    && (!estimatorContextLength || isPositiveInteger(Number(estimatorContextLength)))
+    && (!availableVram || (Number.isFinite(Number(availableVram)) && Number(availableVram) > 0));
+  const whisperLaunchDisabled = busy || !gpuPowerOn || mlxTraining || !whisperBundle.trim() || !whisperModel.trim()
+    || !isPositiveInteger(Number(whisperDuration));
+
+  function setProValue<K extends keyof ProTrainingConfig>(key: K, value: ProTrainingConfig[K]) {
+    setProOverrides((current) => {
+      const next = { ...current };
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  }
+
+  function changeTargetModules(value: string) {
+    setTargetModules(value);
+    const modules = value.trim();
+    const preset = TARGET_MODULE_PRESETS.find((choice) => choice === modules);
+    setProValue("target_modules", modules ? preset ?? modules.split(",").map((item) => item.trim()) : undefined);
+  }
+
+  async function estimateVram() {
+    if (!canEstimate || estimatingVram) return;
+    setEstimatingVram(true);
+    try {
+      const result = await desktopIpc.studioEstimateVram(estimatePayload);
+      if (mounted.current) setVramEstimate({ key: estimateKey, result });
+    } catch {
+      if (mounted.current) setVramEstimate({ key: estimateKey });
+    } finally {
+      if (mounted.current) setEstimatingVram(false);
+    }
+  }
+
+  async function exportProTrainingPreset() {
+    if (workingOnPreset) return;
+    setWorkingOnPreset(true);
+    setProPresetError(null);
+    try {
+      const hyperparameters: TrainingPresetHyperparameters = {
+        ...importedPresetMeta?.hyperparameters,
+        epochs, lora_r: loraR, learning_rate: learningRate, lisa_layers: lisaLayers, runtime_spec: defaultSpec,
+        training_objective: effectiveTrainingObjective, preference_source: preferenceSource,
+        pair_trait_filter: preferenceTrait,
+        ...(isPreferenceTraining ? { beta } : {}),
+      };
+      if (!isPreferenceTraining) delete hyperparameters.beta;
+      readTextPresetSettings(hyperparameters);
+      const { preset_json: json } = await desktopIpc.studioExportTrainingPreset({
+        ...importedPresetMeta, ...proPayload, targetFamily, hyperparameters,
+      });
+      if (!mounted.current) return;
+      if (typeof json !== "string") throw new Error();
+      setProPresetDraft(json);
+      downloadStudioFile(json, "dataforge-training-preset.json", "application/json");
+    } catch (err) {
+      if (mounted.current) setProPresetError(err instanceof DesktopIpcError ? formatStudioError(err, t) : t("studio.presetInvalid"));
+    } finally {
+      if (mounted.current) setWorkingOnPreset(false);
+    }
+  }
+
+  async function importProTrainingPreset() {
+    if (workingOnPreset || !proPresetDraft?.trim()) return;
+    setWorkingOnPreset(true);
+    setProPresetError(null);
+    try {
+      const preset = await desktopIpc.studioImportTrainingPreset({ presetJson: proPresetDraft });
+      if (!mounted.current) return;
+      if (preset.target_family === "vlm" || preset.target_family === "whisper") {
+        setProPresetError(t("studio.pro.presetTextOnly"));
+        return;
+      }
+      const { name, notes, hyperparameters } = preset;
+      const settings = readTextPresetSettings(hyperparameters);
+      const target = preset.pro_config.target_modules;
+      setImportedPresetMeta({ name, notes, hyperparameters });
+      setProOverrides(preset.pro_config);
+      setTargetModules(Array.isArray(target) ? target.join(", ") : target ?? "");
+      if (settings.epochs !== undefined) setEpochs(settings.epochs);
+      if (settings.loraR !== undefined) setLoraR(settings.loraR);
+      if (settings.learningRate !== undefined) setLearningRate(settings.learningRate);
+      if (settings.lisaLayers !== undefined) setLisaLayers(settings.lisaLayers);
+      if (settings.runtimeSpec !== undefined) setDefaultSpec(settings.runtimeSpec);
+      if (settings.objective !== undefined) setTrainingObjective(settings.objective);
+      if (settings.source !== undefined) setPreferenceSource(settings.source);
+      if (settings.trait !== undefined) setPairTraitFilter(settings.trait);
+      if (settings.beta !== undefined) setBeta(settings.beta);
+      setPreferenceQa(null);
+      setProPresetDraft(null);
+      pushToast({ kind: "success", title: t("studio.presetApplied") });
+    } catch (err) {
+      if (mounted.current) setProPresetError(err instanceof DesktopIpcError ? formatStudioError(err, t) : t("studio.presetInvalid"));
+    } finally {
+      if (mounted.current) setWorkingOnPreset(false);
+    }
+  }
+
+  function announceTrainingRun(run: StudioRun) {
+    if (!mounted.current) return;
+    setHideTelemetryOutputs(false);
+    const msg = `${t("studio.runCreated")}: ${run.run_id} (${run.status})`;
+    setNotice(msg);
+    pushToast({ kind: "success", title: t("toast.runLaunched"), detail: run.run_id });
+    appendOutput({ level: "success", source: "studio", message: msg });
+  }
+
+  function launchWhisper() {
+    if (whisperLaunchDisabled || gpuPowerChangingRef.current) return;
+    void runBusy(async () => {
+      const { run } = await desktopIpc.studioWhisperFinetuneLaunch({
+        bundleId: whisperBundle.trim(),
+        baseModel: whisperModel.trim(),
+        ...(whisperLanguage.trim() ? { language: whisperLanguage.trim() } : {}),
+        task: whisperTask,
+        maxDurationMs: Number(whisperDuration),
+        executionMode,
+        runtimeSpec: defaultSpec,
+      });
+      announceTrainingRun(run);
+    });
+  }
 
   function launchFinetune() {
     if (launchDisabled || gpuPowerChangingRef.current) return;
@@ -1048,14 +1265,10 @@ function ModelStudioContent({
         executionMode,
         vaccineVectorId,
         ...finetuneOptions,
+        ...proPayload,
         ...(Number(lisaLayers) > 0 ? { lisaLayers } : {}),
       });
-      if (!mounted.current) return;
-      setHideTelemetryOutputs(false);
-      const msg = `${t("studio.runCreated")}: ${res.run.run_id} (${res.run.status})`;
-      setNotice(msg);
-      pushToast({ kind: "success", title: t("toast.runLaunched"), detail: res.run.run_id });
-      appendOutput({ level: "success", source: "studio", message: msg });
+      announceTrainingRun(res.run);
     });
   }
 
@@ -1143,19 +1356,10 @@ function ModelStudioContent({
         lisaLayers,
         scratchpadCode,
         ...finetuneOptions,
+        ...proPayload,
       });
       if (!mounted.current) return;
-      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-        const blob = new Blob([res.notebook_json], { type: "application/x-ipynb+json" });
-        const objectUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = objectUrl;
-        link.download = res.filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      }
+      downloadStudioFile(res.notebook_json, res.filename, "application/x-ipynb+json");
       const msg = t("studio.exportIpynbDone", { path: res.relative_path });
       setNotice(msg);
       pushToast({ kind: "success", title: msg });
@@ -1950,7 +2154,7 @@ function ModelStudioContent({
             <a className="secondary-action" href="#/sources">{t("studio.goToImport")}</a>
           </div>
         )}
-        <div className="studio-form-grid">
+        <div className="studio-form-grid" role="group" aria-label={t("studio.pro.basic")}>
           {!usesPreferencePairs && <label className="studio-field">
             <span>{t("studio.dataset")}</span>
             <select
@@ -2107,6 +2311,96 @@ function ModelStudioContent({
           </div>
         </details>
         <div className="d5-actions">
+          <button type="button" className="secondary-action" aria-expanded={proOpen} aria-controls={proPanelId}
+            onClick={() => setProOpen(!proOpen)}>
+            {t("studio.pro.advanced")}
+          </button>
+        </div>
+        <section id={proPanelId} hidden={!proOpen}>
+          {proOpen && <div className="studio-stack">
+            <div className="studio-form-grid studio-advanced-grid">
+              {(Object.keys(PRO_SELECT_FIELDS) as Array<keyof typeof PRO_SELECT_FIELDS>).map((key) => (
+                <label className="studio-field" key={key}>
+                  <span>{t(`studio.pro.${key}`)}</span>
+                  <select value={proOverrides[key] ?? ""} disabled={busy || workingOnPreset}
+                    onChange={(e) => setProValue(key, (e.currentTarget.value || undefined) as ProTrainingConfig[typeof key])}>
+                    <option value="">{t("studio.pro.runtimeDefault")}</option>
+                    {PRO_SELECT_FIELDS[key].map((choice) => <option key={choice} value={choice}>{choice}</option>)}
+                  </select>
+                </label>
+              ))}
+              {PRO_NUMBER_FIELDS.map(({ key, ...bounds }) => (
+                <label className="studio-field" key={key}>
+                  <span>{t(`studio.pro.${key}`)}</span>
+                  <input type="number" {...bounds} value={proOverrides[key] ?? ""} disabled={busy || workingOnPreset}
+                    placeholder={t("studio.pro.runtimeDefault")}
+                    onChange={(e) => setProValue(key, e.currentTarget.value ? e.currentTarget.valueAsNumber : undefined)} />
+                </label>
+              ))}
+              <label className="studio-field">
+                <span>{t("studio.pro.target_modules")}</span>
+                <input value={targetModules} disabled={busy || workingOnPreset} placeholder="q_proj, v_proj"
+                  onChange={(e) => changeTargetModules(e.currentTarget.value)} />
+                <small className="d5-subcopy">{t("studio.pro.targetModulesHint", { presets: TARGET_MODULE_PRESETS.join(", ") })}</small>
+              </label>
+              <label className="studio-field">
+                <span>{t("studio.pro.packing")}</span>
+                <select value={proOverrides.packing === undefined ? "" : String(proOverrides.packing)} disabled={busy || workingOnPreset}
+                  onChange={(e) => setProValue("packing", e.currentTarget.value ? e.currentTarget.value === "true" : undefined)}>
+                  <option value="">{t("studio.pro.runtimeDefault")}</option>
+                  <option value="true">{t("studio.pro.enabled")}</option>
+                  <option value="false">{t("studio.pro.disabled")}</option>
+                </select>
+              </label>
+            </div>
+            <div className="studio-stack" role="group" aria-labelledby={vramEstimatorId}>
+              <strong id={vramEstimatorId}>{t("studio.pro.vramEstimator")}</strong>
+              <div className="studio-form-grid">
+                <label className="studio-field">
+                  <span>{t("studio.pro.estimatorContextLength")}</span>
+                  <input type="number" min={1} step={1} value={estimatorContextLength}
+                    onChange={(e) => setEstimatorContextLength(e.currentTarget.value)} />
+                </label>
+                <label className="studio-field">
+                  <span>{t("studio.pro.availableVram")}</span>
+                  <input type="number" min={0} step="any" value={availableVram} onChange={(e) => setAvailableVram(e.currentTarget.value)} />
+                </label>
+              </div>
+              <div className="d5-actions">
+                <button type="button" className="secondary-action" disabled={!canEstimate || estimatingVram}
+                  onClick={() => void estimateVram()}>
+                  {estimatingVram ? t("common.loading") : t("studio.pro.estimateVram")}
+                </button>
+                <span className="d5-badge" role="status">
+                  {t("studio.pro.vramStatus", { status: t(`studio.pro.vram.${estimate?.status ?? "unknown"}`) })}
+                  {estimate?.min_gb != null && estimate.max_gb != null && ` · ${estimate.min_gb}–${estimate.max_gb} GiB`}
+                </span>
+              </div>
+              <small className="d5-subcopy">{t("studio.pro.vramHint")}</small>
+            </div>
+            <div className="d5-actions">
+              <button type="button" className="secondary-action" disabled={busy || workingOnPreset}
+                onClick={() => void exportProTrainingPreset()}>{t("studio.pro.exportPreset")}</button>
+              <button type="button" className="secondary-action" disabled={busy || workingOnPreset}
+                aria-expanded={proPresetDraft !== null}
+                onClick={() => { setProPresetDraft((draft) => draft === null ? "" : null); setProPresetError(null); }}>
+                {t("studio.pro.importPreset")}
+              </button>
+            </div>
+            {proPresetError && <div className="action-error" role="alert">{proPresetError}</div>}
+            {proPresetDraft !== null && (
+              <div className="colab-preset-import">
+                <textarea rows={5} aria-label={t("studio.pro.presetJson")} value={proPresetDraft}
+                  disabled={busy || workingOnPreset} onChange={(e) => setProPresetDraft(e.currentTarget.value)} />
+                <div className="d5-actions">
+                  <button type="button" className="primary-action" disabled={busy || workingOnPreset || !proPresetDraft.trim()}
+                    onClick={() => void importProTrainingPreset()}>{t("studio.applyPreset")}</button>
+                </div>
+              </div>
+            )}
+          </div>}
+        </section>
+        <div className="d5-actions">
           <button
             type="button"
             className="primary-action"
@@ -2119,6 +2413,53 @@ function ModelStudioContent({
             <a className="secondary-action" href="#/eval">{t("studio.openEvalLab")}</a>
           )}
         </div>
+        <div className="d5-actions">
+          <button type="button" className="secondary-action" aria-expanded={whisperOpen} aria-controls={whisperPanelId}
+            onClick={() => setWhisperOpen(!whisperOpen)}>
+            {t("studio.whisper.title")}
+          </button>
+          <span className="d5-badge">{t("studio.whisper.cudaPreview")}</span>
+        </div>
+        <section id={whisperPanelId} hidden={!whisperOpen}>
+          {whisperOpen && <div className="studio-stack">
+            <p className="d5-subcopy">{t("studio.whisper.hint")}</p>
+            {mlxTraining && <p className="action-error" role="alert">{t("studio.whisper.mlxUnsupported")}</p>}
+            <div className="studio-form-grid">
+              <label className="studio-field">
+                <span>{t("studio.whisper.bundleId")}</span>
+                <input value={whisperBundle} maxLength={256} disabled={busy}
+                  onChange={(e) => setWhisperBundle(e.currentTarget.value)} />
+              </label>
+              <label className="studio-field">
+                <span>{t("studio.whisper.baseModel")}</span>
+                <input value={whisperModel} maxLength={256} disabled={busy}
+                  onChange={(e) => setWhisperModel(e.currentTarget.value)} />
+              </label>
+              <label className="studio-field">
+                <span>{t("studio.whisper.language")}</span>
+                <input value={whisperLanguage} maxLength={64} placeholder="vi" disabled={busy}
+                  onChange={(e) => setWhisperLanguage(e.currentTarget.value)} />
+              </label>
+              <label className="studio-field">
+                <span>{t("studio.whisper.task")}</span>
+                <select value={whisperTask} disabled={busy}
+                  onChange={(e) => setWhisperTask(e.currentTarget.value === "translate" ? "translate" : "transcribe")}>
+                  <option value="transcribe">{t("studio.whisper.transcribe")}</option>
+                  <option value="translate">{t("studio.whisper.translate")}</option>
+                </select>
+              </label>
+              <label className="studio-field">
+                <span>{t("studio.whisper.maxDuration")}</span>
+                <input type="number" min={1} step={1} value={whisperDuration} disabled={busy}
+                  onChange={(e) => setWhisperDuration(e.currentTarget.value)} />
+              </label>
+            </div>
+            <div className="d5-actions">
+              <button type="button" className="primary-action" disabled={whisperLaunchDisabled}
+                onClick={launchWhisper}>{t("studio.whisper.launch")}</button>
+            </div>
+          </div>}
+        </section>
       </ColabCell>
       )}
 

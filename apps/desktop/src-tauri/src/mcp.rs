@@ -12,8 +12,8 @@ use crate::cli_fast::{
     WaitKind, WaitOutcome,
 };
 use crate::live_ipc::{
-    classify_error, find_method_spec, schema_document_filtered, ErrorDetail, MethodSpec,
-    LIVE_PROTOCOL,
+    classify_error, find_method_spec, invalid_request_id, parse_request_json,
+    schema_document_filtered, ErrorDetail, MethodSpec, DUPLICATE_JSON_KEY, LIVE_PROTOCOL,
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
@@ -514,8 +514,14 @@ impl McpServer {
     }
 
     fn handle_raw_line(&mut self, line: &str) -> Option<Value> {
-        let parsed: Value = match serde_json::from_str(line) {
+        let parsed = match parse_request_json(line) {
             Ok(v) => v,
+            Err(err) if err.is_data() => {
+                let id = invalid_request_id(line);
+                let mut reply = jsonrpc_error(id, JSONRPC_INVALID_PARAMS, DUPLICATE_JSON_KEY);
+                reply["error"]["data"] = json!(classify_error(DUPLICATE_JSON_KEY));
+                return Some(reply);
+            }
             Err(err) => {
                 return Some(jsonrpc_error(
                     Value::Null,
@@ -1899,6 +1905,26 @@ mod tests {
     fn tool_catalog_has_15_compact_snake_case_tools() {
         let defs = tool_definitions();
         assert_eq!(defs.len(), 15);
+        assert_eq!(
+            defs.iter().map(|tool| tool.name).collect::<Vec<_>>(),
+            [
+                "dataforge_status",
+                "dataforge_workspace",
+                "dataforge_ui",
+                "dataforge_source",
+                "dataforge_job",
+                "dataforge_dataset",
+                "dataforge_review",
+                "dataforge_search",
+                "dataforge_export",
+                "dataforge_diagnostics",
+                "dataforge_studio",
+                "dataforge_eval",
+                "dataforge_hub",
+                "dataforge_schema",
+                "dataforge_rpc",
+            ]
+        );
         for t in &defs {
             assert!(
                 is_valid_snake_case_tool(t.name),
@@ -1983,6 +2009,19 @@ mod tests {
             )
             .unwrap();
         assert_eq!(bad_tool["error"]["code"], JSONRPC_INVALID_PARAMS);
+    }
+
+    #[test]
+    fn mcp_rejects_duplicate_keys_in_training_tool_arguments() {
+        let mut srv = test_server(true, DEFAULT_MAX_BYTES);
+        let reply = srv
+            .handle_raw_line(
+                r#"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"dataforge_rpc","arguments":{"method":"studio.import_training_preset","payload":{"preset_json":{"schema_version":"dataforge.training_preset.v1","pro_config":{"seed":1,"seed":2}}}}}}"#,
+            )
+            .unwrap();
+        assert_eq!(reply["id"], 17);
+        assert_eq!(reply["error"]["code"], JSONRPC_INVALID_PARAMS);
+        assert_eq!(reply["error"]["data"]["code"], "DF618");
     }
 
     #[test]

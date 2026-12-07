@@ -407,6 +407,94 @@ export type EvalResultsList = {
   results: EvalSuiteResult[];
 };
 
+export type ProTrainingConfig = {
+  lora_alpha?: number;
+  lora_dropout?: number;
+  target_modules?: "auto" | "all_linear" | "attention_only" | "attention_mlp" | string[];
+  gradient_accumulation_steps?: number;
+  lr_scheduler_type?: "linear" | "cosine" | "cosine_with_restarts" | "polynomial" | "constant" | "constant_with_warmup";
+  warmup_ratio?: number;
+  weight_decay?: number;
+  max_grad_norm?: number;
+  seed?: number;
+  optim?: "adamw_8bit" | "paged_adamw_8bit" | "adamw_torch" | "adamw_torch_fused" | "adafactor" | "sgd";
+  quantization_mode?: "none" | "4bit" | "8bit";
+  gradient_checkpointing?: "off" | "standard" | "unsloth";
+  neftune_noise_alpha?: number;
+  packing?: boolean;
+  eval_split_ratio?: number;
+  eval_steps?: number;
+  early_stopping_patience?: number;
+  load_best_model_at_end?: boolean;
+};
+
+export type TrainingTargetFamily = "text_causal" | "text_seq2seq" | "text_mlx" | "vlm" | "whisper";
+
+type VramEstimatePayload = {
+  baseModel: string;
+  targetFamily?: TrainingTargetFamily;
+  quantizationMode?: ProTrainingConfig["quantization_mode"];
+  gradientCheckpointing?: ProTrainingConfig["gradient_checkpointing"];
+  batchSize?: number;
+  maxSeqLength?: number;
+  loraR?: number;
+  maxPixels?: number;
+  availableVramGb?: number;
+  knownModelParamsB?: number;
+  pro_config?: ProTrainingConfig;
+};
+
+export type VramEstimateResult = {
+  status: "fits" | "tight" | "exceeds" | "unknown";
+  min_gb: number | null;
+  max_gb: number | null;
+  available_vram_gb: number | null;
+  known_model_params_b: number | null;
+  warnings: string[];
+  assumptions: string[];
+};
+
+export type TrainingPresetHyperparameters = Partial<Record<
+  "epochs" | "lora_r" | "learning_rate" | "max_seq_length" | "batch_size" | "runtime_spec" | "src_lang" | "tgt_lang"
+  | "lisa_layers" | "training_objective" | "beta" | "preference_source" | "pair_trait_filter" | "min_pixels"
+  | "max_pixels" | "max_duration_ms",
+  string | number | boolean | null
+>>;
+
+export type TrainingPresetImportResult = {
+  schema_version: "dataforge.training_preset.v1";
+  name: string;
+  target_family: TrainingTargetFamily;
+  notes: string;
+  pro_config: ProTrainingConfig;
+  hyperparameters: TrainingPresetHyperparameters;
+};
+
+export type TrainingPresetExportResult = {
+  preset: TrainingPresetImportResult;
+  preset_json: string;
+};
+
+export type WhisperFinetuneLaunchPayload = {
+  bundleId: string;
+  baseModel: string;
+  outputName?: string;
+  epochs?: number;
+  loraR?: number;
+  loraAlpha?: number;
+  learningRate?: number;
+  batchSize?: number;
+  language?: string;
+  task?: "transcribe" | "translate";
+  maxDurationMs?: number;
+  loadIn4bit?: boolean;
+  modelRevision?: string;
+  executionMode?: Exclude<StudioExecutionMode, "local_mlx">;
+  runtimeSpec?: string;
+  asyncMode?: boolean;
+  pro_config?: ProTrainingConfig;
+};
+
 type StudioFinetuneOptions = {
   trainingObjective?: StudioTrainingObjective;
   beta?: number;
@@ -414,6 +502,7 @@ type StudioFinetuneOptions = {
   pairTraitFilter?: string;
   resumeFromCheckpoint?: string;
   colabGpuFallbackOrder?: string[];
+  pro_config?: ProTrainingConfig;
 };
 
 export type StudioSshHostConfig = {
@@ -1419,6 +1508,16 @@ type CommandPayloads = {
     runtimeSpec?: string;
   };
   studio_eval_results_list: { limit?: number; runId?: string };
+  studio_estimate_vram: VramEstimatePayload;
+  studio_export_training_preset: {
+    pro_config?: ProTrainingConfig;
+    name?: string;
+    targetFamily?: TrainingTargetFamily;
+    notes?: string;
+    hyperparameters?: TrainingPresetHyperparameters;
+  };
+  studio_import_training_preset: { presetJson: string | Record<string, unknown> };
+  studio_whisper_finetune_launch: WhisperFinetuneLaunchPayload;
   studio_finetune_launch: StudioFinetuneOptions & {
     baseModel: string;
     manifestArtifactId: string;
@@ -1596,7 +1695,13 @@ async function call<K extends keyof CommandPayloads, T>(
   payload: CommandPayloads[K],
 ): Promise<T> {
   try {
-    return await invoke<T>(command, payload === undefined ? undefined : { ...(payload as object) });
+    if (payload === undefined) return await invoke<T>(command, undefined);
+    const args = { ...(payload as Record<string, unknown>) };
+    if ("pro_config" in args) {
+      if (args.pro_config !== undefined) args.proConfig = args.pro_config;
+      delete args.pro_config;
+    }
+    return await invoke<T>(command, args);
   } catch (error) {
     throw mapDesktopIpcError(error, command.startsWith("studio_eval_"));
   }
@@ -1744,6 +1849,14 @@ export const desktopIpc = {
     call<"studio_eval_results_list", EvalResultsList>("studio_eval_results_list", payload),
   studioFinetuneLaunch: (payload: CommandPayloads["studio_finetune_launch"]) =>
     call<"studio_finetune_launch", { run: StudioRun; requires_oauth_for_live_api: boolean }>("studio_finetune_launch", payload),
+  studioEstimateVram: (payload: VramEstimatePayload) =>
+    call<"studio_estimate_vram", VramEstimateResult>("studio_estimate_vram", payload),
+  studioExportTrainingPreset: (payload: CommandPayloads["studio_export_training_preset"]) =>
+    call<"studio_export_training_preset", TrainingPresetExportResult>("studio_export_training_preset", payload),
+  studioImportTrainingPreset: (payload: CommandPayloads["studio_import_training_preset"]) =>
+    call<"studio_import_training_preset", TrainingPresetImportResult>("studio_import_training_preset", payload),
+  studioWhisperFinetuneLaunch: (payload: WhisperFinetuneLaunchPayload) =>
+    call<"studio_whisper_finetune_launch", { run: StudioRun }>("studio_whisper_finetune_launch", payload),
   studioSteeringExtract: (payload: CommandPayloads["studio_steering_extract"]) =>
     call<"studio_steering_extract", { vector: StudioVector; run: StudioRun; requires_oauth_for_live_api: boolean }>("studio_steering_extract", payload),
   studioSteeringCompare: (payload: CommandPayloads["studio_steering_compare"]) =>

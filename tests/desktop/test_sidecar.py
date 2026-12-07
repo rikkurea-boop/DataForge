@@ -299,7 +299,7 @@ def test_unsupported_url_is_a_valid_diagnostic_and_sidecar_remains_healthy(
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
     assert json.loads(read_frame(output))["result"] == {
-        "state": "healthy", "dataforge_version": "0.5.0"
+        "state": "healthy", "dataforge_version": "0.6.0"
     }
     assert json.loads(read_frame(output))["result"] == {"state": "stopping"}
 

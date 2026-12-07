@@ -442,7 +442,7 @@ class HuggingFaceHubClient:
         return f"HuggingFaceHubClient(base_url={self.base_url!r}, authenticated={bool(self._token)})"
 
     def _auth_headers(self, url: str) -> dict[str, str]:
-        headers = {"User-Agent": "DataForge-Studio/0.5.0", "Accept": "application/json"}
+        headers = {"User-Agent": "DataForge-Studio/0.6.0", "Accept": "application/json"}
         if self._token and _origin(url) in self._auth_origins:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
@@ -457,7 +457,7 @@ class HuggingFaceHubClient:
         include_auth: bool = True,
     ) -> Any:
         _validate_https_url(url)
-        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.5.0"}
+        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.6.0"}
         if headers:
             merged.update(headers)
         req = urllib.request.Request(url, data=data, headers=merged, method=method)

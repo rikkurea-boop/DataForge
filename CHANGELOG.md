@@ -4,6 +4,28 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-07
+
+### Added
+- **Pro Training Engine, Preset Codec & Pre-Flight VRAM Estimator (`studio/training_config.py`, `studio/recipe_io.py`, `studio/preflight.py`, `StudioPages.tsx`, `desktopIpc.ts`, `i18n.tsx`):**
+  - Added 18-field `ProTrainingConfig`, inert versioned JSON preset export/import (`dataforge.training_preset.v1`), and read-only `studio.estimate_vram`.
+  - Built the **2-tier Quick/Pro Desktop UI** with 1,423 balanced EN/VI `i18n` keys and unified deterministic plan digests across CausalLM (`SFT` / `DPO` / `ORPO`), Seq2Seq, Google Colab `.ipynb` notebooks, and Apple Silicon MLX (`finetune.py`, `finetune_mlx.py`, `finetune_templates.py`).
+- **Pure-Stdlib Speech Metrics & Strict `audio_stt` Bundles (`studio/speech_metrics.py`, `studio/eval_lab.py`, `studio/bundles.py`, `cli_fast.rs`):**
+  - Expanded Eval Lab to **12 offline rubric rules**, combining the community `word_count` range rule (`PR #16`) with pure-stdlib **WER / CER** metrics (`max_wer` and `max_cer`).
+  - Added strict `audio_stt` audio container validation (WAV/FLAC/MP3/MP4/OGG header/box bounds and `digest_version`) plus `dforge --wait` polling across text, VLM, and Whisper launches.
+- **Whisper LoRA CUDA Preview (`audio.whisper_lora.v1`, `studio/recipes_whisper.py`, `service_multimodal.py`):**
+  - Added standalone CUDA Preview script and Colab `.ipynb` compilation enforcing `use_safetensors=True`, `trust_remote_code=False`, and fail-closed output manifest verification.
+- **91-RPC Live IPC (`dataforge.desktop.v1`, 92 Python methods with `shutdown`):** Added `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` across Python sidecar (`protocol.py`, `adapter.py`), Rust (`live_ipc.rs`, `lib.rs`, `cli_fast.rs`), and typed frontend IPC while preserving all 87 `v0.5.0` RPCs and 15 curated `dforge mcp` tools.
+- **v0.6.0 Security & Contract Regression Suite (`tests/test_v06_security_contracts.py`):** Added 280 automated checks verifying static + dynamic pure-stdlib compliance, RPC/MCP catalogs, `use_safetensors=True` / `trust_remote_code=False` across model & processor loaders, inert JSON preset bounds, and approved runner dependencies.
+
+### Changed
+- **Modular Studio Architecture & Hardened VLM/MLX Runners (`studio/service.py`, `studio/service_training.py`, `studio/service_multimodal.py`, `studio/recipes.py`, `studio/recipes_vlm.py`, `studio/finetune_mlx.py`):**
+  - Delegated training and multimodal service orchestration into focused modules (`service_training.py`, `service_multimodal.py`) and thin `service.py` / `recipes.py` facades.
+  - Tightened VLM Unsloth opt-in to exact-boolean `allow_unsloth_lgpl`, added pre-load `.bin`-only `DF618` guards for VLM, and added `mlx-lm>=0.32.0` + pre-quantized checkpoint pre-load guards for MLX.
+
+### Fixed
+- **Deterministic Desktop Tests, Input Hardening & Lint Cleanliness (`Team2BRegressions.test.tsx`, `protocol.py`, `cli_fast.rs`, `mcp.rs`, `recipes_vlm.py`, `service_training.py`, `service_multimodal.py`, `recipe_io.py`):** Eliminated `Team2BRegressions.test.tsx` timing flake, rejected duplicate JSON keys (`DF618`) in CLI/MCP inputs, rejected booleans in numeric preset hyperparameters, guarded UTF-8 unpaired surrogates and Windows reserved output names against `DF629` crashes, and resolved all 39 Ruff linter warnings across v0.6.0 Python changes.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

@@ -34,12 +34,12 @@
 
 - **Chuẩn bị dữ liệu:** Nhập văn bản, Markdown, phụ đề, tài liệu hoặc tệp SFT (`.jsonl`, `.csv`, `.tsv`), kiểm tra chất lượng, duyệt thủ công và xuất tập huấn luyện sạch.
 - **Chạy linh hoạt Local, MLX, SSH & Colab:** Thực thi trực tiếp trên phần cứng cá nhân (**Apple Silicon MLX**, MPS, CUDA, CPU), qua **SSH GPU từ xa**, hoặc **Google Colab** qua OAuth 2.0 và tệp `.ipynb`.
-- **Tinh chỉnh & điều hướng mô hình:** Huấn luyện adapter LoRA theo mục tiêu **SFT, DPO và ORPO** (CausalLM, Seq2Seq và MLX bản địa) kèm QA cặp preference, trích xuất vector điều hướng, kiểm tra trọng số/neuron và khôi phục checkpoint Colab khi fallback GPU.
+- **Pro Training Engine & điều hướng mô hình:** Tùy biến **18 siêu tham số Pro** (`ProTrainingConfig`), ước lượng VRAM trước khi chạy (**Pre-flight VRAM Estimator** chỉ đọc), xuất/nhập preset JSON bất biến có phiên bản (`dataforge.training_preset.v1`), và huấn luyện LoRA/QLoRA (**SFT, DPO, ORPO**) qua **giao diện Desktop 2 tầng Nhanh/Chuyên sâu** với digest kế hoạch nhất quán trên CausalLM, Seq2Seq, **Apple Silicon MLX** (`mlx-lm>=0.32.0`) và **Google Colab** (kèm khôi phục checkpoint khi fallback GPU) — song song trích xuất steering vector và soi neuron.
 - **Hugging Face Hub & bảo mật 4 lớp:** Tìm kiếm, ghim commit SHA 40 ký tự, quét an toàn chuỗi cung ứng trước khi tải/đẩy mô hình, lưu bí mật qua OS Keychain và cô lập tiến trình bằng sandbox nhân hệ điều hành.
 - **Chỉnh sửa trọng số tiết kiệm RAM:** Xử lý trực tiếp checkpoint `.safetensors` chia mảnh theo từng shard mà không cần nạp toàn bộ mô hình vào RAM.
-- **Đánh giá & xuất mô hình:** Chấm **Eval Lab theo bộ quy tắc ngoại tuyến 9 loại**, đối chiếu diff đa lượt chạy, so sánh đầu ra theo lô prompt và xuất trực tiếp sang **GGUF** (Ollama, `llama.cpp`) hoặc **HuggingFace Merged** (MLX, CTranslate2).
+- **Đánh giá & xuất mô hình:** Chấm **Eval Lab theo bộ quy tắc ngoại tuyến 12 loại** (gồm `word_count` theo khoảng và chỉ số **WER / CER** thuần stdlib `max_wer`, `max_cer`), đối chiếu diff đa lượt chạy, so sánh đầu ra theo lô prompt và xuất trực tiếp sang **GGUF** (Ollama, `llama.cpp`) hoặc **HuggingFace Merged** (MLX, CTranslate2).
 - **Nhân nhẹ không phụ thuộc nặng:** Phần lõi và sidecar desktop chỉ dùng thư viện chuẩn Python; các thư viện ML nặng nằm tách biệt trong môi trường Python ngoài hoặc trên Colab.
-- **Nền tảng Đa phương thức VLM & Máy chủ MCP bản địa:** Quản lý bundle/tài sản đa phương thức có chữ ký nội dung (`studio/bundles.py`), trình biên dịch công thức Apache-2.0 `vlm.trl_sft.v1` kèm truyền tải SSH theo khối khôi phục được, và máy chủ stdio `dforge mcp` (15 tool gọn nhẹ phủ 87 RPC, xem [`docs/mcp.md`](docs/mcp.md)).
+- **Đa phương thức VLM, Whisper LoRA & Máy chủ MCP bản địa:** Quản lý bundle đa phương thức và bundle `audio_stt` kiểm tra chặt cấu trúc container (`studio/bundles.py`), trình biên dịch công thức Apache-2.0 `vlm.trl_sft.v1` và **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** kèm truyền tải SSH theo khối khôi phục được, cùng máy chủ stdio `dforge mcp` (15 tool gọn nhẹ phủ **91 RPC**, xem [`docs/mcp.md`](docs/mcp.md)).
 
 ### Tại sao chọn DataForge? (Và khi nào nên dùng công cụ khác)
 
@@ -61,15 +61,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v0.5.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.5.0) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v0.6.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.6.0) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.5.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.5.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_x64-setup.exe) · [`DataForge_0.5.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.5.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_amd64.deb) · [`DataForge_0.5.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.5.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.6.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_0.6.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_x64-setup.exe) · [`DataForge_0.6.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_0.6.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_amd64.deb) · [`DataForge_0.6.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.6.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/SHA256SUMS.txt). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/SHA256SUMS.txt). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python
 
@@ -165,6 +165,7 @@ npm run build:release
 - **Thông tin xác thực ở lại máy bạn:** Khóa OAuth và token chỉ lưu trong `<workspace>/.secrets/` (`0600`), tự động ẩn khỏi log và chẩn đoán.
 - **Kết nối thẳng tài khoản Colab cá nhân:** Không qua máy chủ trung gian; tự động tắt GPU VM sau khi hoàn tất.
 - **Tách biệt môi trường chạy:** Ứng dụng Desktop chỉ đóng gói thư viện chuẩn Python; gỡ ứng dụng không ảnh hưởng đến workspace và mô hình đã xuất.
+- **Gia cố an toàn runner & preset (fail-closed):** Script huấn luyện tự sinh bắt buộc `use_safetensors=True` và `trust_remote_code=False`, chặn checkpoint VLM chỉ có `.bin` hoặc checkpoint MLX đã quantize trước khi nạp, kiểm tra nghiêm ngặt preset JSON bất biến (giới hạn độ sâu, kiểu số/boolean, ký tự surrogate) và vượt qua kiểm định thuần stdlib cả tĩnh lẫn động.
 
 ---
 

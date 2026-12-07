@@ -500,7 +500,7 @@ def test_run_local_script_local_mlx_sandbox_e2e_and_cancel(
         "def get_peak_memory(): return 1024 ** 3\n",
         encoding="utf-8",
     )
-    (mock_pkgs / "mlx_lm" / "__init__.py").write_text("__version__ = '0.21.0-mock'\n", encoding="utf-8")
+    (mock_pkgs / "mlx_lm" / "__init__.py").write_text("__version__ = '0.32.0+mock'\n", encoding="utf-8")
     (mock_pkgs / "mlx_lm" / "__main__.py").write_text(
         "import json, sys\n"
         "from pathlib import Path\n"
@@ -597,11 +597,10 @@ def test_local_probe_without_optional_mlx_still_reports_packages(monkeypatch, ca
         requested.append(name)
         if name == "mlx.core":
             raise ModuleNotFoundError("No module named mlx")
-        return None
 
     monkeypatch.setattr(importlib.metadata, "version", missing_distribution)
     monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    exec(compile(local_mod._PROBE_SNIPPET, "<local probe>", "exec"), {})
+    exec(compile(local_mod._PROBE_SNIPPET, "<local probe>", "exec"), {})  # noqa: S102
     report = json.loads(capsys.readouterr().out)
     assert "mlx.core" not in requested
     assert report["packages"]["mlx"] is None
@@ -676,7 +675,7 @@ for step in range(1000):
 
 
 def test_directory_export_preserves_previous_output_when_copy_fails(tmp_path, monkeypatch):
-    import dataforge.studio.local as local
+    from dataforge.studio import local
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()

@@ -34,12 +34,12 @@
 
 - **Dataset preparation:** Ingest text, Markdown, subtitles, documents, or SFT files (`.jsonl`, `.csv`, `.tsv`), run quality checks and human review, and export clean training sets.
 - **Hybrid compute:** Run jobs directly on local hardware (**Apple Silicon MLX**, MPS, CUDA, CPU), over **SSH remote GPU**, or on **Google Colab** via OAuth 2.0 or exported `.ipynb` notebooks.
-- **Fine-tuning & steering:** Train **SFT, DPO, and ORPO** LoRA adapters (CausalLM, Seq2Seq, and native MLX) with preference-pair QA, extract contrastive steering vectors, inspect weights/neurons, and resume Colab checkpoints with configurable GPU fallback order.
+- **Pro Training Engine & steering:** Configure **18 Pro hyperparameters** (`ProTrainingConfig`), estimate memory beforehand with the read-only **Pre-flight VRAM Estimator**, export/import inert versioned JSON presets (`dataforge.training_preset.v1`), and train **SFT, DPO, and ORPO** LoRA/QLoRA adapters through a **2-tier Quick/Pro Desktop UI** with unified deterministic plan digests across CausalLM, Seq2Seq, **Apple Silicon MLX** (`mlx-lm>=0.32.0`), and **Google Colab** (with checkpoint resume and configurable GPU fallback order) — alongside contrastive steering extraction and neuron inspection.
 - **Hugging Face Hub & security hardening:** Search, commit-SHA-pin, supply-chain-scan, pull, and push Hub models backed by OS Keychain credential storage and kernel subprocess sandboxing.
 - **Low-memory weight surgery:** Edit sharded `.safetensors` checkpoints shard by shard without loading full models into RAM.
-- **Evaluation & export:** Run **9-rule deterministic Eval Lab rubrics**, compare multi-run metric & regression diffs, evaluate base/steered/fine-tuned batch prompts, and export standalone **GGUF** (Ollama, `llama.cpp`) or **HuggingFace Merged** (MLX, CTranslate2) models.
+- **Evaluation & export:** Run **12-rule deterministic Eval Lab rubrics** (including `word_count` ranges and pure-stdlib **WER / CER** speech metrics `max_wer` and `max_cer`), compare multi-run metric & regression diffs, evaluate base/steered/fine-tuned batch prompts, and export standalone **GGUF** (Ollama, `llama.cpp`) or **HuggingFace Merged** (MLX, CTranslate2) models.
 - **Zero-bloat core:** Pure Python standard-library core and desktop sidecar; heavy ML dependencies remain in your external Python environment or Colab.
-- **Multimodal VLM Foundation & Native MCP Server:** Content-addressed multimodal asset/bundle manifests (`studio/bundles.py`), declarative Apache-2.0 `vlm.trl_sft.v1` recipe compilation with resumable chunked SSH transport, and a built-in `dforge mcp` stdio server (15 compact tools over 87 RPCs, see [`docs/mcp.md`](docs/mcp.md)).
+- **Multimodal VLM, Whisper LoRA & Native MCP Server:** Content-addressed multimodal and container-validated `audio_stt` bundle manifests (`studio/bundles.py`), hardened Apache-2.0 `vlm.trl_sft.v1` and **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** recipe compilation with resumable chunked SSH transport, and a built-in `dforge mcp` stdio server (15 compact tools over **91 RPCs**, see [`docs/mcp.md`](docs/mcp.md)).
 
 ### Why DataForge? (And When to Use Something Else)
 
@@ -61,15 +61,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v0.5.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.5.0) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v0.6.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.6.0) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.5.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.5.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_x64-setup.exe) · [`DataForge_0.5.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.5.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_amd64.deb) · [`DataForge_0.5.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/DataForge_0.5.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.5.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.6.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_0.6.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_x64-setup.exe) · [`DataForge_0.6.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_0.6.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_amd64.deb) · [`DataForge_0.6.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/DataForge_0.6.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.6.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.5.0/SHA256SUMS.txt). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.0/SHA256SUMS.txt). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package
 
@@ -165,6 +165,7 @@ npm run build:release
 - **Local credentials:** OAuth secrets and tokens are stored only in `<workspace>/.secrets/` (`0600`) and redacted from logs and diagnostics.
 - **Direct BYO-account Colab:** Connects directly to your own Google account with automatic VM shutdown after jobs finish.
 - **Isolated runtime:** The packaged desktop app bundles only pure Python stdlib; uninstalling the app leaves your workspaces and exported models intact.
+- **Fail-closed runner & preset hardening:** Generated training runners enforce `use_safetensors=True` and `trust_remote_code=False`, block `.bin`-only VLM checkpoints and already-quantized MLX checkpoints before loading, validate inert JSON presets with depth/boolean/surrogate guards, and pass static + dynamic pure-stdlib contract checks.
 
 ---
 

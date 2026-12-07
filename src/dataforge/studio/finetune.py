@@ -6,13 +6,17 @@ Colab runtimes. Never embeds or invokes AGPL unsloth-studio packages.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from dataforge.security.paths import external_relative_path
+from dataforge.security.paths import external_relative_path, open_artifact_file
 from dataforge.security.supply_chain import validate_hf_revision
+from dataforge.state.repository import canonical_json
 
 from .finetune_export import (
     _GGUF_QUANT_METHODS,
@@ -25,6 +29,7 @@ from .finetune_export import (
     write_model_export_notebook,
 )
 from .finetune_mlx import (
+    _validate_mlx_text_overrides,
     mlx_objective_support,
     render_mlx_adapter_compare_script,
     render_mlx_export_script,
@@ -36,12 +41,15 @@ from .finetune_templates import (
     _SEQ2SEQ_MODEL_MARKERS,
     _SEQ2SEQ_PACKAGES,
     _UNSLOTH_PACKAGES,
+    _packages_with_text_quantization,
     _render_colab_runtime_prelude,
+    _render_dataset_integrity_helper,
     _render_extract_adapter_helper,
     _render_layer_and_dtype_helpers,
     _render_lisa_callback_helper,
     _render_preference_loader,
     _render_seq2seq_helpers,
+    _render_text_pro_helpers,
     _render_train_telemetry_callback,
     _render_training_resume_helper,
     build_ipynb_notebook,
@@ -54,6 +62,12 @@ from .models import (
     normalize_colab_fallback_order,
     require_text,
     validate_checkpoint_path,
+)
+from .training_config import (
+    ProTrainingConfig,
+    _canonical_setting,
+    parse_pro_training_config,
+    validate_pro_config_for_target,
 )
 
 __all__ = [
@@ -75,6 +89,7 @@ __all__ = [
     "build_ipynb_notebook",
     "default_local_run_hint",
     "is_seq2seq_translation_model",
+    "normalize_text_training_settings",
     "render_adapter_compare_script",
     "render_mlx_adapter_compare_script",
     "render_mlx_export_script",
@@ -113,6 +128,7 @@ class FinetuneJobConfig:
     pair_trait_filter: str | None = None
     resume_from_checkpoint: str | None = None
     colab_gpu_fallback_order: tuple[str, ...] = DEFAULT_COLAB_FALLBACK_ORDER
+    pro_config: ProTrainingConfig | Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         require_text(self.base_model, "base_model", max_chars=256)
@@ -127,6 +143,13 @@ class FinetuneJobConfig:
         require_text(self.tgt_lang, "tgt_lang", max_chars=64)
         if self.model_revision.strip():
             validate_hf_revision(self.model_revision, required=True)
+        for field in (
+            "epochs", "lora_r", "lora_alpha", "learning_rate", "max_seq_length",
+            "batch_size", "lisa_layers", "beta",
+        ):
+            value = getattr(self, field)
+            if isinstance(value, float) and not math.isfinite(value):
+                raise StudioError("DF618", f"{field} must be finite")
         if self.epochs < 1 or self.epochs > 20:
             raise StudioError("DF618", "epochs must be between 1 and 20")
         if self.lora_r not in {4, 8, 16, 32, 64, 128}:
@@ -155,6 +178,8 @@ class FinetuneJobConfig:
             self, "colab_gpu_fallback_order",
             normalize_colab_fallback_order(self.colab_gpu_fallback_order),
         )
+        if self.pro_config is not None:
+            object.__setattr__(self, "pro_config", parse_pro_training_config(self.pro_config))
 
 
 def _training_objective_payload(config: FinetuneJobConfig) -> dict[str, object]:
@@ -168,44 +193,125 @@ def _training_objective_payload(config: FinetuneJobConfig) -> dict[str, object]:
     }
 
 
+def normalize_text_training_settings(
+    config: FinetuneJobConfig,
+    *,
+    execution_mode: str = "colab_api",
+    target_family: Literal["text_causal", "text_seq2seq", "text_mlx"] | None = None,
+    dataset_path: str | None = None,
+    unsloth_active: bool | None = None,
+    dataset_source_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Build a runner's JSON payload, including a content digest for Pro jobs.
+
+    dataset_path is the name seen by the runner. dataset_source_path identifies
+    the original file when the job config already contains the staged name.
+    """
+    if target_family is None:
+        if execution_mode == "local_mlx":
+            target_family = "text_mlx"
+        elif is_seq2seq_translation_model(config.base_model):
+            target_family = "text_seq2seq"
+        else:
+            target_family = "text_causal"
+    is_seq2seq = target_family == "text_seq2seq"
+    is_mlx = target_family == "text_mlx"
+    payload: dict[str, Any] = {
+        "base_model": config.base_model,
+        "dataset_path": dataset_path if dataset_path is not None else Path(config.sft_jsonl_path).name,
+        "output_name": config.output_name,
+        "epochs": int(config.epochs) if is_mlx else config.epochs,
+        "lora_r": int(config.lora_r) if is_mlx else config.lora_r,
+        "lora_alpha": int(config.lora_alpha) if is_mlx else config.lora_alpha,
+        "learning_rate": float(config.learning_rate) if is_mlx else config.learning_rate,
+        "max_seq_length": min(512, config.max_seq_length) if is_seq2seq else config.max_seq_length,
+        "batch_size": max(4, config.batch_size) if is_seq2seq else config.batch_size,
+    }
+    if is_seq2seq:
+        payload.update(src_lang=config.src_lang, tgt_lang=config.tgt_lang)
+    else:
+        payload.update(
+            vaccine_vector_path=Path(config.vaccine_vector_path).name if config.vaccine_vector_path else None,
+            lisa_layers=int(config.lisa_layers),
+        )
+    if is_mlx:
+        payload.update(max_seq_length=int(config.max_seq_length), batch_size=int(config.batch_size))
+    payload.update(model_revision=config.model_revision.strip(), trust_remote_code=False)
+    if not is_mlx:
+        payload.update(use_safetensors=True, **_training_objective_payload(config))
+
+    pro = parse_pro_training_config(config.pro_config)
+    if not pro.to_canonical_dict():
+        return payload
+    if unsloth_active is None:
+        # The generated causal runner checks CUDA and Unsloth before loading.
+        unsloth_active = execution_mode != "local_mlx"
+    overrides, _ = validate_pro_config_for_target(
+        pro,
+        target_family=target_family,
+        execution_mode=execution_mode,
+        objective=config.training_objective,
+        unsloth_active=unsloth_active,
+    )
+    if is_mlx:
+        _validate_mlx_text_overrides(overrides, config.base_model)
+        payload["use_safetensors"] = True
+    if pro.early_stopping_patience is not None:
+        overrides["load_best_model_at_end"] = True
+    payload.update(overrides)
+    training_settings = {
+        key: value for key, value in payload.items()
+        if key not in {"dataset_path", "output_name", "colab_gpu_fallback_order", "preference_source", "pair_trait_filter"}
+    }
+    training_settings.setdefault("target_modules", "auto")
+    source_path = config.sft_jsonl_path if dataset_source_path is None else dataset_source_path
+    try:
+        with open_artifact_file(Path(source_path)) as dataset:
+            dataset_sha256 = hashlib.file_digest(dataset, "sha256").hexdigest()
+    except (OSError, TypeError, ValueError) as exc:
+        raise StudioError("DF618", "Dataset must be readable and supplied as a regular file") from exc
+    # Preserve the canonical digest format while reusing the hash recorded in CONFIG.
+    try:
+        digest_input = canonical_json({
+            "dataset_sha256": dataset_sha256,
+            "settings": _canonical_setting({
+                "target_family": target_family, **training_settings, **pro.to_canonical_dict(),
+            }),
+        }).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise StudioError("DF618", "Effective settings must be serializable as finite JSON") from exc
+    payload["dataset_sha256"] = dataset_sha256
+    payload["effective_settings_digest"] = f"sha256:{hashlib.sha256(digest_input).hexdigest()}"
+    return payload
+
+
 def _render_seq2seq_training_script(
     config: FinetuneJobConfig,
     *,
     dataset_path: str,
     execution_mode: str = "colab_api",
+    unsloth_active: bool | None = None,
+    dataset_source_path: str | Path | None = None,
 ) -> str:
+    if config.training_objective != "sft":
+        raise StudioError("DF618", "DPO and ORPO are unavailable for Seq2Seq translation models")
     is_local = execution_mode == "local"
-    req_pkgs = _LOCAL_SEQ2SEQ_PACKAGES if is_local else _SEQ2SEQ_PACKAGES
-    cfg_json = json.dumps(
-        {
-            "base_model": config.base_model,
-            "dataset_path": dataset_path,
-            "output_name": config.output_name,
-            "epochs": config.epochs,
-            "lora_r": config.lora_r,
-            "lora_alpha": config.lora_alpha,
-            "learning_rate": config.learning_rate,
-            "max_seq_length": min(512, config.max_seq_length),
-            "batch_size": max(4, config.batch_size),
-            "src_lang": config.src_lang,
-            "tgt_lang": config.tgt_lang,
-            "model_revision": config.model_revision.strip(),
-            "trust_remote_code": False,
-            "use_safetensors": True,
-            **_training_objective_payload(config),
-        },
-        indent=2,
-        ensure_ascii=False,
+    payload = normalize_text_training_settings(
+        config, target_family="text_seq2seq", execution_mode=execution_mode, dataset_path=dataset_path,
+        unsloth_active=unsloth_active, dataset_source_path=dataset_source_path,
     )
     prelude = _render_colab_runtime_prelude(
-        cfg_json,
-        required_packages=req_pkgs,
+        json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False),
+        required_packages=_packages_with_text_quantization(
+            _LOCAL_SEQ2SEQ_PACKAGES if is_local else _SEQ2SEQ_PACKAGES, payload,
+        ),
         auto_install=(execution_mode not in {"local", "local_mlx", "ssh_remote"}),
     )
     layer_helpers = _render_layer_and_dtype_helpers()
     seq2seq_helpers = _render_seq2seq_helpers()
     telemetry_helper = _render_train_telemetry_callback()
     resume_helper = _render_training_resume_helper()
+    pro_helpers = _render_text_pro_helpers()
     return f'''"""Auto-generated by Data-Forge v2 Studio (Seq2Seq Translation LoRA)."""
 from __future__ import annotations
 
@@ -222,6 +328,12 @@ from __future__ import annotations
 
 
 {resume_helper}
+
+
+{pro_helpers}
+
+
+{_render_dataset_integrity_helper()}
 
 
 def load_translation_pairs(path: str) -> list[dict[str, str]]:
@@ -250,6 +362,7 @@ def load_translation_pairs(path: str) -> list[dict[str, str]]:
 
 
 def main() -> None:
+    _verify_training_dataset()
     resolved_ckpt = resolve_resume_checkpoint()
     ensure_dependencies()
     import torch
@@ -263,11 +376,28 @@ def main() -> None:
     )
 
     device = _select_device(torch)
+    _check_training_runtime(device)
+    if "seed" in CONFIG:
+        from transformers import set_seed
+
+        set_seed(CONFIG["seed"])
     emit("loading_model", base_model=CONFIG["base_model"], cuda=torch.cuda.is_available(), device=device, architecture="seq2seq")
     tokenizer = load_seq2seq_tokenizer(CONFIG["base_model"], CONFIG["src_lang"], CONFIG["tgt_lang"])
+    quantization = CONFIG.get("quantization_mode")
+    quantized = quantization in ("4bit", "8bit")
+    load_options = _bnb_model_kwargs(torch, device, quantization) if quantized else {{}}
     model = AutoModelForSeq2SeqLM.from_pretrained(
-        CONFIG["base_model"], **_hf_load_kwargs(use_safetensors=True)
-    ).to(device)
+        CONFIG["base_model"], **_hf_load_kwargs(use_safetensors=True, extra=load_options)
+    )
+    _check_loaded_quantization(model)
+    if quantized:
+        from peft import prepare_model_for_kbit_training
+
+        model = prepare_model_for_kbit_training(
+            model, use_gradient_checkpointing=CONFIG.get("gradient_checkpointing") == "standard",
+        )
+    else:
+        model = model.to(device)
     forced_bos_id = resolve_forced_bos_id(tokenizer, CONFIG["tgt_lang"])
     if forced_bos_id is not None and hasattr(model, "config"):
         model.config.forced_bos_token_id = forced_bos_id
@@ -277,16 +407,21 @@ def main() -> None:
         for name, mod in model.named_modules()
         if isinstance(mod, torch.nn.Linear)
     ]
-    preferred = ["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]
-    target_modules = [m for m in preferred if m in available_linear] or sorted(set(available_linear) - {{"lm_head", "shared"}})
+    attention = ["q_proj", "k_proj", "v_proj", "out_proj"]
+    mlp = ["fc1", "fc2"]
+    default_targets = [m for m in attention + mlp if m in available_linear] or sorted(
+        set(available_linear) - {{"lm_head", "shared"}}
+    )
+    attention = [m for m in (*attention, "q", "k", "v", "o") if m in available_linear]
+    mlp = [m for m in (*mlp, "wi", "wi_0", "wi_1", "wo") if m in available_linear]
 
     lora_cfg = LoraConfig(
         task_type=TaskType.SEQ_2_SEQ_LM,
         r=int(CONFIG["lora_r"]),
         lora_alpha=int(CONFIG["lora_alpha"]),
-        lora_dropout=0.05,
+        lora_dropout=CONFIG.get("lora_dropout", 0.05),
         bias="none",
-        target_modules=target_modules,
+        target_modules=_lora_targets(default_targets, attention, mlp),
     )
     model = get_peft_model(model, lora_cfg)
 
@@ -312,6 +447,7 @@ def main() -> None:
         return model_inputs
 
     tok_ds = raw_ds.map(tokenize_batch, batched=True, remove_columns=["source", "target"])
+    train_ds, eval_ds = _split_training_dataset(tok_ds)
     out_dir = Path("dataforge_outputs") / CONFIG["output_name"]
     out_dir.mkdir(parents=True, exist_ok=True)
     args_sig = inspect.signature(Seq2SeqTrainingArguments.__init__).parameters
@@ -334,6 +470,7 @@ def main() -> None:
         train_kwargs["use_cpu"] = True
     if "predict_with_generate" in args_sig:
         train_kwargs["predict_with_generate"] = False
+    _apply_pro_trainer_args(train_kwargs, args_sig, eval_ds)
     training_args = Seq2SeqTrainingArguments(**train_kwargs)
 
     collator = DataCollatorForSeq2Seq(tokenizer=tokenizer, model=model, label_pad_token_id=-100)
@@ -341,20 +478,23 @@ def main() -> None:
     trainer_kwargs = {{
         "model": model,
         "args": training_args,
-        "train_dataset": tok_ds,
+        "train_dataset": train_ds,
         "data_collator": collator,
     }}
+    if eval_ds is not None:
+        trainer_kwargs["eval_dataset"] = eval_ds
     if "processing_class" in trainer_sig:
         trainer_kwargs["processing_class"] = tokenizer
     elif "tokenizer" in trainer_sig:
         trainer_kwargs["tokenizer"] = tokenizer
-    telemetry_cb = _build_telemetry_callback()
+    callbacks = [_build_telemetry_callback(), *_step_eval_callbacks(training_args)]
     if "callbacks" in trainer_sig:
-        trainer_kwargs["callbacks"] = [telemetry_cb]
+        trainer_kwargs["callbacks"] = callbacks
 
     trainer = Seq2SeqTrainer(**trainer_kwargs)
     if "callbacks" not in trainer_sig and hasattr(trainer, "add_callback"):
-        trainer.add_callback(telemetry_cb)
+        for callback in callbacks:
+            trainer.add_callback(callback)
     emit("training_started", epochs=CONFIG["epochs"], lora_r=CONFIG["lora_r"], pair_count=len(pairs), architecture="seq2seq")
     train_result = trainer.train(resume_from_checkpoint=resolved_ckpt) if resolved_ckpt else trainer.train()
     if resolved_ckpt:
@@ -398,6 +538,8 @@ def render_unsloth_training_script(
     *,
     remote_dataset_path: str | None = None,
     execution_mode: str = "colab_api",
+    unsloth_active: bool | None = None,
+    dataset_source_path: str | Path | None = None,
 ) -> str:
     """Render an ast-valid Python training script (Unsloth/PEFT CausalLM or Seq2Seq translation)."""
     dataset_path = remote_dataset_path or Path(config.sft_jsonl_path).name
@@ -416,38 +558,27 @@ def render_unsloth_training_script(
         return render_mlx_training_script(
             config,
             remote_dataset_path=remote_dataset_path,
+            unsloth_active=unsloth_active,
+            dataset_source_path=dataset_source_path,
         )
     if is_seq2seq:
         return _render_seq2seq_training_script(
             config,
             dataset_path=dataset_path,
             execution_mode=execution_mode,
+            unsloth_active=unsloth_active,
+            dataset_source_path=dataset_source_path,
         )
     is_local = execution_mode == "local"
-    vaccine_path = Path(config.vaccine_vector_path).name if config.vaccine_vector_path else ""
-    cfg_json = json.dumps(
-        {
-            "base_model": config.base_model,
-            "dataset_path": dataset_path,
-            "output_name": config.output_name,
-            "epochs": config.epochs,
-            "lora_r": config.lora_r,
-            "lora_alpha": config.lora_alpha,
-            "learning_rate": config.learning_rate,
-            "max_seq_length": config.max_seq_length,
-            "batch_size": config.batch_size,
-            "vaccine_vector_path": vaccine_path or None,
-            "lisa_layers": int(config.lisa_layers),
-            "model_revision": config.model_revision.strip(),
-            "trust_remote_code": False,
-            "use_safetensors": True,
-            **_training_objective_payload(config),
-        },
-        indent=2,
+    payload = normalize_text_training_settings(
+        config, target_family="text_causal", execution_mode=execution_mode, dataset_path=dataset_path,
+        unsloth_active=unsloth_active, dataset_source_path=dataset_source_path,
     )
     prelude = _render_colab_runtime_prelude(
-        cfg_json,
-        required_packages=_LOCAL_CAUSAL_PACKAGES if is_local else _UNSLOTH_PACKAGES,
+        json.dumps(payload, indent=2, allow_nan=False),
+        required_packages=_packages_with_text_quantization(
+            _LOCAL_CAUSAL_PACKAGES if is_local else _UNSLOTH_PACKAGES, payload,
+        ),
         auto_install=(execution_mode not in {"local", "local_mlx", "ssh_remote"}),
     )
     layer_helpers = _render_layer_and_dtype_helpers()
@@ -455,6 +586,7 @@ def render_unsloth_training_script(
     lisa_helper = _render_lisa_callback_helper()
     preference_loader = _render_preference_loader()
     resume_helper = _render_training_resume_helper()
+    pro_helpers = _render_text_pro_helpers()
     return f'''"""Auto-generated by Data-Forge v2 Studio (Apache-2.0 unsloth core)."""
 from __future__ import annotations
 
@@ -476,6 +608,12 @@ from __future__ import annotations
 {resume_helper}
 
 
+{pro_helpers}
+
+
+{_render_dataset_integrity_helper()}
+
+
 def load_sft_records(path: str) -> list[dict[str, object]]:
     rows = []
     with open(path, encoding="utf-8") as handle:
@@ -487,13 +625,18 @@ def load_sft_records(path: str) -> list[dict[str, object]]:
 
 
 def main() -> None:
+    _verify_training_dataset()
     resolved_ckpt = resolve_resume_checkpoint()
     objective = CONFIG["training_objective"]
     ensure_dependencies()
     import torch
 
     device = _select_device(torch)
+    _check_training_runtime(device)
     has_unsloth = device == "cuda" and importlib.util.find_spec("unsloth") is not None
+    checkpointing = CONFIG.get("gradient_checkpointing")
+    if checkpointing == "unsloth" and not has_unsloth:
+        raise RuntimeError("DF618: Unsloth checkpointing requires NVIDIA CUDA and Unsloth")
     if has_unsloth:
         from unsloth import FastLanguageModel
 
@@ -505,31 +648,44 @@ def main() -> None:
     import trl
     from datasets import Dataset
     from peft import LoraConfig, TaskType, get_peft_model
+    if "seed" in CONFIG:
+        from transformers import set_seed
+
+        set_seed(CONFIG["seed"])
 
     used_4bit = False
+    quantization = CONFIG.get("quantization_mode")
+    attention = ["q_proj", "k_proj", "v_proj", "o_proj"]
+    mlp = ["gate_proj", "up_proj", "down_proj"]
     emit("loading_model", base_model=CONFIG["base_model"], cuda=torch.cuda.is_available(), device=device)
 
     if has_unsloth:
+        load_options = {{}}
+        if quantization is not None:
+            load_options["load_in_8bit"] = quantization == "8bit"
+        use_checkpointing = "unsloth" if checkpointing in (None, "unsloth") else checkpointing == "standard"
+        if checkpointing is not None:
+            load_options["use_gradient_checkpointing"] = use_checkpointing
         model, tokenizer = FastLanguageModel.from_pretrained(
             model_name=CONFIG["base_model"],
             max_seq_length=CONFIG["max_seq_length"],
             dtype=None,
-            load_in_4bit=True,
-            **_hf_load_kwargs(),
+            load_in_4bit=quantization in (None, "4bit"),
+            **_hf_load_kwargs(use_safetensors=True, extra=load_options),
         )
+        _check_loaded_quantization(model)
+        peft_options = {{"random_state": CONFIG["seed"]}} if "seed" in CONFIG else {{}}
         model = FastLanguageModel.get_peft_model(
             model,
             r=CONFIG["lora_r"],
-            target_modules=[
-                "q_proj", "k_proj", "v_proj", "o_proj",
-                "gate_proj", "up_proj", "down_proj",
-            ],
+            target_modules=_lora_targets(attention + mlp, attention, mlp),
             lora_alpha=CONFIG["lora_alpha"],
-            lora_dropout=0,
+            lora_dropout=CONFIG.get("lora_dropout", 0),
             bias="none",
-            use_gradient_checkpointing="unsloth",
+            use_gradient_checkpointing=use_checkpointing,
+            **peft_options,
         )
-        used_4bit = True
+        used_4bit = quantization in (None, "4bit")
     else:
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -542,43 +698,47 @@ def main() -> None:
         if getattr(tokenizer, "pad_token", None) is None and getattr(tokenizer, "eos_token", None) is not None:
             tokenizer.pad_token = tokenizer.eos_token
         load_kwargs = _hf_load_kwargs(use_safetensors=True, extra={{"torch_dtype": _select_torch_dtype(torch, device)}})
-        if device == "cuda" and importlib.util.find_spec("bitsandbytes") is not None:
-            from transformers import BitsAndBytesConfig
+        if quantization is None and device == "cuda" and importlib.util.find_spec("bitsandbytes") is not None:
+            quantization = "4bit"
+        if quantization in ("4bit", "8bit"):
             from peft import prepare_model_for_kbit_training
 
-            load_kwargs["quantization_config"] = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=_select_torch_dtype(torch, device),
-                bnb_4bit_use_double_quant=True,
-            )
-            load_kwargs["device_map"] = "auto"
-            used_4bit = True
+            load_kwargs.update(_bnb_model_kwargs(torch, device, quantization))
+            used_4bit = quantization == "4bit"
             model = AutoModelForCausalLM.from_pretrained(CONFIG["base_model"], **load_kwargs)
-            model = prepare_model_for_kbit_training(model)
+            _check_loaded_quantization(model)
+            if checkpointing is None:
+                model = prepare_model_for_kbit_training(model)
+            else:
+                model = prepare_model_for_kbit_training(
+                    model, use_gradient_checkpointing=checkpointing == "standard",
+                )
         else:
             model = AutoModelForCausalLM.from_pretrained(CONFIG["base_model"], **load_kwargs)
+            _check_loaded_quantization(model)
             model = model.to(device)
-        if hasattr(model, "enable_input_require_grads"):
-            model.enable_input_require_grads()
-        if hasattr(model, "gradient_checkpointing_enable"):
-            model.gradient_checkpointing_enable()
-        if hasattr(model, "config") and hasattr(model.config, "use_cache"):
-            model.config.use_cache = False
+        if checkpointing != "off":
+            if hasattr(model, "enable_input_require_grads"):
+                model.enable_input_require_grads()
+            if hasattr(model, "gradient_checkpointing_enable"):
+                model.gradient_checkpointing_enable()
+            if hasattr(model, "config") and hasattr(model.config, "use_cache"):
+                model.config.use_cache = False
         available_linear = [
             name.rsplit(".", 1)[-1]
             for name, mod in model.named_modules()
             if isinstance(mod, torch.nn.Linear)
         ]
-        preferred = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
-        target_modules = [m for m in preferred if m in available_linear] or sorted(set(available_linear) - {{"lm_head"}})
+        default_targets = [m for m in attention + mlp if m in available_linear] or sorted(
+            set(available_linear) - {{"lm_head"}}
+        )
         lora_cfg = LoraConfig(
             task_type=TaskType.CAUSAL_LM,
             r=int(CONFIG["lora_r"]),
             lora_alpha=int(CONFIG["lora_alpha"]),
-            lora_dropout=0,
+            lora_dropout=CONFIG.get("lora_dropout", 0),
             bias="none",
-            target_modules=target_modules,
+            target_modules=_lora_targets(default_targets, attention, mlp),
         )
         model = get_peft_model(model, lora_cfg)
 
@@ -632,6 +792,7 @@ def main() -> None:
             raise RuntimeError("No valid prompt/chosen/rejected preference records found")
         dataset = Dataset.from_list([_format_preference_record(tokenizer, row) for row in records])
     emit("dataset_ready", record_count=len(dataset))
+    dataset, eval_dataset = _split_training_dataset(dataset)
 
     out_dir = Path("dataforge_outputs") / CONFIG["output_name"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -639,6 +800,7 @@ def main() -> None:
     ta_sig = inspect.signature(TrainingArguments.__init__).parameters
     batch_sz = max(1, int(CONFIG["batch_size"]))
     grad_accum = 1 if len(dataset) <= (batch_sz * 4) else (2 if len(dataset) <= (batch_sz * 16) else 4)
+    grad_accum = CONFIG.get("gradient_accumulation_steps", grad_accum)
     eff_batch = batch_sz * grad_accum
     steps_per_epoch = max(1, (len(dataset) + eff_batch - 1) // eff_batch)
     total_steps = max(1, steps_per_epoch * max(1, int(CONFIG["epochs"])))
@@ -689,9 +851,19 @@ def main() -> None:
         if "max_prompt_length" in cfg_sig:
             common_args["max_prompt_length"] = min(max_seq - 1, 512, max(64, max_seq // 2))
         common_args.update(beta=CONFIG["beta"], save_strategy="steps", save_steps=50, save_total_limit=2)
+    _apply_pro_trainer_args(common_args, cfg_sig, eval_dataset)
+    if objective == "sft" and "packing" in CONFIG and "packing" in cfg_sig:
+        common_args["packing"] = CONFIG["packing"]
     training_args = config_class(**common_args)
 
     trainer_kwargs = {{"model": model, "train_dataset": dataset, "args": training_args}}
+    if eval_dataset is not None:
+        trainer_kwargs["eval_dataset"] = eval_dataset
+    if objective == "sft" and "packing" in CONFIG and "packing" not in cfg_sig:
+        if "packing" in trainer_sig:
+            trainer_kwargs["packing"] = CONFIG["packing"]
+        elif CONFIG["packing"]:
+            raise RuntimeError("DF618: The installed TRL version does not expose SFT packing")
     if "processing_class" in trainer_sig:
         trainer_kwargs["processing_class"] = tokenizer
     elif "tokenizer" in trainer_sig:
@@ -700,7 +872,7 @@ def main() -> None:
         trainer_kwargs["dataset_text_field"] = "text"
     if objective == "sft" and "max_seq_length" in trainer_sig:
         trainer_kwargs["max_seq_length"] = CONFIG["max_seq_length"]
-    callbacks = [_build_telemetry_callback(save_final_checkpoint=objective != "sft")]
+    callbacks = [_build_telemetry_callback(save_final_checkpoint=objective != "sft"), *_step_eval_callbacks(training_args)]
     lisa_k = int(CONFIG.get("lisa_layers") or 0)
     if lisa_k > 0:
         callbacks.append(_build_lisa_callback(model, lisa_k))
@@ -767,11 +939,21 @@ def _notebook_upload_cell(filename: str) -> str:
     )
 
 
-def write_unsloth_notebook(config: FinetuneJobConfig, destination: str | Path) -> Path:
+def write_unsloth_notebook(
+    config: FinetuneJobConfig,
+    destination: str | Path,
+    *,
+    execution_mode: str = "notebook_fallback",
+    unsloth_active: bool | None = None,
+    dataset_source_path: str | Path | None = None,
+) -> Path:
     """Write a self-contained 1-click Google Colab .ipynb for Unsloth LoRA fine-tuning."""
     dest = Path(destination)
     dataset_name = Path(config.sft_jsonl_path).name
-    script_text = render_unsloth_training_script(config, remote_dataset_path=dataset_name)
+    script_text = render_unsloth_training_script(
+        config, remote_dataset_path=dataset_name, execution_mode=execution_mode,
+        unsloth_active=unsloth_active, dataset_source_path=dataset_source_path,
+    )
     is_seq2seq = is_seq2seq_translation_model(config.base_model)
     is_preference = config.training_objective != "sft"
     objective = config.training_objective.upper()
@@ -787,7 +969,10 @@ def write_unsloth_notebook(config: FinetuneJobConfig, destination: str | Path) -
         metadata.append("- **JSONL fields** `prompt`, `chosen`, `rejected`")
     if config.resume_from_checkpoint and config.resume_from_checkpoint.strip():
         metadata.append(f"- **`resume_from_checkpoint`** `{config.resume_from_checkpoint}`")
-    pip_pkgs = " ".join(_SEQ2SEQ_PACKAGES if is_seq2seq else (*_UNSLOTH_PACKAGES, "safetensors"))
+    pip_pkgs = " ".join(_packages_with_text_quantization(
+        _SEQ2SEQ_PACKAGES if is_seq2seq else (*_UNSLOTH_PACKAGES, "safetensors"),
+        parse_pro_training_config(config.pro_config).to_canonical_dict(),
+    ))
     runtime_note = (
         "HuggingFace `transformers` + `peft` Seq2Seq LoRA runtime."
         if is_seq2seq
@@ -838,5 +1023,5 @@ def write_unsloth_notebook(config: FinetuneJobConfig, destination: str | Path) -
     ]
     notebook_prefix = f"DataForge_{objective}" if is_preference else "DataForge_Unsloth"
     notebook = build_ipynb_notebook(f"{notebook_prefix}_{config.output_name}.ipynb", cells)
-    atomic_write_text(dest, json.dumps(notebook, indent=2, ensure_ascii=False) + "\n")
+    atomic_write_text(dest, json.dumps(notebook, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     return dest

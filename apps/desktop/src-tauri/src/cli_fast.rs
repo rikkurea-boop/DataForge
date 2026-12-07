@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::live_ipc::{
     classify_error, default_home_dir, dispatch_live_op_inprocess, find_method_spec, is_valid_route,
-    live_discovery_path, normalize_rpc_payload, redact_rpc_payload_for_preview,
+    live_discovery_path, normalize_rpc_payload, parse_request_json, redact_rpc_payload_for_preview,
     schema_document_filtered, validate_required_params, ErrorDetail, LiveDiscoveryFile, LiveState,
-    RpcTarget, LIVE_CAPABILITIES, LIVE_PROTOCOL,
+    RpcTarget, DUPLICATE_JSON_KEY, LIVE_CAPABILITIES, LIVE_PROTOCOL,
 };
 
 use crate::{
@@ -278,12 +278,6 @@ fn parse_global_opts(raw_args: &[String]) -> Result<(CliGlobalOpts, Vec<String>)
             i += 1;
             continue;
         }
-        if rest.first().is_some_and(|c| c == "rpc") && (arg.starts_with('{') || arg == "-") {
-            after_passthrough = true;
-            rest.push(arg.clone());
-            i += 1;
-            continue;
-        }
         if let Some(val) = arg.strip_prefix("--fields=") {
             parse_fields_arg(val, &mut opts.fields)?;
             i += 1;
@@ -508,7 +502,7 @@ pub(crate) fn evaluate_wait_poll(
                 })?;
             let found = runs
                 .iter()
-                .find(|item| item.get("run_id").and_then(Value::as_str) == Some(id))
+                .find(|item| studio_run_ids(item).any(|candidate| candidate == id))
                 .cloned()
                 .ok_or_else(|| ErrorDetail {
                     code: "DF_NOT_FOUND".to_owned(),
@@ -518,9 +512,8 @@ pub(crate) fn evaluate_wait_poll(
                     retryable: false,
                     exit_code: 3,
                 })?;
-            let status = found
-                .get("status")
-                .and_then(Value::as_str)
+            let status = run_records(&found)
+                .find_map(|record| record.get("status").and_then(Value::as_str))
                 .unwrap_or("unknown");
             Ok((classify_studio_run_status(status), found))
         }
@@ -535,26 +528,109 @@ pub(crate) fn evaluate_wait_poll(
     }
 }
 
-fn extract_wait_target(method: &str, result: &Value) -> Option<(WaitKind, String)> {
+fn is_studio_launch(method: &str) -> bool {
+    method.starts_with("studio.") && method.ends_with(".launch")
+}
+
+fn run_records(value: &Value) -> impl Iterator<Item = &Value> {
+    value.get("run").into_iter().chain(std::iter::once(value))
+}
+
+fn studio_run_ids(value: &Value) -> impl Iterator<Item = &str> {
+    run_records(value)
+        .flat_map(|record| {
+            ["run_id", "id"]
+                .into_iter()
+                .filter_map(move |key| record.get(key).and_then(Value::as_str))
+        })
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+fn launch_wait_kind(method: &str) -> Option<WaitKind> {
     match method {
-        "job.submit" => result
-            .get("job_id")
-            .or_else(|| result.get("job").and_then(|j| j.get("job_id")))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|id| (WaitKind::Job, id.to_owned())),
-        "studio.finetune.launch" | "studio.steering.extract" | "studio.weights.stream_bake" => result
-            .get("run_id")
-            .or_else(|| result.get("run").and_then(|r| r.get("run_id")))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|id| (WaitKind::StudioRun, id.to_owned())),
-        "plugin.repository.install" | "plugin.capability.install" => result
-            .get("install_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|id| (WaitKind::PluginInstall, id.to_owned())),
+        "job.submit" => Some(WaitKind::Job),
+        method
+            if is_studio_launch(method)
+                || matches!(method, "studio.steering.extract" | "studio.weights.stream_bake") =>
+        {
+            Some(WaitKind::StudioRun)
+        }
+        "plugin.repository.install" | "plugin.capability.install" => Some(WaitKind::PluginInstall),
         _ => None,
+    }
+}
+
+fn extract_wait_target(method: &str, result: &Value) -> Option<(WaitKind, String)> {
+    let kind = launch_wait_kind(method)?;
+    let id = match kind {
+        WaitKind::Job => [Some(result), result.get("job")]
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.get("job_id").and_then(Value::as_str))
+            .map(str::trim)
+            .find(|id| !id.is_empty()),
+        WaitKind::StudioRun => studio_run_ids(result).next(),
+        WaitKind::PluginInstall => result.get("install_id").and_then(Value::as_str).map(str::trim),
+    };
+    id.filter(|id| !id.is_empty()).map(|id| (kind, id.to_owned()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchWait {
+    Poll(WaitKind, String),
+    Complete(i32),
+}
+
+fn launch_wait_action(
+    opts: &CliGlobalOpts,
+    method: &str,
+    result: &Value,
+) -> Result<Option<LaunchWait>, ErrorDetail> {
+    if !opts.wait || opts.dry_run {
+        return Ok(None);
+    }
+    let Some(kind) = launch_wait_kind(method) else {
+        return Ok(None);
+    };
+    let statuses = run_records(result)
+        .filter_map(|value| value.get("status").and_then(Value::as_str));
+    let mut initial_state = None;
+    for status in statuses {
+        let outcome = match kind {
+            WaitKind::Job => classify_job_state(status),
+            WaitKind::StudioRun => classify_studio_run_status(status),
+            WaitKind::PluginInstall => classify_plugin_install_state(status),
+        };
+        if let WaitOutcome::Done { exit_code, .. } = outcome {
+            if exit_code != 0 {
+                return Ok(Some(LaunchWait::Complete(exit_code)));
+            }
+        }
+        initial_state.get_or_insert(outcome);
+    }
+    let (kind, id) = extract_wait_target(method, result).ok_or_else(|| ErrorDetail {
+        code: "DF_WAIT_MISSING_ID".to_owned(),
+        category: "backend".to_owned(),
+        message: format!("DF_WAIT_MISSING_ID: '{method}' returned no usable {} ID", kind.as_str()),
+        hint: None,
+        retryable: false,
+        exit_code: 1,
+    })?;
+    Ok(Some(match initial_state {
+        Some(WaitOutcome::Done { exit_code, .. }) => LaunchWait::Complete(exit_code),
+        _ => LaunchWait::Poll(kind, id),
+    }))
+}
+
+fn unsupported_wait(operation: &str) -> ErrorDetail {
+    ErrorDetail {
+        code: "DF_WAIT_UNSUPPORTED".to_owned(),
+        category: "validation".to_owned(),
+        message: format!("DF_WAIT_UNSUPPORTED: --wait is not supported with '{operation}'"),
+        hint: Some("Run the async launch as an individual RPC to use --wait.".to_owned()),
+        retryable: false,
+        exit_code: 2,
     }
 }
 
@@ -1943,6 +2019,11 @@ fn first_batch_failure_exit_code(val: &Value) -> i32 {
 }
 
 fn handle_batch(args: &[String], opts: &CliGlobalOpts) -> i32 {
+    if opts.wait {
+        let detail = unsupported_wait("batch");
+        emit_error_detail(true, opts.compact, &detail);
+        return detail.exit_code;
+    }
     let stop_on_error = args.iter().any(|a| a == "--stop-on-error");
     let raw_input = if let Some(file_path) = flag_value(args, "--file") {
         match fs::read_to_string(&file_path) {
@@ -2030,8 +2111,12 @@ pub fn parse_batch_ops(raw: &str) -> Result<Vec<Value>, String> {
         return Err("batch input is empty (expected JSON array or NDJSON lines)".to_owned());
     }
     if trimmed.starts_with('[') {
-        serde_json::from_str::<Vec<Value>>(trimmed)
-            .map_err(|e| format!("invalid JSON array for batch: {e}"))
+        match parse_request_json(trimmed) {
+            Ok(Value::Array(ops)) => Ok(ops),
+            Ok(_) => Err("batch input must be a JSON array".to_owned()),
+            Err(err) if err.is_data() => Err(DUPLICATE_JSON_KEY.to_owned()),
+            Err(err) => Err(format!("invalid JSON array for batch: {err}")),
+        }
     } else {
         let mut ops = Vec::new();
         for (idx, line) in trimmed.lines().enumerate() {
@@ -2039,8 +2124,13 @@ pub fn parse_batch_ops(raw: &str) -> Result<Vec<Value>, String> {
             if l.is_empty() {
                 continue;
             }
-            let v: Value = serde_json::from_str(l)
-                .map_err(|e| format!("invalid NDJSON at line {}: {e}", idx + 1))?;
+            let v = parse_request_json(l).map_err(|err| {
+                if err.is_data() {
+                    DUPLICATE_JSON_KEY.to_owned()
+                } else {
+                    format!("invalid NDJSON at line {}: {err}", idx + 1)
+                }
+            })?;
             ops.push(v);
         }
         if ops.is_empty() {
@@ -2067,6 +2157,11 @@ fn handle_watch(opts: &CliGlobalOpts) -> i32 {
 }
 
 fn execute_live_op(opts: &CliGlobalOpts, op: &str, mut payload: Value) -> i32 {
+    if opts.wait && !opts.dry_run {
+        let detail = unsupported_wait(op);
+        emit_error_detail(opts.json_output || opts.compact, opts.compact, &detail);
+        return detail.exit_code;
+    }
     payload["dryRun"] = Value::Bool(opts.dry_run);
     if opts.headless {
         let detail = ErrorDetail {
@@ -2279,44 +2374,37 @@ fn execute_rpc(opts: &CliGlobalOpts, method: &str, payload: Value) -> i32 {
         None => call_rpc_value(opts, method, payload, None, opts.launch),
     };
     match response {
-        Ok(val) => {
-            if opts.wait && !opts.dry_run {
-                if let Some((kind, id)) = extract_wait_target(method, &val) {
-                    if kind == WaitKind::StudioRun {
-                        if let Some(status) = val
-                            .get("run")
-                            .and_then(|r| r.get("status"))
-                            .or_else(|| val.get("status"))
-                            .and_then(Value::as_str)
-                        {
-                            if let WaitOutcome::Done { exit_code, .. } = classify_studio_run_status(status) {
-                                emit_value(opts, &val);
-                                return exit_code;
-                            }
-                        }
-                    }
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({
-                            "event": "wait.started",
-                            "kind": kind.as_str(),
-                            "id": id,
-                            "method": method,
-                        })
-                    );
-                    let mut wait_opts = opts.clone();
-                    if wait_opts.workspace.is_none() {
-                        wait_opts.workspace = payload_ws;
-                    }
-                    return match deadline {
-                        Some(deadline) => execute_wait_until(&wait_opts, kind, &id, deadline, start),
-                        None => execute_wait(&wait_opts, kind, &id),
-                    };
+        Ok(val) => match launch_wait_action(opts, method, &val) {
+            Ok(Some(LaunchWait::Poll(kind, id))) => {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "wait.started",
+                        "kind": kind.as_str(),
+                        "id": id,
+                        "method": method,
+                    })
+                );
+                let mut wait_opts = opts.clone();
+                wait_opts.workspace = payload_ws.or(wait_opts.workspace);
+                match deadline {
+                    Some(deadline) => execute_wait_until(&wait_opts, kind, &id, deadline, start),
+                    None => execute_wait(&wait_opts, kind, &id),
                 }
             }
-            emit_value(opts, &val);
-            0
-        }
+            Ok(Some(LaunchWait::Complete(exit_code))) => {
+                emit_value(opts, &val);
+                exit_code
+            }
+            Ok(None) => {
+                emit_value(opts, &val);
+                0
+            }
+            Err(detail) => {
+                emit_error_detail(opts.json_output || opts.compact, opts.compact, &detail);
+                detail.exit_code
+            }
+        },
         Err(detail) => {
             emit_error_detail(opts.json_output || opts.compact, opts.compact, &detail);
             detail.exit_code
@@ -2565,16 +2653,16 @@ fn find_bundled_sidecar() -> Option<PathBuf> {
 }
 
 fn validate_headless_submission(method: &str) -> Result<(), ErrorDetail> {
-    if matches!(
-        method,
-        "job.submit"
-            | "job.resume"
-            | "job.retry"
-            | "plugin.repository.install"
-            | "plugin.capability.install"
-            | "studio.finetune.launch"
-            | "studio.vlm.finetune.launch"
-    ) {
+    if is_studio_launch(method)
+        || matches!(
+            method,
+            "job.submit"
+                | "job.resume"
+                | "job.retry"
+                | "plugin.repository.install"
+                | "plugin.capability.install"
+        )
+    {
         return Err(ErrorDetail {
             code: "DF_HEADLESS_ASYNC_UNSUPPORTED".to_owned(),
             category: "policy".to_owned(),
@@ -3005,8 +3093,13 @@ fn parse_json_arg(raw: Option<&str>) -> Result<Value, String> {
     } else {
         s.to_owned()
     };
-    let val: Value = serde_json::from_str(text.trim())
-        .map_err(|e| format!("invalid JSON payload: {e}"))?;
+    let val = parse_request_json(text.trim()).map_err(|err| {
+        if err.is_data() {
+            DUPLICATE_JSON_KEY.to_owned()
+        } else {
+            format!("invalid JSON payload: {err}")
+        }
+    })?;
     if !val.is_object() {
         return Err("JSON payload must be an object".to_owned());
     }
@@ -3362,7 +3455,7 @@ fn emit_error(json_mode: bool, compact: bool, message: &str) {
 
 pub fn agent_brief_text() -> &'static str {
     "DataForge Pure-CLI Agent v2 (dataforge.live.v1)
-- Prefer: `dforge -c <cmd>` for single-line compact JSON across 77 RPC methods (`studio`, `secrets`, `eval`, `plugin`, `diag`, `job`, `ds`, `rev`).
+- Prefer: `dforge -c <cmd>` for single-line compact JSON across RPC methods (`studio`, `secrets`, `eval`, `plugin`, `diag`, `job`, `ds`, `rev`).
 - Inspect 1 method schema before guessing payload: `dforge -c schema <method|ns>` (use `schema` for index).
 - Shrink LLM context: `--fields a,b.c`, `--limit N`, `--max-bytes N`, `--summary`.
 - Async wait: `job wait <id>`, `studio wait <run_id>`, `plugin install-wait <id>`, or `--wait [--interval-ms N] [--timeout S]`.
@@ -3394,6 +3487,7 @@ GLOBAL FLAGS:
       --dry-run         Validate params and preview RPC without mutating state
   -y, --yes             Confirm destructive operations explicitly
       --wait            Poll async job/run/install until terminal state (NDJSON ticks on stderr)
+                        Use individual RPCs when waiting for launches.
       --interval-ms <N> Wait polling interval in milliseconds (default: 1500, >= 10)
       --timeout <S>     Wait timeout seconds (or `studio cell` timeout_s)
 
@@ -3404,7 +3498,7 @@ LIVE SYNC & UI CONTROL:
   ui state | split <ROUTE|off> | follow <on|off> | toast <TITLE>
   gpu <on|off|toggle> [--target <KEY>]
   watch | w             Stream real-time Desktop + Agent events as NDJSON
-  schema [M|NS] [--full] Print schema index or detailed params/example for 77 RPC methods
+  schema [M|NS] [--full] Print the RPC method index or detailed params and examples
   agent-brief           Print compact AI agent quick-reference (~350 tokens)
 
 DATA, STUDIO, EVAL & PLUGIN SHORTCUTS:
@@ -3419,7 +3513,7 @@ DATA, STUDIO, EVAL & PLUGIN SHORTCUTS:
   eval runs|wait|steer|adapter|export|weights|vector
   diag status | doctor | verify <run|artifact> <ID> | fix --confirm PHRASE --expected N
   plugin ls|dev|invoke|repo-inspect|repo-install|cap-install|install-status|install-wait|cap-path|trust|enable|disable|rm
-  rpc <METHOD> [JSON|-] Execute any of 77 sidecar methods directly
+  rpc <METHOD> [JSON|-] Execute a sidecar method directly
   batch | b [--file F]  Execute multiple ops/RPCs in 1 round-trip (JSON array or NDJSON)
   mcp [--headless] [--launch] [--workspace PATH] [--print-config]
                         Run DataForge MCP server over stdio (or print client config)
@@ -3656,6 +3750,25 @@ fn execute_wait_embedded(
     }
 }
 
+fn embedded_wait_error(
+    method: &str,
+    detail: ErrorDetail,
+    start: Instant,
+    command: &str,
+) -> CliCommandRunResult {
+    let data = serde_json::json!({ "ok": false, "error": detail.message, "errorDetail": detail });
+    CliCommandRunResult {
+        ok: false,
+        command: command.to_owned(),
+        exit_code: detail.exit_code,
+        mode: "single".to_owned(),
+        method: method.to_owned(),
+        duration_ms: start.elapsed().as_millis() as u64,
+        output: detail.message,
+        data,
+    }
+}
+
 fn maybe_complete_embedded_rpc_wait(
     method: &str,
     rpc_payload: &Value,
@@ -3667,41 +3780,35 @@ fn maybe_complete_embedded_rpc_wait(
     start: Instant,
     trimmed_cmd: &str,
 ) -> Option<CliCommandRunResult> {
-    if !opts.wait || opts.dry_run || reply.get("ok").and_then(Value::as_bool) != Some(true) {
+    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         return None;
     }
     let result = reply.get("result").unwrap_or(&Value::Null);
-    let (kind, id) = extract_wait_target(method, result)?;
-    if kind == WaitKind::StudioRun {
-        if let Some(status) = result
-            .get("run")
-            .and_then(|r| r.get("status"))
-            .or_else(|| result.get("status"))
-            .and_then(Value::as_str)
-        {
-            if let WaitOutcome::Done { exit_code, .. } = classify_studio_run_status(status) {
-                let filtered = apply_output_filters(result, opts);
-                return Some(CliCommandRunResult {
-                    ok: exit_code == 0,
-                    command: trimmed_cmd.to_owned(),
-                    exit_code,
-                    mode: "single".to_owned(),
-                    method: method.to_owned(),
-                    duration_ms: start.elapsed().as_millis() as u64,
-                    output: format_embedded_json(&filtered, opts.compact),
-                    data: filtered.into_owned(),
-                });
-            }
+    let (kind, id) = match launch_wait_action(opts, method, result) {
+        Ok(Some(LaunchWait::Poll(kind, id))) => (kind, id),
+        Ok(Some(LaunchWait::Complete(exit_code))) => {
+            let filtered = apply_output_filters(result, opts);
+            return Some(CliCommandRunResult {
+                ok: exit_code == 0,
+                command: trimmed_cmd.to_owned(),
+                exit_code,
+                mode: "single".to_owned(),
+                method: method.to_owned(),
+                duration_ms: start.elapsed().as_millis() as u64,
+                output: format_embedded_json(&filtered, opts.compact),
+                data: filtered.into_owned(),
+            });
         }
-    }
+        Ok(None) => return None,
+        Err(detail) => return Some(embedded_wait_error(method, detail, start, trimmed_cmd)),
+    };
     let mut wait_opts = opts.clone();
-    if wait_opts.workspace.is_none() {
-        wait_opts.workspace = rpc_payload
-            .get("workspace")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-    }
+    wait_opts.workspace = rpc_payload
+        .get("workspace")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or(wait_opts.workspace);
     Some(execute_wait_embedded(
         kind,
         &id,
@@ -3935,6 +4042,9 @@ fn run_embedded_single(
             };
         }
         "batch" | "b" => {
+            if opts.wait {
+                return embedded_wait_error("live.batch", unsupported_wait("batch"), start, trimmed);
+            }
             if args.iter().any(|a| a == "--file" || a == "-") {
                 return CliCommandRunResult {
                     ok: false,
@@ -4057,6 +4167,9 @@ fn run_embedded_single(
         }
         _ => match build_command_dispatch(cmd, args, &opts) {
             Ok(DispatchPlan::LiveOp { op, mut payload }) => {
+                if opts.wait && !opts.dry_run {
+                    return embedded_wait_error(&op, unsupported_wait(&op), start, trimmed);
+                }
                 if let Some(obj) = payload.as_object_mut() {
                     obj.insert("actor".to_owned(), Value::String(actor.clone()));
                     if op == "live.ui.navigate" {
@@ -4975,6 +5088,19 @@ mod tests {
     }
 
     #[test]
+    fn cli_rejects_duplicate_object_keys_in_rpc_and_batch_input() {
+        let raw = r#"{"pro_config":{"seed":1,"s\u0065ed":2}}"#;
+        let error = parse_json_arg(Some(raw)).unwrap_err();
+        assert_eq!(classify_error(&error).code, "DF618");
+
+        let step = format!(r#"{{"method":"studio.estimate_vram","payload":{raw}}}"#);
+        for batch in [step.clone(), format!("[{step}]")] {
+            let error = parse_batch_ops(&batch).unwrap_err();
+            assert_eq!(classify_error(&error).code, "DF618");
+        }
+    }
+
+    #[test]
     fn completions_cover_major_shells() {
         assert!(zsh_completions().contains("_dataforge"));
         assert!(bash_completions().contains("complete -F _dataforge_complete"));
@@ -5007,7 +5133,7 @@ mod tests {
             }
             _ => panic!("expected Rpc"),
         }
-        assert!(help_text().contains("77 RPC methods"));
+        assert!(help_text().contains("RPC method index"));
         assert!(help_text().contains("cell|disconnect|nb"));
         assert!(help_text().contains("hf-status|hf-auth|hf-search|hf-pull|hf-push|ssh-config|ssh-probe"));
         assert!(help_text().contains("secrets|sec status"));
@@ -5343,6 +5469,196 @@ mod tests {
             extract_wait_target("plugin.capability.install", &serde_json::json!({ "install_id": "i-2" })),
             Some((WaitKind::PluginInstall, "i-2".to_owned()))
         );
+    }
+
+    #[test]
+    fn launch_wait_dispatches_text_vlm_and_whisper_and_polls_recipe_run_ids() {
+        let live = LiveState::default();
+        let prefs = std::sync::Mutex::new(crate::WorkspacePreference::default());
+        let polls = std::cell::Cell::new(0);
+        let workspace_path = |name| {
+            resolve_abs_path_str(&std::env::temp_dir().join(name).to_string_lossy())
+        };
+        let text_workspace = workspace_path("df-text");
+        let vlm_workspace = workspace_path("df-vlm");
+        let whisper_workspace = workspace_path("df-whisper");
+        let default_workspace = workspace_path("df-default");
+        let vlm_payload = serde_json::json!({
+            "workspace": vlm_workspace, "base_model": "test/model", "bundle_id": "bundle-1",
+        });
+        let quote_arg = |arg: &str| format!("'{}'", arg.replace('\'', "'\\''"));
+        let cases = [
+            (
+                format!(
+                    "studio ft --model test/model --manifest manifest-1 -w {} --wait",
+                    quote_arg(&text_workspace),
+                ),
+                "studio.finetune.launch",
+                text_workspace,
+                serde_json::json!({ "run": { "run_id": "r-text", "status": "queued" } }),
+                serde_json::json!({ "run_id": "r-text", "status": "completed" }),
+                0,
+            ),
+            (
+                format!(
+                    "-w {} rpc studio.vlm.finetune.launch {} --wait",
+                    quote_arg(&default_workspace),
+                    quote_arg(&vlm_payload.to_string()),
+                ),
+                "studio.vlm.finetune.launch",
+                vlm_workspace,
+                serde_json::json!({ "run": { "id": "r-vlm", "status": "queued" } }),
+                serde_json::json!({ "id": "r-vlm", "status": "failed" }),
+                1,
+            ),
+            (
+                format!(
+                    "-w {} rpc studio.whisper.finetune.launch {} --wait",
+                    quote_arg(&whisper_workspace),
+                    quote_arg(&serde_json::json!({
+                        "base_model": "openai/whisper-small",
+                        "bundle_id": "audio-1",
+                        "max_duration_ms": 15000,
+                        "load_in_4bit": false,
+                        "pro_config": {"seed": 42},
+                    }).to_string()),
+                ),
+                "studio.whisper.finetune.launch",
+                whisper_workspace,
+                serde_json::json!({ "run_id": "r-whisper" }),
+                serde_json::json!({ "run_id": "r-whisper", "status": "completed" }),
+                0,
+            ),
+        ];
+        for (command, launch_method, workspace, launch, terminal_run, exit_code) in cases {
+            polls.set(0);
+            let handler = |method: &str, payload: &Value| {
+                assert_eq!(payload["workspace"], workspace);
+                match method {
+                    "studio.runs.list" => {
+                        polls.set(polls.get() + 1);
+                        Ok(serde_json::json!({ "runs": [
+                            { "run_id": "unrelated", "status": "completed" },
+                            terminal_run
+                        ] }))
+                    }
+                    method => {
+                        assert_eq!(method, launch_method);
+                        if method == "studio.whisper.finetune.launch" {
+                            assert_eq!(payload["base_model"], "openai/whisper-small");
+                            assert_eq!(payload["bundle_id"], "audio-1");
+                            assert_eq!(payload["max_duration_ms"], "15000");
+                            assert_eq!(payload["load_in_4bit"], "false");
+                            assert_eq!(payload["pro_config"], r#"{"seed":42}"#);
+                        }
+                        Ok(launch.clone())
+                    }
+                }
+            };
+            let target = RpcTarget::Mock { preferences: &prefs, handler: &handler };
+            let done = run_embedded_cli_command(&command, "single", "agent", true, &live, &target);
+            assert_eq!(done.method, "studio.runs.list", "{}", done.output);
+            assert_eq!(done.exit_code, exit_code);
+            assert_eq!(done.ok, exit_code == 0);
+            assert_eq!(done.data, terminal_run);
+            assert_eq!(polls.get(), 1);
+        }
+    }
+
+    #[test]
+    fn whisper_launch_wait_uses_studio_run_ids() {
+        let method = "studio.whisper.finetune.launch";
+        let kind = WaitKind::StudioRun;
+        let id = "r-whisper";
+        for result in [
+            serde_json::json!({ "run": { "run_id": id } }),
+            serde_json::json!({ "run": { "run_id": " ", "id": id } }),
+            serde_json::json!({ "run_id": id }),
+            serde_json::json!({ "id": id }),
+        ] {
+            assert_eq!(extract_wait_target(method, &result), Some((kind, id.to_owned())));
+        }
+        for (status, expected) in [
+            ("running_training", WaitOutcome::Pending("running_training".to_owned())),
+            ("cancelled", WaitOutcome::Done { exit_code: 5, status: "cancelled".to_owned() }),
+        ] {
+            let run = serde_json::json!({ "run_id": id, "status": status });
+            let response = serde_json::json!({ "runs": [
+                { "run_id": "unrelated", "job_id": id, "status": "failed" }, run
+            ] });
+            assert_eq!(evaluate_wait_poll(kind, id, &response).unwrap(), (expected, run));
+        }
+        let nested_run = serde_json::json!({ "run": { "id": id, "status": "completed" } });
+        let response = serde_json::json!({ "runs": [nested_run] });
+        assert_eq!(
+            evaluate_wait_poll(kind, id, &response).unwrap(),
+            (WaitOutcome::Done { exit_code: 0, status: "completed".to_owned() }, nested_run)
+        );
+        assert_eq!(extract_wait_target(method, &serde_json::json!({ "job_id": id })), None);
+        assert_eq!(extract_wait_target("studio.runs.cancel", &serde_json::json!({ "run_id": id })), None);
+    }
+
+    #[test]
+    fn launch_wait_rejects_unusable_ids_and_failed_launches_without_polling() {
+        let live = LiveState::default();
+        let prefs = std::sync::Mutex::new(crate::WorkspacePreference::default());
+        let method = "studio.finetune.launch";
+        let command = "studio ft --model test/model --manifest manifest-1";
+        let workspace = std::env::temp_dir().join("df-launch-wait");
+        let command = format!("{command} -w '{}'", workspace.display().to_string().replace('\'', "'\\''"));
+        let opts = CliGlobalOpts { wait: true, ..CliGlobalOpts::default() };
+        for (launch, missing_id) in [
+            (serde_json::json!({ "status": "queued" }), true),
+            (serde_json::json!({ "run": { "run_id": " \t" }, "job_id": "unrelated" }), true),
+            (serde_json::json!({ "status": "completed" }), true),
+            (serde_json::json!({ "status": "failed" }), false),
+            (serde_json::json!({ "run": { "status": "ERROR" } }), false),
+            (serde_json::json!({ "run": { "id": "r-1", "status": "queued" }, "status": "failed" }), false),
+        ] {
+            if missing_id {
+                let err = launch_wait_action(&opts, method, &launch).unwrap_err();
+                assert_eq!(err.code, "DF_WAIT_MISSING_ID");
+                assert_eq!(err.exit_code, 1);
+            } else {
+                assert_eq!(launch_wait_action(&opts, method, &launch).unwrap(), Some(LaunchWait::Complete(1)));
+            }
+            let handler = |called: &str, _: &Value| {
+                assert_eq!(called, method, "failed or untrackable launches must never poll");
+                Ok(launch.clone())
+            };
+            let target = RpcTarget::Mock { preferences: &prefs, handler: &handler };
+            let reply = run_embedded_cli_command(
+                &format!("{command} --wait"), "single", "agent", true, &live, &target,
+            );
+            assert!(!reply.ok, "{}", reply.output);
+            assert_eq!(reply.exit_code, 1);
+            assert_eq!(reply.method, method);
+            if missing_id {
+                assert_eq!(reply.data["errorDetail"]["code"], "DF_WAIT_MISSING_ID");
+            }
+            let preview = run_embedded_cli_command(
+                &format!("{command} --wait --dry-run"), "single", "agent", true, &live, &target,
+            );
+            assert!(preview.ok, "{}", preview.output);
+            assert_eq!(preview.data["dryRun"], true);
+        }
+    }
+
+    #[test]
+    fn batch_and_live_only_ops_reject_wait_in_both_terminals() {
+        let live = LiveState::default();
+        let prefs = std::sync::Mutex::new(crate::WorkspacePreference::default());
+        let handler = |_: &str, _: &Value| panic!("unsupported wait must fail before dispatch");
+        let target = RpcTarget::Mock { preferences: &prefs, handler: &handler };
+        let opts = CliGlobalOpts { wait: true, ..CliGlobalOpts::default() };
+        assert_eq!(handle_batch(&[], &opts), 2);
+        assert_eq!(execute_live_op(&opts, "live.status", serde_json::json!({})), 2);
+        for command in ["batch --wait", "--wait status"] {
+            let reply = run_embedded_cli_command(command, "single", "agent", true, &live, &target);
+            assert!(!reply.ok);
+            assert_eq!(reply.exit_code, 2);
+            assert_eq!(reply.data["errorDetail"]["code"], "DF_WAIT_UNSUPPORTED");
+        }
     }
 
     #[test]
