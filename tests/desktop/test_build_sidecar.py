@@ -355,3 +355,105 @@ def test_sidecar_build_includes_studio_migrations() -> None:
     assert studio_migration.is_file()
     assert "dataforge/studio/migrations" in BUILD_SCRIPT.read_text(encoding="utf-8")
 
+
+def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_path) -> None:
+    import plistlib
+
+    desktop = tmp_path / "desktop"
+    desktop.mkdir()
+    bundle_root = tmp_path / "bundle"
+    app = bundle_root / "macos" / "DataForge.app"
+    dmg_root = bundle_root / "dmg"
+    app.mkdir(parents=True)
+    dmg_root.mkdir(parents=True)
+    (app / "Contents").mkdir()
+    stale_rw = dmg_root / "rw.999.DataForge_0.6.0_aarch64.dmg"
+    stale_rw.write_bytes(b"stale")
+
+    commands = []
+
+    def fake_run(command, cwd=None, env=None, check=False, capture_output=False):
+        commands.append(command)
+        if command[:2] == ["hdiutil", "info"]:
+            payload = plistlib.dumps({
+                "images": [
+                    {
+                        "image-path": str(stale_rw),
+                        "system-entities": [{"dev-entry": "/dev/disk9"}],
+                    },
+                    {
+                        "image-path": str(tmp_path / "unrelated.dmg"),
+                        "system-entities": [{"dev-entry": "/dev/disk8"}],
+                    },
+                ]
+            })
+            return SimpleNamespace(returncode=0, stdout=payload)
+        if command[:2] == ["hdiutil", "detach"]:
+            return SimpleNamespace(returncode=0, stdout=b"")
+        if command[2:4] == ["tauri", "--"] and command[4] == "build":
+            return SimpleNamespace(returncode=1)
+        if command[2:4] == ["tauri", "--"] and command[4] == "bundle":
+            assert not app.exists()
+            assert not stale_rw.exists()
+            app.mkdir(parents=True)
+            (dmg_root / "DataForge_0.6.0_aarch64.dmg").write_bytes(b"dmg")
+            return SimpleNamespace(returncode=0)
+        raise AssertionError(f"Unexpected command: {command}")
+
+    monkeypatch.setattr(BUILD_RELEASE, "_npm_command", lambda system: "npm")
+    monkeypatch.setattr(BUILD_RELEASE.subprocess, "run", fake_run)
+
+    rc = BUILD_RELEASE._run_tauri_build(
+        "Darwin",
+        desktop=desktop,
+        environment={},
+        bundles="app,dmg",
+        app=app,
+        dmg_root=dmg_root,
+        bundle_root=bundle_root,
+        retry_delay_s=0.0,
+    )
+
+    assert rc == 0
+    assert commands == [
+        ["npm", "run", "tauri", "--", "build", "--ci", "--bundles", "app,dmg"],
+        ["hdiutil", "info", "-plist"],
+        ["hdiutil", "detach", "-force", "/dev/disk9"],
+        ["npm", "run", "tauri", "--", "bundle", "--ci", "--bundles", "app,dmg"],
+    ]
+
+
+@pytest.mark.parametrize("system,create_app", [("Darwin", False), ("Windows", True), ("Linux", True)])
+def test_run_tauri_build_does_not_retry_compile_or_non_macos_failures(
+    monkeypatch, tmp_path, system, create_app,
+) -> None:
+    bundle_root = tmp_path / "bundle"
+    app = bundle_root / "macos" / "DataForge.app"
+    dmg_root = bundle_root / "dmg"
+    dmg_root.mkdir(parents=True)
+    if create_app:
+        app.mkdir(parents=True)
+
+    commands = []
+
+    def fake_run(command, cwd=None, env=None, check=False, capture_output=False):
+        commands.append(command)
+        return SimpleNamespace(returncode=2)
+
+    monkeypatch.setattr(BUILD_RELEASE, "_npm_command", lambda sys_name: "npm")
+    monkeypatch.setattr(BUILD_RELEASE.subprocess, "run", fake_run)
+
+    rc = BUILD_RELEASE._run_tauri_build(
+        system,
+        desktop=tmp_path,
+        environment={},
+        bundles="app,dmg",
+        app=app,
+        dmg_root=dmg_root,
+        bundle_root=bundle_root,
+        retry_delay_s=0.0,
+    )
+
+    assert rc == 2
+    assert len(commands) == 1
+

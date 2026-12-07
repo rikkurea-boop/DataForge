@@ -297,14 +297,14 @@ def test_eval_deserialization_rejects_invalid_reference_missing_marker(marker):
     assert error.value.code == "DF618"
 
 
-@pytest.mark.parametrize("kind,head_eval_id,head_metadata_id,reason", [
-    ("exact_match", "eval-c7e0080c68af81de", "eval-da7b71324ef483e2", "exact_match passed"),
+@pytest.mark.parametrize("head_eval_id,head_metadata_id,reason,kind", [
+    ("eval-c7e0080c68af81de", "eval-da7b71324ef483e2", "exact_match passed", "exact_match"),
     (
-        "token_overlap", "eval-614be59c916463ac", "eval-c9eef6f866a13760",
-        "Token Jaccard overlap 1.0000, threshold 1",
+        "eval-614be59c916463ac", "eval-c9eef6f866a13760",
+        "Token Jaccard overlap 1.0000, threshold 1", "token_overlap",
     ),
 ])
-def test_eval_legacy_rules_ignore_speech_expectation_metadata(kind, head_eval_id, head_metadata_id, reason):
+def test_eval_legacy_rules_ignore_speech_expectation_metadata(head_eval_id, head_metadata_id, reason, kind):
     rules = [{"rule_id": "legacy", "kind": kind}]
     row = {"reference": "x", "output": "x"}
     metadata_row = {**row, "expected_wer": "baseline metric metadata", "expected_cer": {"source": "legacy"}}
@@ -339,11 +339,11 @@ def test_eval_legacy_rules_ignore_speech_expectation_metadata(kind, head_eval_id
     assert "lowercase" not in EvalRubricRule.from_dict(rules[0]).to_dict()
 
 
-@pytest.mark.parametrize("kind,head_omitted_id", [
-    ("exact_match", "eval-b72f6ba07e3125eb"),
-    ("token_overlap", "eval-889a4bc3565e12b8"),
+@pytest.mark.parametrize("head_omitted_id,kind", [
+    ("eval-b72f6ba07e3125eb", "exact_match"),
+    ("eval-889a4bc3565e12b8", "token_overlap"),
 ])
-def test_eval_legacy_reference_defaults_only_when_omitted(kind, head_omitted_id):
+def test_eval_legacy_reference_defaults_only_when_omitted(head_omitted_id, kind):
     rules = [{"rule_id": "legacy", "kind": kind}]
     omitted = _grade(rules, {"output": ""})
     assert omitted.eval_id == head_omitted_id

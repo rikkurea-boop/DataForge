@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 _POSIX_USER_PATH = re.compile(rb"(?<![A-Za-z0-9:])/(?:Users|home)/[A-Za-z0-9._-]+/")
@@ -190,6 +192,84 @@ def _clean_bundle_glob(directory: Path, pattern: str, bundle_root: Path) -> None
         _remove_generated(item, bundle_root)
 
 
+def _detach_staged_dmgs(dmg_root: Path) -> None:
+    resolved_root = dmg_root.resolve()
+    info = subprocess.run(
+        ["hdiutil", "info", "-plist"],
+        check=False,
+        capture_output=True,
+    )
+    if info.returncode or not info.stdout:
+        return
+    try:
+        payload = plistlib.loads(info.stdout)
+    except (plistlib.InvalidFileException, TypeError, ValueError):
+        return
+    for image in payload.get("images") or ():
+        image_path = image.get("image-path")
+        if not isinstance(image_path, str) or not image_path:
+            continue
+        try:
+            resolved_image = Path(image_path).resolve()
+        except OSError:
+            continue
+        if resolved_root not in resolved_image.parents:
+            continue
+        for entity in image.get("system-entities") or ():
+            dev_entry = entity.get("dev-entry")
+            if isinstance(dev_entry, str) and dev_entry:
+                subprocess.run(
+                    ["hdiutil", "detach", "-force", dev_entry],
+                    check=False,
+                    capture_output=True,
+                )
+                break
+
+
+def _run_tauri_build(
+    system: str,
+    *,
+    desktop: Path,
+    environment: dict[str, str],
+    bundles: str,
+    app: Path,
+    dmg_root: Path,
+    bundle_root: Path,
+    max_dmg_retries: int = 2,
+    retry_delay_s: float = 5.0,
+) -> int:
+    npm = _npm_command(system)
+    command = [npm, "run", "tauri", "--", "build", "--ci", "--bundles", bundles]
+    completed = subprocess.run(command, cwd=desktop, env=environment, check=False)
+    if (
+        completed.returncode == 0
+        or system != "Darwin"
+        or not app.is_dir()
+        or list(dmg_root.glob("DataForge*.dmg"))
+    ):
+        return completed.returncode
+
+    bundle_command = [npm, "run", "tauri", "--", "bundle", "--ci", "--bundles", bundles]
+    returncode = completed.returncode
+    for attempt in range(1, max_dmg_retries + 1):
+        print(
+            f"Retrying macOS DMG bundling ({attempt}/{max_dmg_retries}) after transient bundle_dmg.sh failure"
+        )
+        _detach_staged_dmgs(dmg_root)
+        if app.exists() or app.is_symlink():
+            _remove_generated(app, bundle_root)
+        _clean_bundle_glob(dmg_root, "*.dmg", bundle_root)
+        if retry_delay_s > 0:
+            time.sleep(retry_delay_s)
+        retry = subprocess.run(bundle_command, cwd=desktop, env=environment, check=False)
+        if retry.returncode == 0:
+            return 0
+        returncode = retry.returncode
+        if not app.is_dir():
+            break
+    return returncode
+
+
 def _scan_paths(targets: list[Path], paths: dict[str, Path], extra_findings: list[tuple[str, str]] = ()) -> None:
     findings: list[tuple[str, str]] = []
     for root in targets:
@@ -275,19 +355,17 @@ def main() -> int:
     environment["CARGO_ENCODED_RUSTFLAGS"] = _encoded_rustflags(
         home=home, temp=temp, cargo_home=cargo_home, repository=repository
     )
-    command = [
-        _npm_command(system),
-        "run",
-        "tauri",
-        "--",
-        "build",
-        "--ci",
-        "--bundles",
-        bundles,
-    ]
-    completed = subprocess.run(command, cwd=desktop, env=environment, check=False)
-    if completed.returncode:
-        return completed.returncode
+    returncode = _run_tauri_build(
+        system,
+        desktop=desktop,
+        environment=environment,
+        bundles=bundles,
+        app=app,
+        dmg_root=dmg_root,
+        bundle_root=bundle_root,
+    )
+    if returncode:
+        return returncode
 
     paths = {
         "home": home,

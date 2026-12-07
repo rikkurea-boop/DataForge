@@ -375,6 +375,8 @@ def test_preset_enforces_depth_on_import_and_export() -> None:
         export_training_preset(ProTrainingConfig(), hyperparameters=raw["hyperparameters"])
     with pytest.raises(StudioError, match="nesting"):
         parse_training_preset_json("[" * 2000 + "]" * 2000)
+    with pytest.raises(StudioError, match="nesting"):
+        parse_training_preset_json("[" * 9 + "]" * 9)
 
 
 def test_vram_statuses_against_estimated_range() -> None:

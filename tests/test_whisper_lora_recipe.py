@@ -9,7 +9,7 @@ import struct
 import sys
 import wave
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -30,6 +30,7 @@ from dataforge.studio.recipes import (
 )
 from dataforge.studio.recipes_whisper import (
     WhisperLoraRecipe,
+    _format_bundle_root,
     verify_whisper_output_manifest,
 )
 from dataforge.studio.training_config import ProTrainingConfig
@@ -343,12 +344,16 @@ def test_runner_reads_from_pinned_root_after_rename(mount_bundle, tmp_path):
     runner = _load_runner(_compile(bundle, bundle_root=root))
     moved = tmp_path / "moved"
     with runner["pin_bundle_root"](root) as pinned_root:
-        root.rename(moved)
+        root.chmod(0o700)
         try:
-            train, val = runner["load_bundle_splits"](pinned_root)
-            assert len(train) == len(val) == 1
+            root.rename(moved)
+            try:
+                train, val = runner["load_bundle_splits"](pinned_root)
+                assert len(train) == len(val) == 1
+            finally:
+                moved.rename(root)
         finally:
-            moved.rename(root)
+            root.chmod(0o555)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Requires Win32 file sharing")
@@ -700,3 +705,30 @@ def test_output_manifest_round_trip_and_fail_closed(abstract_bundle, tmp_path):
     with pytest.raises(StudioError, match="missing required output file: adapter_model.safetensors") as error:
         verify_whisper_output_manifest(tmp_path, **expected)
     assert error.value.code == "DF618"
+
+
+def test_format_bundle_root_preserves_posix_remote_paths_on_windows() -> None:
+    assert _format_bundle_root(PureWindowsPath("bundles\\mmb-1\\manifest.json"), "bundles/mmb-1", False) == "bundles/mmb-1"
+    assert (
+        _format_bundle_root(
+            PureWindowsPath("\\workspace\\df\\bundles\\mmb-1\\manifest.json"),
+            "/workspace/df/bundles/mmb-1",
+            False,
+        )
+        == "/workspace/df/bundles/mmb-1"
+    )
+    assert _format_bundle_root(
+        PureWindowsPath("C:\\Users\\dev\\bundle\\manifest.json"),
+        "C:\\Users\\dev\\bundle",
+        False,
+    ) == "C:\\Users\\dev\\bundle"
+    assert _format_bundle_root(
+        PureWindowsPath("C:\\Users\\dev\\bundle\\manifest.json"),
+        PureWindowsPath("C:\\Users\\dev\\bundle"),
+        False,
+    ) == "C:\\Users\\dev\\bundle"
+    assert _format_bundle_root(
+        PureWindowsPath("C:\\Users\\dev\\view\\manifest.json"),
+        "/ignored",
+        True,
+    ) == "C:\\Users\\dev\\view"

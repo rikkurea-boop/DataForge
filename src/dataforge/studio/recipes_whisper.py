@@ -9,7 +9,7 @@ import re
 import stat
 import struct
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from dataforge.security.paths import (
@@ -97,13 +97,25 @@ def _manifest_files_digest(bundle: MultimodalBundleManifest) -> str:
     return hashlib.sha256(canonical_json(files).encode("utf-8")).hexdigest()
 
 
+def _format_bundle_root(manifest_path: Path, raw_path: Any, materialized_path: bool) -> str:
+    root = manifest_path.parent
+    if (
+        not materialized_path
+        and isinstance(raw_path, str)
+        and "\\" not in raw_path
+        and not PureWindowsPath(raw_path).drive
+    ):
+        return root.as_posix()
+    return str(root)
+
+
 def _manifest_location(
     bundle: MultimodalBundleManifest, options: Mapping[str, Any], max_duration_ms: int,
-) -> tuple[Path, str, tuple[Path, ...]]:
+) -> tuple[str, str, tuple[Path, ...]]:
     """Resolve the path options to one manifest and validate it if materialized."""
-    sources: dict[str, tuple[Path, Path, bool]] = {}
+    sources: dict[str, tuple[Path, Path, bool, Any]] = {}
     mounts: tuple[Path, ...] = ()
-    default_root = Path("bundles") / _single_component(bundle.bundle_id, "bundle_id")
+    default_root = f"bundles/{_single_component(bundle.bundle_id, 'bundle_id')}"
     path_options = {
         key: options.get(key) for key in ("manifest_path", "readonly_view_dir", "bundle_root")
     }
@@ -128,12 +140,12 @@ def _manifest_location(
                     raise ValueError("readonly_view_dir must be a directory")
                 mounts = (absolute,)
             manifest_path = path / "manifest.json" if directory else path
-            sources[key] = (manifest_path, _workspace_dir(manifest_path), metadata is not None)
+            sources[key] = (manifest_path, _workspace_dir(manifest_path), metadata is not None, raw_path)
         except (OSError, TypeError, ValueError) as exc:
             raise StudioError("DF618", f"Invalid audio STT {key}: {exc}") from exc
 
-    key, (manifest_path, absolute_manifest, materialized_path) = next(iter(sources.items()))
-    for other_key, (_, other_manifest, other_materialized) in sources.items():
+    key, (manifest_path, absolute_manifest, materialized_path, raw_path) = next(iter(sources.items()))
+    for other_key, (_, other_manifest, other_materialized, _) in sources.items():
         if (other_manifest, other_materialized) != (absolute_manifest, materialized_path):
             raise StudioError("DF618", f"Conflicting audio STT bundle paths: {key} and {other_key}")
 
@@ -182,7 +194,7 @@ def _manifest_location(
         except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError, struct.error) as exc:
             raise StudioError("DF618", f"Invalid audio STT {key}: {exc}") from exc
 
-    return manifest_path.parent, manifest_name, mounts
+    return _format_bundle_root(manifest_path, raw_path, materialized_path), manifest_name, mounts
 
 
 class WhisperLoraRecipe:
@@ -301,7 +313,7 @@ class WhisperLoraRecipe:
             "bundle_id": bundle.bundle_id,
             "bundle_digest": bundle.bundle_digest,
             "bundle_files_digest": _manifest_files_digest(bundle),
-            "bundle_root": str(root),
+            "bundle_root": root,
             "manifest_name": manifest_name,
             "requirements": list(requirements),
             "allow_network": capabilities.allow_network,
@@ -335,7 +347,7 @@ class WhisperLoraRecipe:
                 (
                     "code",
                     (
-                        "import subprocess, sys\nfrom pathlib import Path\n"
+                        "import subprocess, sys\nfrom pathlib import Path, PureWindowsPath\n"
                         f"Path('whisper_lora.py').write_text({script!r}, encoding='utf-8')\n"
                         "subprocess.run([sys.executable, 'whisper_lora.py'], check=True)\n"
                     ),
@@ -405,7 +417,7 @@ import tempfile
 import unicodedata
 from contextlib import ExitStack, contextmanager
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PureWindowsPath, PureWindowsPath
 
 SAMPLE_RATE = 16_000
 

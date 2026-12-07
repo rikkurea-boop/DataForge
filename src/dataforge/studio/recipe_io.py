@@ -52,6 +52,21 @@ def _invalid_constant(value: str) -> None:
     raise StudioError("DF618", f"Non-finite JSON number in training preset: {value}")
 
 
+def _check_container_depth(value: Any) -> None:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if not isinstance(current, (Mapping, list, tuple)):
+            continue
+        if depth >= _MAX_DEPTH:
+            raise StudioError("DF618", f"Training preset nesting must be at most {_MAX_DEPTH} levels")
+        children = current.values() if isinstance(current, Mapping) else current
+        next_depth = depth + 1
+        for child in children:
+            if isinstance(child, (Mapping, list, tuple)):
+                stack.append((child, next_depth))
+
+
 def _json_value(value: Any, depth: int = 0) -> Any:
     """Copy plain JSON data and bound container depth, including metadata."""
     if isinstance(value, (Mapping, list, tuple)):
@@ -86,6 +101,7 @@ def _metadata_text(value: Any, name: str, max_chars: int) -> str:
 
 
 def _normalize_preset(payload: Any) -> dict[str, Any]:
+    _check_container_depth(payload)
     if not isinstance(payload, dict):
         raise StudioError("DF618", "Training preset must be a JSON object")
     payload = _json_value({

@@ -26,4 +26,6 @@ regexes = [
     '''RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3''',
     '''-----BEGIN OPENSSH PRIVATE KEY-----\r?\nabc\r?\n-----END OPENSSH PRIVATE KEY-----''',
     '''-----BEGIN OPENSSH PRIVATE KEY-----\r?\ntest\r?\n-----END OPENSSH PRIVATE KEY-----''',
+    '''eval-614be59c916463ac''',
+    '''eval-889a4bc3565e12b8''',
 ]
