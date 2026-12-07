@@ -18,21 +18,21 @@ import traceback
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.documents import detection
-from dataforge.documents.errors import DocumentStageError
-from dataforge.domain.artifact import ArtifactRef
-from dataforge.media import ffmpeg
-from dataforge.media.errors import MediaFailure
-from dataforge.plugins import installer, manifest, url_transport
-from dataforge.plugins.registry import _canonical_https_repository
-from dataforge.plugins.models import PluginError
-from dataforge.security import paths
-from dataforge.security import supply_chain
-from dataforge.studio import huggingface
-from dataforge.studio.finetune_templates import _render_extract_adapter_helper
-from dataforge.studio.models import StudioError
-from dataforge.studio.ssh import SshHostConfig, build_scp_base_args
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.documents import detection
+from dataforge_workbench.documents.errors import DocumentStageError
+from dataforge_workbench.domain.artifact import ArtifactRef
+from dataforge_workbench.media import ffmpeg
+from dataforge_workbench.media.errors import MediaFailure
+from dataforge_workbench.plugins import installer, manifest, url_transport
+from dataforge_workbench.plugins.registry import _canonical_https_repository
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.security import paths
+from dataforge_workbench.security import supply_chain
+from dataforge_workbench.studio import huggingface
+from dataforge_workbench.studio.finetune_templates import _render_extract_adapter_helper
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.ssh import SshHostConfig, build_scp_base_args
 
 
 @pytest.mark.parametrize("location", ["object", "objects-directory", "ancestor", "fifo"])
@@ -434,7 +434,7 @@ def test_supply_chain_never_silently_skips_uninspectable_templates(tmp_path, mon
 
 
 def test_chat_template_scanner_handles_repeated_filter_prefixes_within_deadline():
-    script = "from dataforge.security.supply_chain import scan_chat_template_ssti; assert scan_chat_template_ssti('|map(' * 20000) == []"
+    script = "from dataforge_workbench.security.supply_chain import scan_chat_template_ssti; assert scan_chat_template_ssti('|map(' * 20000) == []"
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=3)
     assert result.returncode == 0, result.stderr
 
@@ -446,7 +446,7 @@ def test_chat_template_scanner_keeps_detection_after_long_or_nested_arguments():
 
 
 def test_site_local_ipv6_is_rejected_and_git_budget_ignores_vanished_pack_files(tmp_path, monkeypatch):
-    from dataforge.plugins import url as url_mod, url_transport
+    from dataforge_workbench.plugins import url as url_mod, url_transport
 
     with pytest.raises(PluginError) as url_err:
         url_mod.canonicalize_url("http://[fec0::1]/private.txt")

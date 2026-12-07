@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.protocol import ProtocolFault, parse_request
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.protocol import ProtocolFault, parse_request
 
 
 def _parsed(method: str, payload: dict[str, object] | None = None):
@@ -57,7 +57,7 @@ def test_adapter_rejects_unknown_method_before_any_backend_work() -> None:
 
 
 def test_worker_tracking_uses_workspace_identity_and_job_id(tmp_path, monkeypatch):
-    import dataforge.desktop.adapter as module
+    import dataforge_workbench.desktop.adapter as module
     started = []
     class Worker:
         def __init__(self, **kwargs):

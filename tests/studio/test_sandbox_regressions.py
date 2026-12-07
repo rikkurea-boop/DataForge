@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.security import sandbox
-from dataforge.security.sandbox import SandboxPolicy, apply_linux_landlock, prepare_sandboxed_command
-from dataforge.studio.local import run_local_script
+from dataforge_workbench.security import sandbox
+from dataforge_workbench.security.sandbox import SandboxPolicy, apply_linux_landlock, prepare_sandboxed_command
+from dataforge_workbench.studio.local import run_local_script
 
 
 class RecordingLibc:

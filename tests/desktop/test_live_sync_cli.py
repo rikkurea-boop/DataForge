@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.cli.live_client import (
+from dataforge_workbench.cli.live_client import (
     LIVE_PROTOCOL,
     LiveClient,
     LiveSyncError,
     discover_live_endpoint,
     notify_live_best_effort,
 )
-from dataforge.cli.main import main as cli_main
-from dataforge.desktop import protocol
+from dataforge_workbench.cli.main import main as cli_main
+from dataforge_workbench.desktop import protocol
 
 
 class _MockLiveServer:
@@ -553,7 +553,7 @@ def test_python_live_rpc_and_batch_workspace_and_exit_code(
 
 @pytest.mark.parametrize("kind", ["job", "run", "plugin_install"])
 def test_wait_deadline_bounds_blocking_rpc(kind, monkeypatch):
-    from dataforge.cli import live_client
+    from dataforge_workbench.cli import live_client
 
     clock = [10.0]
     timeouts = []
@@ -592,7 +592,7 @@ def test_wait_deadline_bounds_blocking_rpc(kind, monkeypatch):
 
 
 def test_wait_request_deadline_includes_partial_replies(monkeypatch):
-    from dataforge.cli import live_client
+    from dataforge_workbench.cli import live_client
 
     clock = [0.0]
     timeouts = []
@@ -625,7 +625,7 @@ def test_wait_request_deadline_includes_partial_replies(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["job", "run", "plugin_install"])
 def test_wait_reads_fragmented_terminal_rpc_reply(kind, monkeypatch):
-    from dataforge.cli import live_client
+    from dataforge_workbench.cli import live_client
 
     item = {"job": {"state": "COMPLETE"}, "run": {"run_id": "target", "status": "completed"}, "plugin_install": {"state": "READY"}}[kind]
     result = {"runs": [item]} if kind == "run" else item

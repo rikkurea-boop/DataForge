@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import dataforge.media.ffmpeg as ffmpeg_module
-from dataforge.desktop.capabilities import CapabilityRegistry
-from dataforge.diagnostics.media import media_doctor
-from dataforge.media.ffmpeg import FFmpegConfig, FFmpegRuntime
+import dataforge_workbench.media.ffmpeg as ffmpeg_module
+from dataforge_workbench.desktop.capabilities import CapabilityRegistry
+from dataforge_workbench.diagnostics.media import media_doctor
+from dataforge_workbench.media.ffmpeg import FFmpegConfig, FFmpegRuntime
 
 
 def _environment(registry: CapabilityRegistry, capability: str, packages: dict[str, str]) -> Path:
@@ -30,7 +30,7 @@ def _environment(registry: CapabilityRegistry, capability: str, packages: dict[s
 
 def test_capability_registry_routes_builtin_and_optional_formats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     registry = CapabilityRegistry(tmp_path)
-    monkeypatch.setattr("dataforge.desktop.capabilities._ffmpeg_runtime", lambda: SimpleNamespace(fingerprint="ffmpeg:test"))
+    monkeypatch.setattr("dataforge_workbench.desktop.capabilities._ffmpeg_runtime", lambda: SimpleNamespace(fingerprint="ffmpeg:test"))
 
     assert registry.profiles(".txt") == [{"id": "text", "available": True, "reason": None}]
     assert registry.profiles(".srt") == [{"id": "subtitle", "available": True, "reason": None}]
@@ -85,7 +85,7 @@ def test_capability_registry_rejects_faster_whisper_with_incompatible_pyav(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     registry = CapabilityRegistry(tmp_path)
-    monkeypatch.setattr("dataforge.desktop.capabilities._ffmpeg_runtime", lambda: None)
+    monkeypatch.setattr("dataforge_workbench.desktop.capabilities._ffmpeg_runtime", lambda: None)
     _environment(
         registry,
         "asr",

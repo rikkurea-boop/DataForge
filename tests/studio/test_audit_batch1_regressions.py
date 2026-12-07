@@ -6,20 +6,20 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.domain.artifact import Artifact, ArtifactRef
-from dataforge.plugins.models import PluginError
-from dataforge.plugins.protocol import validate_secret_handles
-from dataforge.security.secrets import secure_wipe_file
-from dataforge.state import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.domain.artifact import Artifact, ArtifactRef
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.plugins.protocol import validate_secret_handles
+from dataforge_workbench.security.secrets import secure_wipe_file
+from dataforge_workbench.state import (
     RegistrationBinding,
     ReviewRegistrationConflict,
     ReviewRepository,
     SQLiteStateRepository,
 )
-from dataforge.studio import service as studio_service_mod
-from dataforge.studio.models import ColabConfig, SshHostConfig
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio import service as studio_service_mod
+from dataforge_workbench.studio.models import ColabConfig, SshHostConfig
+from dataforge_workbench.studio.service import StudioService
 
 
 def test_transaction_rolls_back_on_keyboard_interrupt(tmp_path: Path) -> None:

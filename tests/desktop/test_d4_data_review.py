@@ -9,17 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.artifacts.record_ndjson import RecordNDJSONWriter, iter_record_ndjson
-from dataforge.cli.single_node import init_workspace
-from dataforge.datasets import (
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.artifacts.record_ndjson import RecordNDJSONWriter, iter_record_ndjson
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.datasets import (
     DatasetExportStage,
     DatasetSplitConfig,
     DatasetSplitStage,
     DeterministicQAStage,
     TrainingCandidateStage,
 )
-from dataforge.datasets.m11 import (
+from dataforge_workbench.datasets.m11 import (
     InstructionDatasetStage,
     M11CandidateInput,
     M11DatasetExportStage,
@@ -28,14 +28,14 @@ from dataforge.datasets.m11 import (
     M11ExportInput,
     M11SplitInput,
 )
-from dataforge.desktop.data_pages import DatasetReviewService, DesktopDataError
-from dataforge.domain.artifact import Artifact, ArtifactRef
-from dataforge.domain.record import Record
-from dataforge.media.models import RecordArtifact
-from dataforge.multiworker.service import MultiworkerService
-from dataforge.reviews import ReviewSelectionInput, ReviewSelectionStage
-from dataforge.reviews.coordinator import ReviewCoordinator
-from dataforge.state import SQLiteSourceStateRepository, SQLiteStateRepository
+from dataforge_workbench.desktop.data_pages import DatasetReviewService, DesktopDataError
+from dataforge_workbench.domain.artifact import Artifact, ArtifactRef
+from dataforge_workbench.domain.record import Record
+from dataforge_workbench.media.models import RecordArtifact
+from dataforge_workbench.multiworker.service import MultiworkerService
+from dataforge_workbench.reviews import ReviewSelectionInput, ReviewSelectionStage
+from dataforge_workbench.reviews.coordinator import ReviewCoordinator
+from dataforge_workbench.state import SQLiteSourceStateRepository, SQLiteStateRepository
 
 
 def _workspace(tmp_path: Path) -> tuple[Path, LocalArtifactStore]:
@@ -383,7 +383,7 @@ def test_dataset_rename_persists_without_changing_identity_history_or_exports(tm
     assert sorted(path.name for path in (workspace / "artifacts").rglob("*") if path.is_file()) == artifact_ids_before
     assert _service(workspace).dataset_list(limit="20", cursor="")["datasets"][0]["display_name"] == "Owner dataset"
 
-    from dataforge.desktop.operations import DesktopOperationsService
+    from dataforge_workbench.desktop.operations import DesktopOperationsService
 
     operations = DesktopOperationsService(workspace)
     search = operations.search(
@@ -417,7 +417,7 @@ def test_dataset_rename_rejects_blank_or_path_and_secret_like_names(tmp_path: Pa
 def test_dataset_display_name_migration_is_additive_and_preserves_existing_artifacts(tmp_path: Path) -> None:
     old_migrations = tmp_path / "old-migrations"
     old_migrations.mkdir()
-    source_migrations = Path(__file__).parents[2] / "src" / "dataforge" / "state" / "migrations"
+    source_migrations = Path(__file__).parents[2] / "src" / "dataforge_workbench" / "state" / "migrations"
     for migration in sorted(source_migrations.glob("000[1-5]_*.sql")):
         shutil.copyfile(migration, old_migrations / migration.name)
     workspace = tmp_path / "historical-workspace"
@@ -724,8 +724,8 @@ def test_review_queue_detail_accept_reject_edit_and_reopen_reconstructs_canonica
 
 
 def test_protocol_cursor_and_review_state_are_bounded() -> None:
-    from dataforge.desktop.errors import ProtocolFault
-    from dataforge.desktop.protocol import parse_request
+    from dataforge_workbench.desktop.errors import ProtocolFault
+    from dataforge_workbench.desktop.protocol import parse_request
 
     base = {
         "protocol": "dataforge.desktop.v1",
@@ -752,11 +752,11 @@ def test_protocol_cursor_and_review_state_are_bounded() -> None:
 
 @pytest.mark.parametrize("m11", [False, True])
 def test_dataset_verification_cache_reused_across_requests_and_invalidated_by_artifacts(tmp_path, monkeypatch, m11):
-    import dataforge.desktop.data_pages as pages
+    import dataforge_workbench.desktop.data_pages as pages
 
     workspace, store = _workspace(tmp_path)
     if m11:
-        from dataforge.studio.pairs import import_sft_pairs_file
+        from dataforge_workbench.studio.pairs import import_sft_pairs_file
         source = tmp_path / "sft.jsonl"
         source.write_text(json.dumps({"input": "Question", "output": "Answer"}) + "\n")
         manifest_id = import_sft_pairs_file(workspace, source)["manifest_artifact_id"]
@@ -794,7 +794,7 @@ def test_dataset_verification_cache_reused_across_requests_and_invalidated_by_ar
 
 
 def test_dataset_pages_reuse_bounded_byte_offset_cache_across_service_instances(tmp_path, monkeypatch):
-    import dataforge.desktop.data_pages as module
+    import dataforge_workbench.desktop.data_pages as module
     ws, store = _workspace(tmp_path)
     *_, exported = _dataset_fixture(ws, store, [f"Dataset sentence number {i} has enough words for validation." for i in range(30)])
     manifest = exported[-1].artifact.artifact_id
@@ -817,7 +817,7 @@ def test_dataset_pages_reuse_bounded_byte_offset_cache_across_service_instances(
 
 
 def test_manifest_hash_and_parse_share_one_read_without_skipping_integrity_check(tmp_path, monkeypatch):
-    import dataforge.desktop.data_pages as pages
+    import dataforge_workbench.desktop.data_pages as pages
 
     workspace, store = _workspace(tmp_path)
     *_, exported = _dataset_fixture(workspace, store, ["A dataset sentence with enough words for validation."])

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataforge.plugins.sdk import serve
+from dataforge_workbench.plugins.sdk import serve
 
 
 def process(operation: str, payload: dict[str, object]) -> dict[str, object]:

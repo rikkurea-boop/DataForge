@@ -9,18 +9,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.studio.colab import (
+from dataforge_workbench.studio.colab import (
     ColabApiClient,
     _redact_colab_output,
     build_colab_fallback_candidates,
     redact_colab_sensitive_text,
 )
-from dataforge.studio.compute import ColabComputeBackend, ComputeLaunchRequest
-from dataforge.studio.finetune import FinetuneJobConfig, render_unsloth_training_script
-from dataforge.studio.finetune_mlx import mlx_objective_support, prepare_mlx_preference_dataset
-from dataforge.studio.local import StudioRunCancelled
-from dataforge.studio.models import ColabConfig, ColabFallbackState, StudioError
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.compute import ColabComputeBackend, ComputeLaunchRequest
+from dataforge_workbench.studio.finetune import FinetuneJobConfig, render_unsloth_training_script
+from dataforge_workbench.studio.finetune_mlx import mlx_objective_support, prepare_mlx_preference_dataset
+from dataforge_workbench.studio.local import StudioRunCancelled
+from dataforge_workbench.studio.models import ColabConfig, ColabFallbackState, StudioError
+from dataforge_workbench.studio.service import StudioService
 
 
 _SECRETS = (

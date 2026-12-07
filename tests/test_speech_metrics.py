@@ -3,19 +3,19 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.studio import speech_metrics
-from dataforge.studio.eval_lab import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.studio import speech_metrics
+from dataforge_workbench.studio.eval_lab import (
     EvalRubricRule,
     EvalSampleScore,
     EvalSuiteRequest,
     EvalSuiteResult,
     grade_rubric_suite,
 )
-from dataforge.studio.models import StudioError
-from dataforge.studio.service import StudioService
-from dataforge.studio.service_eval import MAX_IPC_RESULT_BYTES, _fit_result
-from dataforge.studio.speech_metrics import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.service_eval import MAX_IPC_RESULT_BYTES, _fit_result
+from dataforge_workbench.studio.speech_metrics import (
     compute_corpus_speech_metrics,
     compute_sample_cer,
     compute_sample_wer,

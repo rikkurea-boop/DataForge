@@ -16,17 +16,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.plugins.installer import _extract_archive
-from dataforge.plugins.models import PluginError
-from dataforge.security import sandbox
-from dataforge.security.paths import contained_destination, external_relative_path
-from dataforge.security.supply_chain import ModelSecurityPolicy, scan_model_artifact
-from dataforge.studio import local, pairs, weights
-from dataforge.studio.colab import ColabApiClient, ColabStreamingUnavailableError
-from dataforge.studio.compute import ColabComputeBackend, ComputeLaunchRequest
-from dataforge.studio.huggingface import _validate_rfilename
-from dataforge.studio.models import ColabConfig, StudioError
-from dataforge.studio.service import StudioService
+from dataforge_workbench.plugins.installer import _extract_archive
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.security import sandbox
+from dataforge_workbench.security.paths import contained_destination, external_relative_path
+from dataforge_workbench.security.supply_chain import ModelSecurityPolicy, scan_model_artifact
+from dataforge_workbench.studio import local, pairs, weights
+from dataforge_workbench.studio.colab import ColabApiClient, ColabStreamingUnavailableError
+from dataforge_workbench.studio.compute import ColabComputeBackend, ComputeLaunchRequest
+from dataforge_workbench.studio.huggingface import _validate_rfilename
+from dataforge_workbench.studio.models import ColabConfig, StudioError
+from dataforge_workbench.studio.service import StudioService
 
 
 UNSAFE_NAMES = ("C:/escape", "C:escape", "/escape", "\\escape", "\\\\server\\share\\escape",
@@ -68,7 +68,7 @@ def test_destination_containment_checks_native_symlink_resolution(tmp_path):
 
 
 def test_adapter_zip_extraction_uses_native_containment(tmp_path, monkeypatch):
-    import dataforge.studio.service as service_module
+    import dataforge_workbench.studio.service as service_module
     service = StudioService(tmp_path)
     source = tmp_path / "model.zip"
     with zipfile.ZipFile(source, "w") as out:
@@ -288,7 +288,7 @@ def test_pair_dataset_import_writes_a_single_batch(tmp_path, monkeypatch):
 
 
 def test_path_upload_is_chunked_without_read_bytes(tmp_path, monkeypatch):
-    import dataforge.studio.colab as colab
+    import dataforge_workbench.studio.colab as colab
     monkeypatch.setattr(colab, "_JUPYTER_UPLOAD_CHUNK_BYTES", 8)
     source = tmp_path / "train.jsonl"
     source.write_bytes(b"abcdefghijklmnopqrst")

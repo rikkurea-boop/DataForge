@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.studio.bundles import (
+from dataforge_workbench.studio.bundles import (
     BUNDLE_SCHEMA_VERSION,
     MultimodalBundleManifest,
     MultimodalBundleStore,
@@ -22,18 +22,18 @@ from dataforge.studio.bundles import (
     _compute_bundle_digest,
     cleanup_readonly_view,
 )
-from dataforge.studio.models import StudioError
-from dataforge.studio.recipes import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.recipes import (
     RecipeCapabilities,
     TrainingRecipe,
     verify_output_manifest,
 )
-from dataforge.studio.recipes_whisper import (
+from dataforge_workbench.studio.recipes_whisper import (
     WhisperLoraRecipe,
     _format_bundle_root,
     verify_whisper_output_manifest,
 )
-from dataforge.studio.training_config import ProTrainingConfig
+from dataforge_workbench.studio.training_config import ProTrainingConfig
 
 _OPTIONS = {"base_model": "openai/whisper-tiny", "output_name": "whisper-test"}
 _REVISION = "0123456789abcdef0123456789abcdef01234567"

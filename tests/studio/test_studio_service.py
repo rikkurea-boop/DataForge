@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.protocol import parse_request
-from dataforge.studio.colab import ColabApiClient
-from dataforge.studio.models import StudioError
-from dataforge.studio.service import StudioService
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.protocol import parse_request
+from dataforge_workbench.studio.colab import ColabApiClient
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.service import StudioService
 
 
 def _fake_colab_client_factory(token: str) -> ColabApiClient:
@@ -198,8 +198,8 @@ def test_studio_service_live_colab_api_mock_flow(tmp_path: Path) -> None:
 
 
 def test_studio_cli_subcommands(tmp_path: Path, capsys) -> None:
-    from dataforge.cli.main import main as cli_main
-    from dataforge.cli.single_node import init_workspace
+    from dataforge_workbench.cli.main import main as cli_main
+    from dataforge_workbench.cli.single_node import init_workspace
 
     ws = tmp_path / "cli-ws"
     ws.mkdir()
@@ -329,7 +329,7 @@ def test_notebook_fallback_does_not_refresh_expired_token_offline(tmp_path: Path
     svc.token_store.path.write_text(json.dumps(raw), encoding="utf-8")
 
     monkeypatch.setattr(
-        "dataforge.studio.colab.refresh_oauth_token",
+        "dataforge_workbench.studio.colab.refresh_oauth_token",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("must not hit network in notebook_fallback")),
     )
     ft = svc.finetune_launch(
@@ -432,7 +432,7 @@ def test_gpu_fallback_opt_in_and_adapter_compare_flow(tmp_path: Path) -> None:
 
     import pytest
 
-    from dataforge.studio.models import StudioError
+    from dataforge_workbench.studio.models import StudioError
 
     ws = tmp_path / "fb-ws"
     ws.mkdir()
@@ -576,7 +576,7 @@ def test_adapter_compare_persists_sanitized_failed_run_record(tmp_path: Path) ->
 
     import pytest
 
-    from dataforge.studio.models import StudioError
+    from dataforge_workbench.studio.models import StudioError
 
     ws = tmp_path / "fail-eval-ws"
     ws.mkdir()
@@ -1155,7 +1155,7 @@ def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -
         return ColabApiClient(token, transport=transport, ws_executor=ws_exec)
 
     svc = StudioService(ws, colab_client_factory=factory)
-    from dataforge.studio.models import SteeringVectorArtifact, StudioRunRecord
+    from dataforge_workbench.studio.models import SteeringVectorArtifact, StudioRunRecord
 
     ft_run = StudioRunRecord(
         run_id="ft-stage2",
@@ -1201,7 +1201,7 @@ def test_stage2_model_export_batch_eval_telemetry_and_protocol(tmp_path: Path) -
     assert "ollama create qwen-vi" in nb_exp["local_run_hint"]
 
     # 2. Live Colab API model export (normal + >512 MiB chunked streaming + SHA-256 + >4 GiB guidance)
-    from dataforge.studio.finetune import render_model_export_script
+    from dataforge_workbench.studio.finetune import render_model_export_script
 
     export_script_src = render_model_export_script(
         base_model="unsloth/Qwen3-0.6B-unsloth-bnb-4bit",
@@ -1381,8 +1381,8 @@ def test_studio_service_local_compute_and_streaming_surgery_dispatch(tmp_path: P
     import uuid
     import zipfile
 
-    from dataforge.desktop.errors import ProtocolFault
-    from dataforge.studio.weights import _float_to_bf16_u16
+    from dataforge_workbench.desktop.errors import ProtocolFault
+    from dataforge_workbench.studio.weights import _float_to_bf16_u16
 
     ws = tmp_path / "ws_local"
     init_workspace(ws)
@@ -1611,8 +1611,8 @@ def test_studio_service_local_compute_and_streaming_surgery_dispatch(tmp_path: P
 def test_colab_scratchpad_warm_reuse_idle_disconnect_and_notebook_export(tmp_path: Path) -> None:
     from datetime import UTC, datetime, timedelta
 
-    from dataforge.studio.colab import ColabTokenStore
-    from dataforge.studio.models import ColabConfig
+    from dataforge_workbench.studio.colab import ColabTokenStore
+    from dataforge_workbench.studio.models import ColabConfig
 
     with pytest.raises(StudioError) as exc_bool:
         ColabConfig(idle_timeout_minutes=True)  # type: ignore[arg-type]
@@ -1823,7 +1823,7 @@ def test_export_colab_notebook_rejects_invalid_hyperparams(tmp_path: Path) -> No
 def test_model_export_rejects_local_gguf_on_non_cuda_profile_fast(tmp_path: Path) -> None:
     import zipfile
 
-    from dataforge.studio.models import StudioRunRecord
+    from dataforge_workbench.studio.models import StudioRunRecord
 
     ws = tmp_path / "ws_local_gguf_reject"
     ws.mkdir()
@@ -2009,7 +2009,7 @@ def test_local_mlx_configure_finetune_compare_export_and_cancel(tmp_path: Path) 
         cancel_ev = kwargs["cancel_event"]
         assert cancel_ev.wait(timeout=3.0)
         cancelled_inside.set()
-        from dataforge.studio.local import StudioRunCancelled
+        from dataforge_workbench.studio.local import StudioRunCancelled
 
         raise StudioRunCancelled("Cancelled by test")
 
@@ -2057,7 +2057,7 @@ def test_load_vector_rejects_symlinks(tmp_path, target_location):
 
 
 def test_load_vector_accepts_regular_saved_vector(tmp_path):
-    from dataforge.studio.models import SteeringVectorArtifact
+    from dataforge_workbench.studio.models import SteeringVectorArtifact
 
     service = StudioService(tmp_path)
     vector = SteeringVectorArtifact.from_dict({"vector_id": "safe-vector", "trait": "concise", "base_model": "test/model"})
@@ -2079,7 +2079,7 @@ def test_load_vector_rejects_symlinked_vector_directory(tmp_path):
 
 @pytest.mark.parametrize("async_mode", [False, True])
 def test_finetune_persists_bounded_progress_and_preserves_completion(tmp_path, async_mode):
-    from dataforge.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
+    from dataforge_workbench.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
 
     result_event = {"stage": "training_completed", "train_loss": 0.25, "adapter_zip_path": "adapter.zip"}
     history = [result_event] + [{"stage": "train_step", "step": i, "loss": 1.5} for i in range(1000)]
@@ -2106,8 +2106,8 @@ def test_finetune_persists_bounded_progress_and_preserves_completion(tmp_path, a
 
 
 def test_cancel_run_bounds_legacy_progress_without_losing_result_events(tmp_path):
-    from dataforge.studio.models import StudioRunRecord, utc_now_iso
-    from dataforge.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
+    from dataforge_workbench.studio.models import StudioRunRecord, utc_now_iso
+    from dataforge_workbench.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
 
     service = StudioService(tmp_path)
     result = {"stage": "model_exported", "artifact_path": "model.gguf"}
@@ -2125,7 +2125,7 @@ def test_cancel_run_bounds_legacy_progress_without_losing_result_events(tmp_path
 
 
 def test_runs_list_strips_step_history_to_fit_sidecar_frame_without_mutating_runs(tmp_path):
-    from dataforge.studio.models import StudioRunRecord, utc_now_iso
+    from dataforge_workbench.studio.models import StudioRunRecord, utc_now_iso
 
     service = StudioService(tmp_path)
     now = utc_now_iso()

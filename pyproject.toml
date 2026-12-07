@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dataforge"
-version = "0.6.0"
+name = "dataforge-workbench"
+version = "0.6.1"
 description = "Local-first training data workbench, Local (Apple Silicon MPS / CUDA) & Google Colab GPU LoRA + LISA + Steering Studio, and O(1)-RAM Streaming Weight Surgery"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -41,13 +41,15 @@ Releases = "https://github.com/rikkurea-boop/DataForge/releases"
 Changelog = "https://github.com/rikkurea-boop/DataForge/blob/main/CHANGELOG.md"
 
 [project.scripts]
-dataforge = "dataforge.cli:main"
+dataforge = "dataforge_workbench.cli:main"
+dforge = "dataforge_workbench.cli:main"
+dataforge-workbench = "dataforge_workbench.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-dataforge = ["state/migrations/*.sql", "studio/migrations/*.sql", "plugins/builtin/*/*.toml"]
+dataforge_workbench = ["state/migrations/*.sql", "studio/migrations/*.sql", "plugins/builtin/*/*.toml"]
 
 [project.optional-dependencies]
 docling = ["docling"]

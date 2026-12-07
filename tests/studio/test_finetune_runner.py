@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio.finetune import (
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     default_local_run_hint,
     is_seq2seq_translation_model,
@@ -19,7 +19,7 @@ from dataforge.studio.finetune import (
     write_model_export_notebook,
     write_unsloth_notebook,
 )
-from dataforge.studio.models import StudioError
+from dataforge_workbench.studio.models import StudioError
 
 
 def test_unsloth_script_parses_cleanly_and_excludes_agpl(tmp_path: Path) -> None:
@@ -284,7 +284,7 @@ def test_telemetry_callback_batch_compare_and_model_export_scripts(tmp_path: Pat
 
 
 def test_telemetry_callback_includes_hardware_and_progress_fields(tmp_path: Path) -> None:
-    from dataforge.studio.finetune import _render_train_telemetry_callback
+    from dataforge_workbench.studio.finetune import _render_train_telemetry_callback
 
     helper = _render_train_telemetry_callback()
     ast.parse(helper)

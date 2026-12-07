@@ -9,10 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.plugins import host as host_module
-from dataforge.plugins.host import PluginHost
-from dataforge.plugins.models import PluginError
-from dataforge.security.sandbox import SandboxedLaunch, build_macos_seatbelt_profile
+from dataforge_workbench.plugins import host as host_module
+from dataforge_workbench.plugins.host import PluginHost
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.security.sandbox import SandboxedLaunch, build_macos_seatbelt_profile
 
 
 @pytest.mark.parametrize("permissions", [(), ("network",)])
@@ -98,7 +98,7 @@ def test_plugin_spawn_fails_closed_when_containment_is_unavailable(tmp_path, mon
 
 
 def test_community_plugin_refuses_windows_environment_only_isolation(tmp_path, monkeypatch):
-    from dataforge.security import sandbox
+    from dataforge_workbench.security import sandbox
     monkeypatch.setattr(sandbox.sys, "platform", "win32")
     monkeypatch.setenv("DATAFORGE_SANDBOX_MODE", "off")
     monkeypatch.setattr(host_module.subprocess, "Popen", lambda *a, **kw: pytest.fail("uncontained plugin must never launch"))

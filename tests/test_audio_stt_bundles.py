@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio import bundles
-from dataforge.studio.bundles import (
+from dataforge_workbench.studio import bundles
+from dataforge_workbench.studio.bundles import (
     DEFAULT_WHISPER_MAX_DURATION_MS,
     AudioSttTrainingSample,
     MultimodalBundleManifest,
@@ -23,7 +23,7 @@ from dataforge.studio.bundles import (
     summarize_audio_stt_training_splits,
     validate_audio_stt_training_manifest,
 )
-from dataforge.studio.models import StudioError
+from dataforge_workbench.studio.models import StudioError
 
 
 def _wav(*, frames: int = 4_000, rate: int = 16_000, value: int = 0) -> bytes:

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.plugins.registry import PluginRegistry, _tree_sha256
+from dataforge_workbench.plugins.registry import PluginRegistry, _tree_sha256
 
-PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge" / "plugins" / "builtin"
+PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge_workbench" / "plugins" / "builtin"
 
 
 def _register_fixture(registry: PluginRegistry, tmp_path: Path, plugin_id: str) -> str:
@@ -190,7 +190,7 @@ def test_remove_plugin_deletes_only_managed_runtime_and_environment(tmp_path: Pa
 
 def test_builtin_plugin_cannot_be_removed(tmp_path: Path) -> None:
     registry = PluginRegistry(storage_root=tmp_path, manifest_roots=[PLUGIN_ROOT])
-    from dataforge.plugins.models import PluginError
+    from dataforge_workbench.plugins.models import PluginError
 
     with pytest.raises(PluginError) as error:
         registry.remove_plugin("dataforge-plugin-direct-url")

@@ -1,0 +1,1325 @@
+{
+  "method_count": 92,
+  "methods": [
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "capability.path.set",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "key",
+        "path"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "dataset.get",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "manifest_artifact_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "dataset.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "cursor",
+        "limit",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "dataset.page",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "cursor",
+        "limit",
+        "manifest_artifact_id",
+        "split",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "dataset.rename",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "display_name",
+        "manifest_artifact_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "dataset.search_names",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "cursor",
+        "limit",
+        "query",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "diagnostics.doctor",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "diagnostics.fix_safe",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "confirmation",
+        "expected_count",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "control",
+      "method": "diagnostics.status",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "diagnostics.verify",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "identifier",
+        "kind",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "export.prepare",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "manifest_artifact_id",
+        "manifest_content_hash",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "export.run",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "destination_root",
+        "manifest_artifact_id",
+        "manifest_content_hash",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "control",
+      "method": "health.ping",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "control",
+      "method": "job.cancel",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "job_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "control",
+      "method": "job.list_recent",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "job.resume",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "job_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "job.retry",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "job_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "control",
+      "method": "job.status",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "job_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "job.submit",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "materialization_id",
+        "profile",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.capability.install",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "capability",
+        "confirmation",
+        "network_consent"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.developer_mode.set",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "confirmation",
+        "enabled"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "plugin.install.status",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "install_id"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.invoke",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "payload",
+        "plugin_id"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "plugin.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.remove",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "confirmation",
+        "plugin_id"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "plugin.repository.inspect",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "repository_url"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.repository.install",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "confirmation",
+        "manifest_sha256",
+        "repository_url",
+        "revision",
+        "tree_sha256"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.set_enabled",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "enabled",
+        "plugin_id"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "plugin.trust_revision",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "confirmation",
+        "plugin_id",
+        "repository_url",
+        "revision"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "profile.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "suffix"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "review.accept",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "expected_version",
+        "review_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "review.edit",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "expected_version",
+        "input",
+        "review_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "review.get",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "review_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "review.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "cursor",
+        "limit",
+        "state",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "review.reject",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "expected_version",
+        "reason_code",
+        "review_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "search.query",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "cursor",
+        "limit",
+        "manifest_artifact_id",
+        "manifest_content_hash",
+        "query",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "secrets.delete",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "slot",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "secrets.set",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "slot",
+        "value",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "secrets.status",
+      "mutates": false,
+      "optional_keys": [
+        "slot"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": true,
+      "lane": "control",
+      "method": "shutdown",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "source.ingest_file",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "source",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "source.url.ingest",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "url",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "source.url.inspect",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "url",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.adapter.compare",
+      "mutates": false,
+      "optional_keys": [
+        "prompts"
+      ],
+      "required_keys": [
+        "execution_mode",
+        "prompt",
+        "run_id",
+        "runtime_spec",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.bundles.build",
+      "mutates": true,
+      "optional_keys": [
+        "shard_size"
+      ],
+      "required_keys": [
+        "modality",
+        "samples",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.bundles.get",
+      "mutates": false,
+      "optional_keys": [
+        "verify"
+      ],
+      "required_keys": [
+        "bundle_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.bundles.list",
+      "mutates": false,
+      "optional_keys": [
+        "limit",
+        "modality"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.bundles.register_asset",
+      "mutates": true,
+      "optional_keys": [
+        "metadata",
+        "parent_digest",
+        "rights",
+        "transform_fingerprint"
+      ],
+      "required_keys": [
+        "media_type",
+        "source_path",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.colab.configure",
+      "mutates": true,
+      "optional_keys": [
+        "allow_gpu_fallback",
+        "client_id",
+        "colab_gpu_fallback_order",
+        "default_spec",
+        "execution_mode",
+        "idle_timeout_minutes",
+        "local_device",
+        "local_python"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.colab.disconnect",
+      "mutates": true,
+      "optional_keys": [
+        "suppress_errors"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.colab.exec_cell",
+      "mutates": true,
+      "optional_keys": [
+        "execution_mode",
+        "reset_runtime",
+        "runtime_spec",
+        "timeout_s"
+      ],
+      "required_keys": [
+        "code",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.colab.login",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "client_id",
+        "client_id_file",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.colab.specs",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.colab.status",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.dataset.import_pairs",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "display_name",
+        "source",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.estimate_vram",
+      "mutates": false,
+      "optional_keys": [
+        "available_vram_gb",
+        "batch_size",
+        "gradient_checkpointing",
+        "known_model_params_b",
+        "lora_r",
+        "max_pixels",
+        "max_seq_length",
+        "pro_config",
+        "quantization_mode",
+        "target_family"
+      ],
+      "required_keys": [
+        "base_model"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.eval.diff_runs",
+      "mutates": false,
+      "optional_keys": [
+        "metrics"
+      ],
+      "required_keys": [
+        "run_ids",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.eval.results.list",
+      "mutates": false,
+      "optional_keys": [
+        "limit",
+        "run_id"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.eval.run_rubric",
+      "mutates": true,
+      "optional_keys": [
+        "adapter_path",
+        "execution_mode",
+        "run_id",
+        "runtime_spec",
+        "samples",
+        "suite_name"
+      ],
+      "required_keys": [
+        "rubric",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.export_training_preset",
+      "mutates": false,
+      "optional_keys": [
+        "hyperparameters",
+        "name",
+        "notes",
+        "pro_config",
+        "target_family"
+      ],
+      "required_keys": [],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.finetune.launch",
+      "mutates": true,
+      "optional_keys": [
+        "beta",
+        "colab_gpu_fallback_order",
+        "lisa_layers",
+        "pair_trait_filter",
+        "preference_source",
+        "pro_config",
+        "resume_from_checkpoint",
+        "training_objective"
+      ],
+      "required_keys": [
+        "base_model",
+        "epochs",
+        "execution_mode",
+        "learning_rate",
+        "lora_r",
+        "manifest_artifact_id",
+        "runtime_spec",
+        "vaccine_vector_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.hf.auth",
+      "mutates": true,
+      "optional_keys": [
+        "token"
+      ],
+      "required_keys": [
+        "action",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.hf.pull",
+      "mutates": true,
+      "optional_keys": [
+        "files",
+        "kind"
+      ],
+      "required_keys": [
+        "repo_id",
+        "revision",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.hf.push",
+      "mutates": true,
+      "optional_keys": [
+        "branch",
+        "commit_message",
+        "license",
+        "private",
+        "run_id",
+        "source_path",
+        "vector_id"
+      ],
+      "required_keys": [
+        "artifact_kind",
+        "confirmation",
+        "repo_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.hf.search",
+      "mutates": false,
+      "optional_keys": [
+        "kind",
+        "limit",
+        "safetensors_only"
+      ],
+      "required_keys": [
+        "query",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.hf.status",
+      "mutates": false,
+      "optional_keys": [
+        "verify"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.import_training_preset",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "preset_json"
+      ],
+      "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.local.probe",
+      "mutates": false,
+      "optional_keys": [
+        "python_executable"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.model.export",
+      "mutates": true,
+      "optional_keys": [
+        "output_name",
+        "run_id",
+        "vector_id"
+      ],
+      "required_keys": [
+        "alpha",
+        "bake_mode",
+        "execution_mode",
+        "export_format",
+        "runtime_spec",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.notebook.export",
+      "mutates": true,
+      "optional_keys": [
+        "beta",
+        "colab_gpu_fallback_order",
+        "epochs",
+        "learning_rate",
+        "lisa_layers",
+        "lora_r",
+        "manifest_artifact_id",
+        "pair_trait_filter",
+        "preference_source",
+        "pro_config",
+        "resume_from_checkpoint",
+        "runtime_spec",
+        "scratchpad_code",
+        "training_objective",
+        "vaccine_vector_id"
+      ],
+      "required_keys": [
+        "base_model",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.overview",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.pairs.add",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "negative_response",
+        "positive_response",
+        "prompt",
+        "trait",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.pairs.delete",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "pair_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.pairs.export_preference",
+      "mutates": true,
+      "optional_keys": [
+        "output_name",
+        "trait"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.pairs.from_dataset",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "manifest_artifact_id",
+        "trait",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.pairs.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "trait",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.recipes.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.runs.cancel",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "run_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.runs.list",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.ssh.configure",
+      "mutates": true,
+      "optional_keys": [
+        "connect_timeout_s",
+        "host_id",
+        "host_key_policy",
+        "hostname",
+        "known_hosts_path",
+        "port",
+        "remote_python",
+        "remote_work_dir",
+        "set_as_default_mode",
+        "username"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.ssh.probe",
+      "mutates": false,
+      "optional_keys": [
+        "host_id"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.steering.compare",
+      "mutates": false,
+      "optional_keys": [
+        "prompts"
+      ],
+      "required_keys": [
+        "alpha",
+        "bake_mode",
+        "execution_mode",
+        "prompt",
+        "vector_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.steering.extract",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "base_model",
+        "execution_mode",
+        "layer_fraction",
+        "runtime_spec",
+        "trait",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.vector.edit",
+      "mutates": true,
+      "optional_keys": [
+        "clamp_abs",
+        "keep_top_k",
+        "new_trait_name",
+        "zero_neuron_indices"
+      ],
+      "required_keys": [
+        "normalize",
+        "scale",
+        "vector_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.vector.inspect",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "vector_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.vlm.finetune.launch",
+      "mutates": true,
+      "optional_keys": [
+        "allow_unsloth_lgpl",
+        "async_mode",
+        "batch_size",
+        "epochs",
+        "execution_mode",
+        "learning_rate",
+        "load_in_4bit",
+        "lora_alpha",
+        "lora_r",
+        "max_pixels",
+        "max_seq_length",
+        "min_pixels",
+        "model_revision",
+        "output_name",
+        "pro_config",
+        "runtime_spec"
+      ],
+      "required_keys": [
+        "base_model",
+        "bundle_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.weights.edit",
+      "mutates": true,
+      "optional_keys": [
+        "layer_scales",
+        "path",
+        "run_id",
+        "zero_modules"
+      ],
+      "required_keys": [
+        "global_scale",
+        "output_name",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "studio.weights.inspect",
+      "mutates": false,
+      "optional_keys": [
+        "path",
+        "run_id"
+      ],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.weights.stream_bake",
+      "mutates": true,
+      "optional_keys": [
+        "alpha",
+        "layer_indices",
+        "layer_scale",
+        "output_name",
+        "target_submodules",
+        "vector_id"
+      ],
+      "required_keys": [
+        "mode",
+        "source_path",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "studio.whisper.finetune.launch",
+      "mutates": true,
+      "optional_keys": [
+        "async_mode",
+        "batch_size",
+        "epochs",
+        "execution_mode",
+        "language",
+        "learning_rate",
+        "load_in_4bit",
+        "lora_alpha",
+        "lora_r",
+        "max_duration_ms",
+        "model_revision",
+        "output_name",
+        "pro_config",
+        "runtime_spec",
+        "task"
+      ],
+      "required_keys": [
+        "base_model",
+        "bundle_id",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "workspace.check",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "workspace.init",
+      "mutates": true,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    }
+  ],
+  "protocol_version": "dataforge.desktop.v1",
+  "schema_version": "dataforge.contracts.live_methods.v1"
+}

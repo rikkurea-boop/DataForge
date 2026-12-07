@@ -5,17 +5,22 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import stat
 import subprocess
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from dataforge.security.secrets import (
+from dataforge_workbench.security import secrets as security_secrets
+from dataforge_workbench.security import windows_acl
+
+from dataforge_workbench.security.secrets import (
     SECRET_COLAB_TOKEN,
     SECRET_HF_TOKEN,
     WINDOWS_CREDENTIAL_MAX_BYTES,
@@ -27,15 +32,15 @@ from dataforge.security.secrets import (
     ssh_key_slot,
     validate_secret_slot,
 )
-from dataforge.studio.compute import (
+from dataforge_workbench.studio.compute import (
     ComputeBackend,
     ComputeBackendRegistry,
     ComputeLaunchRequest,
     ComputeRunHandle,
 )
-from dataforge.studio.local import StudioRunCancelled
-from dataforge.studio.models import StudioError
-from dataforge.studio.ssh import (
+from dataforge_workbench.studio.local import StudioRunCancelled
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.ssh import (
     SshComputeBackend,
     SshHostConfig,
     build_scp_base_args,
@@ -48,7 +53,7 @@ from dataforge.studio.ssh import (
     secrets_set_payload,
     secrets_status_payload,
 )
-from dataforge.studio.telemetry import format_dataforge_event
+from dataforge_workbench.studio.telemetry import format_dataforge_event
 
 _SAMPLE_ED25519_KEY = (
     "-----BEGIN OPENSSH PRIVATE KEY-----\n"
@@ -604,8 +609,8 @@ def test_run_ssh_script_directory_artifact_fallback_and_std_only(tmp_path: Path)
 def test_studio_service_ssh_remote_workflow_preserves_config_and_never_echoes_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dataforge.cli.single_node import init_workspace
-    from dataforge.studio import StudioService
+    from dataforge_workbench.cli.single_node import init_workspace
+    from dataforge_workbench.studio import StudioService
 
     monkeypatch.setenv("DATAFORGE_SECRET_BACKEND", "file")
     ws = tmp_path / "ws-ssh-svc"
@@ -727,8 +732,8 @@ def test_studio_service_ssh_remote_workflow_preserves_config_and_never_echoes_se
 
 
 def test_ssh_known_hosts_path_validation_and_space_quoting(tmp_path: Path) -> None:
-    from dataforge.studio.models import SshHostConfig, StudioError
-    from dataforge.studio.ssh import build_scp_base_args, build_ssh_base_args
+    from dataforge_workbench.studio.models import SshHostConfig, StudioError
+    from dataforge_workbench.studio.ssh import build_scp_base_args, build_ssh_base_args
 
     with pytest.raises(StudioError) as exc_info:
         SshHostConfig(hostname="gpu.example.net", known_hosts_path='/tmp/bad"known_hosts')
@@ -773,14 +778,14 @@ def test_secret_slot_rejects_invalid_host_ids_without_sanitizing(host_id):
 
 
 def test_remote_hardware_probe_script_compiles():
-    from dataforge.studio.ssh import _REMOTE_PROBE_SCRIPT
+    from dataforge_workbench.studio.ssh import _REMOTE_PROBE_SCRIPT
 
     compile(_REMOTE_PROBE_SCRIPT, "<SSH hardware probe>", "exec")
 
 
 @pytest.mark.parametrize("callback", ["on_process_start", "on_event"])
 def test_callback_failure_cleans_up_ssh_worker_before_propagating(tmp_path, monkeypatch, callback):
-    from dataforge.studio import ssh as ssh_mod
+    from dataforge_workbench.studio import ssh as ssh_mod
 
     vault = _make_vault(tmp_path)
     vault.set_text(ssh_key_slot("pod1"), _SAMPLE_ED25519_KEY)
@@ -814,7 +819,7 @@ def test_callback_failure_cleans_up_ssh_worker_before_propagating(tmp_path, monk
 
 
 def test_ssh_progress_history_is_bounded_and_keeps_result_events(tmp_path):
-    from dataforge.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
+    from dataforge_workbench.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
 
     vault = _make_vault(tmp_path)
     vault.set_text(ssh_key_slot("pod1"), _SAMPLE_ED25519_KEY)
@@ -894,3 +899,93 @@ def test_ssh_nonzero_exit_attempts_remote_cleanup(tmp_path, returncode):
             ssh_bin="/usr/bin/ssh", scp_bin="/usr/bin/scp", run_cmd=run_cmd,
             popen_factory=lambda *a, **kw: _FakePipePopen(stdout_lines=[], returncode=returncode))
     assert remote_kills
+
+
+def test_materialize_ephemeral_ssh_key_restricts_windows_acl_before_write_and_logs_wipe_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from dataforge_workbench.studio import ssh as studio_ssh
+
+    vault = _make_vault(tmp_path)
+    vault.set_json(ssh_key_slot("winpod"), {"private_key": _SAMPLE_ED25519_KEY})
+
+    acl_calls: list[tuple[Path, bool, bytes]] = []
+    proxy_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os)})
+    proxy_os.name = "nt"
+    monkeypatch.setattr(studio_ssh, "os", proxy_os)
+    monkeypatch.setattr(studio_ssh.time, "sleep", lambda _s: None)
+
+    def fake_acl(path: Path, *, directory: bool = False) -> None:
+        content = b"" if directory else Path(path).read_bytes()
+        acl_calls.append((Path(path), directory, content))
+
+    monkeypatch.setattr(security_secrets, "_restrict_windows_secret_acl", fake_acl)
+    monkeypatch.setattr(studio_ssh, "secure_wipe_file", lambda _p: (_ for _ in ()).throw(PermissionError("locked")))
+
+    with caplog.at_level(logging.WARNING, logger="dataforge_workbench.studio.ssh"):
+        with materialize_ephemeral_ssh_key(vault, "winpod") as key_path:
+            assert key_path.read_text(encoding="utf-8").endswith("\n")
+
+    assert len(acl_calls) == 2
+    assert acl_calls[0][1] is True
+    assert acl_calls[1] == (key_path, False, b"")
+    assert any("Failed to zero-wipe ephemeral SSH key file" in rec.message for rec in caplog.records)
+    assert "PRIVATE KEY" not in caplog.text
+    assert not key_path.parent.exists()
+
+
+def test_windows_acl_rejects_owner_sid_mismatch_before_set_security(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ctypes
+
+    key_file = tmp_path / "id_key"
+    key_file.write_text("dummy", encoding="utf-8")
+
+    set_called = []
+    freed = []
+    closed = []
+
+    def open_process_token(_proc, _access, out_tok):
+        ctypes.cast(out_tok, ctypes.POINTER(ctypes.c_void_p))[0] = 0x111
+        return 1
+
+    def get_token_info(_tok, _cls, buf, size, out_req):
+        ctypes.cast(out_req, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(windows_acl._SidAndAttributes)
+        if buf is None or size == 0:
+            return 0
+        struct_obj = windows_acl._SidAndAttributes(Sid=0x222, Attributes=0)
+        ctypes.memmove(buf, ctypes.byref(struct_obj), ctypes.sizeof(struct_obj))
+        return 1
+
+    def get_named_security(_path, _obj_type, _info, out_owner, *_rest):
+        out_sec_desc = _rest[-1]
+        ctypes.cast(out_owner, ctypes.POINTER(ctypes.c_void_p))[0] = 0x333
+        ctypes.cast(out_sec_desc, ctypes.POINTER(ctypes.c_void_p))[0] = 0x444
+        return 0
+
+    fake_advapi = SimpleNamespace(
+        OpenProcessToken=open_process_token,
+        GetTokenInformation=get_token_info,
+        GetNamedSecurityInfoW=get_named_security,
+        EqualSid=lambda a, b: 0,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW=lambda *_a: 1,
+        SetFileSecurityW=lambda *a: set_called.append(a) or 1,
+    )
+    fake_kernel = SimpleNamespace(
+        GetCurrentProcess=lambda: 1,
+        CloseHandle=lambda h: closed.append(h) or 1,
+        LocalFree=lambda p: freed.append(p) or None,
+    )
+    monkeypatch.setattr(windows_acl, "_win32_security_apis", lambda: (fake_advapi, fake_kernel))
+    monkeypatch.setattr(windows_acl.ctypes, "get_last_error", lambda: 122, raising=False)
+
+    with pytest.raises(PermissionError, match="not owned by current user"):
+        windows_acl.restrict_windows_secret_acl(key_file)
+
+    assert set_called == []
+    assert any(getattr(p, "value", p) == 0x444 for p in freed)
+    assert any(getattr(h, "value", h) == 0x111 for h in closed)

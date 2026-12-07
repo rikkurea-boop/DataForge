@@ -67,9 +67,9 @@ If you are new to the codebase, these modules are self-contained and easy to ext
 
 | Area | Where to Look | Local Verification Command |
 | :--- | :--- | :--- |
-| **Eval Lab Rubric Rules** | [`src/dataforge/studio/eval_lab.py`](src/dataforge/studio/eval_lab.py) · [`tests/studio/test_eval_lab.py`](tests/studio/test_eval_lab.py) | `python -m pytest -q tests/studio/test_eval_lab.py` |
-| **Fine-Tune / Colab Templates** | [`src/dataforge/studio/finetune_templates.py`](src/dataforge/studio/finetune_templates.py) · [`tests/studio/test_finetune_runner.py`](tests/studio/test_finetune_runner.py) | `python -m pytest -q tests/studio/test_finetune_runner.py` |
-| **Pairs, SFT/Preference QA & Ingest** | [`src/dataforge/studio/pairs.py`](src/dataforge/studio/pairs.py) · [`src/dataforge/subtitles/parser.py`](src/dataforge/subtitles/parser.py) · [`src/dataforge/documents/`](src/dataforge/documents/) | `python -m pytest -q tests/studio/test_preference_pairs.py tests/studio/test_pairs_and_pillars.py` |
+| **Eval Lab Rubric Rules** | [`src/dataforge_workbench/studio/eval_lab.py`](src/dataforge_workbench/studio/eval_lab.py) · [`tests/studio/test_eval_lab.py`](tests/studio/test_eval_lab.py) | `python -m pytest -q tests/studio/test_eval_lab.py` |
+| **Fine-Tune / Colab Templates** | [`src/dataforge_workbench/studio/finetune_templates.py`](src/dataforge_workbench/studio/finetune_templates.py) · [`tests/studio/test_finetune_runner.py`](tests/studio/test_finetune_runner.py) | `python -m pytest -q tests/studio/test_finetune_runner.py` |
+| **Pairs, SFT/Preference QA & Ingest** | [`src/dataforge_workbench/studio/pairs.py`](src/dataforge_workbench/studio/pairs.py) · [`src/dataforge_workbench/subtitles/parser.py`](src/dataforge_workbench/subtitles/parser.py) · [`src/dataforge_workbench/documents/`](src/dataforge_workbench/documents/) | `python -m pytest -q tests/studio/test_preference_pairs.py tests/studio/test_pairs_and_pillars.py` |
 | **Desktop Localization & UI Strings** | [`apps/desktop/src/i18n.tsx`](apps/desktop/src/i18n.tsx) · [`apps/desktop/src/evalV4Strings.ts`](apps/desktop/src/evalV4Strings.ts) · [`apps/desktop/src/i18n.test.ts`](apps/desktop/src/i18n.test.ts) | `cd apps/desktop && npm run check && npm test` |
 | **Quick-Start Examples & Docs** | [`examples/README.md`](examples/README.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`README.md`](README.md) | Run the CLI/UI walkthrough and note tested OS/version |
 
@@ -87,7 +87,7 @@ If you are new to the codebase, these modules are self-contained and easy to ext
 
 ## Engineering & PR Guidelines
 
-1. **Keep the core & sidecar zero-bloat:** Modules under `src/dataforge/` must remain pure Python standard library on the default path. Heavy ML/document libraries belong only behind optional extras in [`pyproject.toml`](pyproject.toml) or inside external user Python / Colab runtimes.
+1. **Keep the core & sidecar zero-bloat:** Modules under `src/dataforge_workbench/` must remain pure Python standard library on the default path. Heavy ML/document libraries belong only behind optional extras in [`pyproject.toml`](pyproject.toml) or inside external user Python / Colab runtimes.
 2. **Maintain cross-platform safety:** Use `pathlib.Path` rather than POSIX-only `/` prefix checks, keep POSIX/Windows locking compatible (`fcntl` / `msvcrt`), and avoid Unix-only assumptions in subprocess or pipe handling.
 3. **Protect user privacy:** Never log credentials, OAuth tokens, or unredacted user paths inside bundled binaries (`build_release.py` checks for leaked host paths).
 4. **Stay consistent with architecture docs:** Review [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before modifying state schema, JSON-RPC sidecar protocol, or artifact contracts.

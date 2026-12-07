@@ -68,7 +68,7 @@ def test_pyinstaller_analysis_rejects_optional_runtime_roots(tmp_path) -> None:
     analysis.write_text(
         repr(
             [
-                ("dataforge.desktop", "build/dataforge.py", "PYSOURCE"),
+                ("dataforge_workbench.desktop", "build/dataforge.py", "PYSOURCE"),
                 ("torch.nn", "site-packages/torch/nn.pyc", "PYMODULE"),
                 ("json", "python/json.pyc", "PYMODULE"),
             ]
@@ -78,7 +78,7 @@ def test_pyinstaller_analysis_rejects_optional_runtime_roots(tmp_path) -> None:
 
     included = BUILD_SIDECAR._analysis_modules(analysis)
 
-    assert included == {"dataforge", "torch", "json"}
+    assert included == {"dataforge_workbench", "torch", "json"}
     assert included & BUILD_SIDECAR.FORBIDDEN_MODULE_ROOTS == {"torch"}
 
 
@@ -86,10 +86,10 @@ def test_pyinstaller_analysis_requires_capability_runtime_stdlib_roots() -> None
     missing = sorted(BUILD_SIDECAR.REQUIRED_MODULE_ROOTS)
     message = "Required sidecar runtime modules are missing: " + ", ".join(missing)
     with pytest.raises(SystemExit, match=message):
-        BUILD_SIDECAR._validate_analysis_modules({"dataforge"})
+        BUILD_SIDECAR._validate_analysis_modules({"dataforge_workbench"})
 
     BUILD_SIDECAR._validate_analysis_modules(
-        {"dataforge", *BUILD_SIDECAR.REQUIRED_MODULE_ROOTS}
+        {"dataforge_workbench", *BUILD_SIDECAR.REQUIRED_MODULE_ROOTS}
     )
 
 
@@ -347,13 +347,13 @@ def test_sidecar_build_includes_studio_migrations() -> None:
     studio_migration = (
         Path(__file__).resolve().parents[2]
         / "src"
-        / "dataforge"
+        / "dataforge_workbench"
         / "studio"
         / "migrations"
         / "0001_multimodal_bundles.sql"
     )
     assert studio_migration.is_file()
-    assert "dataforge/studio/migrations" in BUILD_SCRIPT.read_text(encoding="utf-8")
+    assert "dataforge_workbench/studio/migrations" in BUILD_SCRIPT.read_text(encoding="utf-8")
 
 
 def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_path) -> None:
@@ -367,7 +367,7 @@ def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_pat
     app.mkdir(parents=True)
     dmg_root.mkdir(parents=True)
     (app / "Contents").mkdir()
-    stale_rw = dmg_root / "rw.999.DataForge_0.6.0_aarch64.dmg"
+    stale_rw = dmg_root / "rw.999.DataForge_0.6.1_aarch64.dmg"
     stale_rw.write_bytes(b"stale")
 
     commands = []
@@ -396,7 +396,7 @@ def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_pat
             assert not app.exists()
             assert not stale_rw.exists()
             app.mkdir(parents=True)
-            (dmg_root / "DataForge_0.6.0_aarch64.dmg").write_bytes(b"dmg")
+            (dmg_root / "DataForge_0.6.1_aarch64.dmg").write_bytes(b"dmg")
             return SimpleNamespace(returncode=0)
         raise AssertionError(f"Unexpected command: {command}")
 

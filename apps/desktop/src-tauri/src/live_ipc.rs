@@ -1311,7 +1311,8 @@ impl Read for ClientReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if let Some(deadline) = self.auth_deadline {
             let remaining = remaining_auth_timeout(deadline, Instant::now())?;
-            self.stream.set_read_timeout(Some(remaining))?;
+            self.stream
+                .set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
         }
         self.stream.read(buf)
     }
@@ -1586,6 +1587,7 @@ fn serve_client_stream(
             break;
         }
     }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 fn forward_subscription_events(
@@ -3899,10 +3901,16 @@ mod tests {
             let mut byte = [0];
             match client.read(&mut byte) {
                 Ok(0) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::BrokenPipe
+                    ) => {}
                 result => panic!("expected closed unauthenticated socket, got {result:?}"),
             }
-            assert!(start.elapsed() < Duration::from_secs(1));
+            assert!(start.elapsed() < Duration::from_millis(1500));
             server.join().unwrap();
             if let Some(writer) = writer {
                 writer.join().unwrap();

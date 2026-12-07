@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.desktop.__main__ import serve
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+from dataforge_workbench.desktop.__main__ import serve
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
 
 _ID = "a6e5b9b6-4df6-47c5-92ec-0ab1e18b795d"
 
@@ -42,7 +42,7 @@ def test_sidecar_closes_adapter_before_returning_on_eof_or_shutdown(monkeypatch,
             assert request.method == "shutdown"
             return {"state": "stopping"}
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", Adapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", Adapter)
     data = encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
     if shutdown:
         data += _request("shutdown", _ID)
@@ -154,7 +154,7 @@ def test_plugin_failure_is_returned_and_sidecar_remains_usable(monkeypatch) -> N
                 raise ProtocolFault("DF906")
             return {"state": "healthy"}
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", FailingPluginAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", FailingPluginAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + _request("plugin.invoke", _ID, {"plugin_id": "sample-plugin", "payload": {"text": "hello"}})
@@ -198,7 +198,7 @@ def test_plugin_df910_details_cross_sidecar_and_next_request_still_works(monkeyp
                 raise ProtocolFault("DF910", plugin_details=safe_details)
             return {"state": "healthy"}
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", FailingPluginAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", FailingPluginAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + _request("plugin.invoke", _ID, {"plugin_id": "sample-plugin", "payload": {"text": "hello"}})
@@ -234,7 +234,7 @@ def test_dispatch_error_preserves_request_id_for_native_bridge(monkeypatch) -> N
                 raise ProtocolFault("DF612")
             return {"state": "healthy"}
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", FailingAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", FailingAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + _request(
@@ -270,14 +270,14 @@ def test_unsupported_url_is_a_valid_diagnostic_and_sidecar_remains_healthy(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    from dataforge.desktop.adapter import DesktopAdapter
+    from dataforge_workbench.desktop.adapter import DesktopAdapter
 
     class PreparedAdapter(DesktopAdapter):
         def __init__(self) -> None:
             super().__init__(start_workers=False)
             self._workspace_init(workspace)
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", PreparedAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", PreparedAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + _request(
@@ -299,7 +299,7 @@ def test_unsupported_url_is_a_valid_diagnostic_and_sidecar_remains_healthy(
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
     assert json.loads(read_frame(output))["result"] == {
-        "state": "healthy", "dataforge_version": "0.6.0"
+        "state": "healthy", "dataforge_version": "0.6.1"
     }
     assert json.loads(read_frame(output))["result"] == {"state": "stopping"}
 
@@ -315,7 +315,7 @@ def test_unexpected_dispatch_error_preserves_request_id(monkeypatch) -> None:
         def dispatch(self, _request) -> None:
             raise RuntimeError("private failure detail")
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", FailingAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", FailingAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + _request("health.ping", _ID)
@@ -348,9 +348,9 @@ def test_invalid_handshake_fails_without_reporting_untrusted_content() -> None:
 def test_read_line_with_timeout_supports_non_posix_pipe_streams(monkeypatch) -> None:
     import time
 
-    from dataforge.desktop.adapter import DesktopAdapter
+    from dataforge_workbench.desktop.adapter import DesktopAdapter
 
-    monkeypatch.setattr("dataforge.desktop.adapter.os.name", "nt")
+    monkeypatch.setattr("dataforge_workbench.desktop.adapter.os.name", "nt")
     stream = io.BytesIO(b'{"ok":true}\n')
     assert DesktopAdapter._read_line_with_timeout(stream, 1.0, 1024) == b'{"ok":true}\n'
 

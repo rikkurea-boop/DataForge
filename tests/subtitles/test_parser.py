@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.subtitles.errors import SubtitleFailure
-from dataforge.subtitles.models import SubtitleCue
-from dataforge.subtitles.parser import (
+from dataforge_workbench.subtitles.errors import SubtitleFailure
+from dataforge_workbench.subtitles.models import SubtitleCue
+from dataforge_workbench.subtitles.parser import (
     iter_decoded_lines,
     parse_ass,
     parse_selected,

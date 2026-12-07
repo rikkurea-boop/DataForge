@@ -16,29 +16,30 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop import protocol
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.studio import recipe_io, recipes, recipes_vlm
-from dataforge.studio.bundles import BUNDLE_SCHEMA_VERSION, MultimodalBundleManifest
-from dataforge.studio.finetune import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop import protocol
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.security import paths as security_paths
+from dataforge_workbench.studio import recipe_io, recipes, recipes_vlm
+from dataforge_workbench.studio.bundles import BUNDLE_SCHEMA_VERSION, MultimodalBundleManifest
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     render_unsloth_training_script,
     write_unsloth_notebook,
 )
-from dataforge.studio.models import StudioError
-from dataforge.studio.recipes import RecipeCapabilities
-from dataforge.studio.recipes_whisper import WhisperLoraRecipe
-from dataforge.studio.service import StudioService
-from dataforge.studio.training_config import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.recipes import RecipeCapabilities
+from dataforge_workbench.studio.recipes_whisper import WhisperLoraRecipe
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.training_config import (
     compute_effective_settings_digest,
     parse_pro_training_config,
     validate_pro_config_for_target,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/dataforge"
+SOURCE = ROOT / "src/dataforge_workbench"
 RUST = ROOT / "apps/desktop/src-tauri/src"
 
 # Frozen from the v0.5.0 Live IPC catalog at 8aa34da. Run without Git history.
@@ -178,7 +179,7 @@ def test_dataforge_imports_only_stdlib():
         }
         for node, module, symbol in _imports(tree):
             root = module.split(".", 1)[0]
-            if root == "dataforge" or root in sys.stdlib_module_names:
+            if root == "dataforge_workbench" or root in sys.stdlib_module_names:
                 continue
             entry = (function_scopes.get(node), module, symbol)
             if entry in allowed and (symbol is not None or isinstance(node, ast.Call)):
@@ -787,7 +788,7 @@ def _dependency_names(requirements):
     "finetune", "finetune_mlx", "finetune_templates", "recipes_vlm", "recipes_whisper",
 ])
 def test_declared_training_packages_are_reviewed(module):
-    imported = importlib.import_module(f"dataforge.studio.{module}")
+    imported = importlib.import_module(f"dataforge_workbench.studio.{module}")
     constants = {
         name: value for name, value in vars(imported).items()
         if name.isupper() and ("PACKAGES" in name or "REQUIREMENTS" in name)
@@ -1025,3 +1026,78 @@ def test_pro_hyperparameters_must_fit_the_target(raw, target):
     with pytest.raises(StudioError) as exc:
         validate_pro_config_for_target(config, **target)
     assert exc.value.code == "DF618"
+
+
+def test_windows_artifact_pinning_shares_ancestors_and_retries_error_32(tmp_path: Path, monkeypatch) -> None:
+    sample = tmp_path / "bundle" / "sample.bin"
+    sample.parent.mkdir()
+    sample.write_bytes(b"ok")
+
+    calls: list[tuple[str, int]] = []
+    remaining_err32 = [2]  # Two transient ERROR_SHARING_VIOLATION before succeeding.
+    next_handle = [100]
+    handle_is_dir: dict[int, bool] = {}
+
+    invalid_handle = security_paths.ctypes.c_void_p(-1).value
+
+    def create_file_w(path_str, _access, share_mode, _sa, _disp, _flags, _tmpl):
+        calls.append((path_str, share_mode))
+        if path_str == str(sample.absolute()) and remaining_err32[0] > 0:
+            remaining_err32[0] -= 1
+            return invalid_handle
+        next_handle[0] += 1
+        handle_is_dir[next_handle[0]] = path_str != str(sample.absolute())
+        return next_handle[0]
+
+    def get_info(handle, metadata):
+        metadata[0] = 0x10 if handle_is_dir[handle] else 0x80
+        return 1
+
+    fake_kernel32 = SimpleNamespace(
+        CreateFileW=create_file_w,
+        GetFileInformationByHandle=get_info,
+        GetFileType=lambda _h: 1,
+        ReadFile=lambda *_a: 1,
+        CloseHandle=lambda _h: 1,
+    )
+    monkeypatch.setattr(security_paths.ctypes, "WinDLL", lambda *_a, **_kw: fake_kernel32, raising=False)
+    monkeypatch.setattr(security_paths.ctypes, "get_last_error", lambda: 32, raising=False)
+    monkeypatch.setattr(security_paths.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(security_paths, "_is_windows", lambda: True)
+
+    with security_paths.open_artifact_file(sample) as stream:
+        assert stream.read() == b"ok"
+
+    assert calls
+    assert all((mode & 0x4) == 0 for _, mode in calls)
+    ancestor_modes = [mode for p, mode in calls if p != str(sample.absolute())]
+    assert ancestor_modes and all(mode == 3 for mode in ancestor_modes)
+    file_modes = [mode for p, mode in calls if p == str(sample.absolute())]
+    assert len(file_modes) == 3 and all(mode == 3 for mode in file_modes)
+
+
+def test_windows_artifact_pinning_forbids_delete_share_and_raises_persistent_err32(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "locked.bin"
+    target.write_bytes(b"locked")
+
+    invalid_handle = security_paths.ctypes.c_void_p(-1).value
+    fake_kernel32 = SimpleNamespace(
+        CreateFileW=lambda *_a: invalid_handle,
+        GetFileInformationByHandle=lambda *_a: 0,
+        GetFileType=lambda *_a: 1,
+        ReadFile=lambda *_a: 0,
+        CloseHandle=lambda *_a: 1,
+    )
+    monkeypatch.setattr(security_paths.ctypes, "WinDLL", lambda *_a, **_kw: fake_kernel32, raising=False)
+    monkeypatch.setattr(security_paths.ctypes, "get_last_error", lambda: 32, raising=False)
+    monkeypatch.setattr(security_paths.time, "sleep", lambda _s: None)
+
+    with pytest.raises(OSError, match="Win32 error 32"):
+        with security_paths._windows_artifact_handles(share_mode=3) as (pin, _read):
+            with pin(target):
+                pass
+
+    with pytest.raises(ValueError, match="FILE_SHARE_DELETE"):
+        with security_paths._windows_artifact_handles(share_mode=5) as (pin, _read):
+            with pin(target):
+                pass

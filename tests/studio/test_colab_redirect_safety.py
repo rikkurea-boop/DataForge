@@ -4,8 +4,8 @@ from urllib.request import Request
 
 import pytest
 
-from dataforge.studio import colab
-from dataforge.studio.models import StudioError
+from dataforge_workbench.studio import colab
+from dataforge_workbench.studio.models import StudioError
 
 
 @pytest.mark.parametrize("target", ["https://other.example/file", "https://runtime.example:8443/file", "https://runtime.example:0/file"])

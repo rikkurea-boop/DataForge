@@ -1,0 +1,51 @@
+{
+  "schema_version": "dataforge.contracts.mcp_tools.v1",
+  "tool_count": 15,
+  "tools": [
+    {
+      "name": "dataforge_status"
+    },
+    {
+      "name": "dataforge_workspace"
+    },
+    {
+      "name": "dataforge_ui"
+    },
+    {
+      "name": "dataforge_source"
+    },
+    {
+      "name": "dataforge_job"
+    },
+    {
+      "name": "dataforge_dataset"
+    },
+    {
+      "name": "dataforge_review"
+    },
+    {
+      "name": "dataforge_search"
+    },
+    {
+      "name": "dataforge_export"
+    },
+    {
+      "name": "dataforge_diagnostics"
+    },
+    {
+      "name": "dataforge_studio"
+    },
+    {
+      "name": "dataforge_eval"
+    },
+    {
+      "name": "dataforge_hub"
+    },
+    {
+      "name": "dataforge_schema"
+    },
+    {
+      "name": "dataforge_rpc"
+    }
+  ]
+}

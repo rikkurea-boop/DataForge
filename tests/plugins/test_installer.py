@@ -12,13 +12,13 @@ from threading import Event
 
 import pytest
 
-import dataforge.plugins.installer as installer_module
-import dataforge.plugins.registry as registry_module
-from dataforge.desktop.capabilities import CapabilityRegistry
-from dataforge.plugins.host import PluginHost
-from dataforge.plugins.installer import AdapterRequired, PluginInstaller
-from dataforge.plugins.models import PluginError
-from dataforge.plugins.registry import PluginRegistry
+import dataforge_workbench.plugins.installer as installer_module
+import dataforge_workbench.plugins.registry as registry_module
+from dataforge_workbench.desktop.capabilities import CapabilityRegistry
+from dataforge_workbench.plugins.host import PluginHost
+from dataforge_workbench.plugins.installer import AdapterRequired, PluginInstaller
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.plugins.registry import PluginRegistry
 
 REVISION = "a" * 40
 REPOSITORY_URL = "https://example.invalid/controlled/plugin"
@@ -323,7 +323,7 @@ def test_capability_install_cleans_failed_staging_and_allows_retry_without_touch
         )
 
     monkeypatch.setattr(installer_module, "_run_pip", install_packages)
-    monkeypatch.setattr("dataforge.desktop.capabilities._ffmpeg_runtime", lambda: None)
+    monkeypatch.setattr("dataforge_workbench.desktop.capabilities._ffmpeg_runtime", lambda: None)
     capabilities = CapabilityRegistry(storage_root)
 
     with pytest.raises(PluginError) as error:

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.plugins.host import PluginHost
-from dataforge.plugins.manifest import load_manifest
-from dataforge.plugins.models import (
+from dataforge_workbench.plugins.host import PluginHost
+from dataforge_workbench.plugins.manifest import load_manifest
+from dataforge_workbench.plugins.models import (
     ASYNC_JOB_STATES,
     CAPABILITIES,
     NETWORK_POSTURES,
@@ -21,17 +21,17 @@ from dataforge.plugins.models import (
     PLUGIN_PROTOCOL,
     PluginError,
 )
-from dataforge.plugins.protocol import (
+from dataforge_workbench.plugins.protocol import (
     encode_frame,
     normalize_health_result,
     normalize_job_result,
     read_frame,
     validate_secret_handles,
 )
-from dataforge.plugins.registry import PluginRegistry, _tree_sha256
-from dataforge.plugins.sdk import serve
+from dataforge_workbench.plugins.registry import PluginRegistry, _tree_sha256
+from dataforge_workbench.plugins.sdk import serve
 
-PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge" / "plugins" / "builtin"
+PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge_workbench" / "plugins" / "builtin"
 
 
 def _frame(message: dict[str, object]) -> bytes:
@@ -260,7 +260,7 @@ def test_host_async_jobs_multilevel_health_and_secret_handles(
 from __future__ import annotations
 import json
 from pathlib import Path
-from dataforge.plugins.sdk import serve
+from dataforge_workbench.plugins.sdk import serve
 
 def serve_stdio(state_path: str) -> int:
     state_file = Path(state_path)
@@ -388,7 +388,7 @@ def test_host_unhealthy_state_network_posture_and_cancel_fallback(
     script_body = '''
 from __future__ import annotations
 import time
-from dataforge.plugins.sdk import serve
+from dataforge_workbench.plugins.sdk import serve
 
 def serve_stdio(_state_path: str) -> int:
     def health_handler(_payload):

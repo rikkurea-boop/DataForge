@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.plugins.manifest import load_manifest
-from dataforge.plugins.models import PluginError
+from dataforge_workbench.plugins.manifest import load_manifest
+from dataforge_workbench.plugins.models import PluginError
 
-PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge" / "plugins" / "builtin"
+PLUGIN_ROOT = Path(__file__).parents[2] / "src" / "dataforge_workbench" / "plugins" / "builtin"
 
 
 def test_bundled_manifests_are_strict_and_compatible() -> None:

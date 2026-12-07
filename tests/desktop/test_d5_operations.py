@@ -6,24 +6,24 @@ from uuid import uuid4
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.artifacts.record_ndjson import RecordNDJSONWriter
-from dataforge.cli.single_node import init_workspace
-from dataforge.datasets import (
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.artifacts.record_ndjson import RecordNDJSONWriter
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.datasets import (
     DatasetExportStage,
     DatasetSplitConfig,
     DatasetSplitStage,
     DeterministicQAStage,
     TrainingCandidateStage,
 )
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.data_pages import DatasetReviewService
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import DesktopRequest
-from dataforge.domain.artifact import Artifact
-from dataforge.domain.record import Record
-from dataforge.media.models import RecordArtifact
-from dataforge.state import SQLiteStateRepository
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.data_pages import DatasetReviewService
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import DesktopRequest
+from dataforge_workbench.domain.artifact import Artifact
+from dataforge_workbench.domain.record import Record
+from dataforge_workbench.media.models import RecordArtifact
+from dataforge_workbench.state import SQLiteStateRepository
 
 
 def _workspace(tmp_path: Path, texts: list[str]) -> tuple[Path, str, str]:
@@ -164,7 +164,7 @@ def test_export_rejects_symlink_destination_root(tmp_path: Path) -> None:
 def test_diagnostics_are_read_only_bounded_and_redacted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import dataforge.desktop.capabilities as capabilities_module
+    import dataforge_workbench.desktop.capabilities as capabilities_module
 
     monkeypatch.setattr(
         capabilities_module,
@@ -196,10 +196,10 @@ def test_diagnostics_are_read_only_bounded_and_redacted(
 
 def test_diagnostic_safe_fix_requires_explicit_bounded_confirmation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace, _manifest_id, _manifest_hash = _workspace(tmp_path, ["alpha source text"])
-    import dataforge.diagnostics.engine as engine_module
-    import dataforge.diagnostics.fixes as fixes_module
-    from dataforge.diagnostics.catalog import make_finding
-    from dataforge.diagnostics.report import DiagnosticReport
+    import dataforge_workbench.diagnostics.engine as engine_module
+    import dataforge_workbench.diagnostics.fixes as fixes_module
+    from dataforge_workbench.diagnostics.catalog import make_finding
+    from dataforge_workbench.diagnostics.report import DiagnosticReport
 
     calls: list[str] = []
     original_doctor = engine_module.DiagnosticEngine.doctor

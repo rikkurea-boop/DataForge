@@ -254,10 +254,10 @@ def main() -> int:
     repository_root = desktop_root.parents[1]
     tauri_root = desktop_root / "src-tauri"
     target_root = tauri_root / "target"
-    migrations = repository_root / "src" / "dataforge" / "state" / "migrations"
-    studio_migrations = repository_root / "src" / "dataforge" / "studio" / "migrations"
-    builtin_plugins = repository_root / "src" / "dataforge" / "plugins" / "builtin"
-    entrypoint = repository_root / "src" / "dataforge" / "desktop" / "__main__.py"
+    migrations = repository_root / "src" / "dataforge_workbench" / "state" / "migrations"
+    studio_migrations = repository_root / "src" / "dataforge_workbench" / "studio" / "migrations"
+    builtin_plugins = repository_root / "src" / "dataforge_workbench" / "plugins" / "builtin"
+    entrypoint = repository_root / "src" / "dataforge_workbench" / "desktop" / "__main__.py"
     current_system = platform.system()
     requirements = _requirements_path(desktop_root, current_system)
     _validate_supported_platform(current_system, platform.machine())
@@ -317,11 +317,11 @@ def main() -> int:
         "--paths",
         str(repository_root / "src"),
         "--add-data",
-        f"{migrations}{separator}dataforge/state/migrations",
+        f"{migrations}{separator}dataforge_workbench/state/migrations",
         "--add-data",
-        f"{studio_migrations}{separator}dataforge/studio/migrations",
+        f"{studio_migrations}{separator}dataforge_workbench/studio/migrations",
         "--add-data",
-        f"{builtin_plugins}{separator}dataforge/plugins/builtin",
+        f"{builtin_plugins}{separator}dataforge_workbench/plugins/builtin",
         str(entrypoint),
     ]
     environment = os.environ.copy()

@@ -10,15 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio import local as local_mod
-from dataforge.studio.finetune import (
+from dataforge_workbench.studio import local as local_mod
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     render_adapter_compare_script,
     render_model_export_script,
     render_unsloth_training_script,
 )
-from dataforge.studio.models import DEFAULT_BASE_MODELS, StudioError
-from dataforge.studio.steering import (
+from dataforge_workbench.studio.models import DEFAULT_BASE_MODELS, StudioError
+from dataforge_workbench.studio.steering import (
     render_steering_compare_script,
     render_steering_extract_script,
 )
@@ -476,7 +476,7 @@ def test_run_local_script_local_mlx_sandbox_e2e_and_cancel(
 ) -> None:
     import threading
 
-    from dataforge.studio.finetune import render_mlx_export_script
+    from dataforge_workbench.studio.finetune import render_mlx_export_script
 
     cancel_ev = threading.Event()
     cancel_ev.set()
@@ -652,7 +652,7 @@ def test_callback_failure_terminates_and_reaps_local_worker(tmp_path, direct_tes
 
 
 def test_local_progress_history_is_bounded_and_retains_download_event(tmp_path, direct_test_launch):
-    from dataforge.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
+    from dataforge_workbench.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS
 
     seen = []
     script = '''import json
@@ -675,7 +675,7 @@ for step in range(1000):
 
 
 def test_directory_export_preserves_previous_output_when_copy_fails(tmp_path, monkeypatch):
-    from dataforge.studio import local
+    from dataforge_workbench.studio import local
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()
@@ -698,7 +698,7 @@ def test_directory_export_preserves_previous_output_when_copy_fails(tmp_path, mo
 
 
 def test_directory_export_restores_previous_output_when_install_fails(tmp_path, monkeypatch):
-    from dataforge.studio.local import _move_or_copy_dir_atomic
+    from dataforge_workbench.studio.local import _move_or_copy_dir_atomic
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()
@@ -721,7 +721,7 @@ def test_directory_export_restores_previous_output_when_install_fails(tmp_path, 
 
 @pytest.mark.parametrize("existing", ["directory", "file", "symlink", "missing"])
 def test_directory_export_replaces_destination_only_after_copy(tmp_path, existing):
-    from dataforge.studio.local import _move_or_copy_dir_atomic
+    from dataforge_workbench.studio.local import _move_or_copy_dir_atomic
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()
@@ -743,7 +743,7 @@ def test_directory_export_replaces_destination_only_after_copy(tmp_path, existin
 @pytest.mark.parametrize("field", ["port", "connect_timeout_s", "idle_timeout_minutes"])
 @pytest.mark.parametrize("value", [30.5, "30.5", float("inf"), float("nan"), True])
 def test_config_integer_fields_reject_fractional_and_nonfinite_values(field, value):
-    from dataforge.studio.models import ColabConfig, SshHostConfig
+    from dataforge_workbench.studio.models import ColabConfig, SshHostConfig
 
     config = ColabConfig if field == "idle_timeout_minutes" else SshHostConfig
     with pytest.raises(StudioError, match="must be an integer"):
@@ -753,7 +753,7 @@ def test_config_integer_fields_reject_fractional_and_nonfinite_values(field, val
 @pytest.mark.parametrize("field,default", [("port", 22), ("connect_timeout_s", 15), ("idle_timeout_minutes", 30)])
 @pytest.mark.parametrize("value", [30, 30.0, "30", None, ""])
 def test_config_integer_fields_preserve_integral_values_and_defaults(field, default, value):
-    from dataforge.studio.models import ColabConfig, SshHostConfig
+    from dataforge_workbench.studio.models import ColabConfig, SshHostConfig
 
     config = ColabConfig if field == "idle_timeout_minutes" else SshHostConfig
     parsed = config.from_dict({field: value})
@@ -761,7 +761,7 @@ def test_config_integer_fields_preserve_integral_values_and_defaults(field, defa
 
 
 def test_new_directory_export_publishes_detached_snapshot(tmp_path):
-    from dataforge.studio.local import _move_or_copy_dir_atomic
+    from dataforge_workbench.studio.local import _move_or_copy_dir_atomic
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()
@@ -782,7 +782,7 @@ def test_new_directory_export_publishes_detached_snapshot(tmp_path):
 
 
 def test_directory_export_keeps_backup_if_restoring_previous_export_also_fails(tmp_path, monkeypatch):
-    from dataforge.studio.local import _move_or_copy_dir_atomic
+    from dataforge_workbench.studio.local import _move_or_copy_dir_atomic
 
     source, destination = tmp_path / "source", tmp_path / "export"
     source.mkdir()

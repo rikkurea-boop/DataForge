@@ -9,15 +9,15 @@ from typing import Any
 
 import pytest
 
-from dataforge.studio.models import StudioError
-from dataforge.studio.preflight import estimate_training_vram
-from dataforge.studio.recipe_io import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.preflight import estimate_training_vram
+from dataforge_workbench.studio.recipe_io import (
     TRAINING_PRESET_SCHEMA_VERSION,
     dumps_training_preset,
     export_training_preset,
     parse_training_preset_json,
 )
-from dataforge.studio.training_config import (
+from dataforge_workbench.studio.training_config import (
     ProTrainingConfig,
     compute_effective_settings_digest,
     parse_pro_training_config,

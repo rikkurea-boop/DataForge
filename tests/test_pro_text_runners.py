@@ -13,16 +13,16 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from dataforge.studio import finetune
-from dataforge.studio.finetune import (
+from dataforge_workbench.studio import finetune
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     normalize_text_training_settings,
     render_unsloth_training_script,
     write_unsloth_notebook,
 )
-from dataforge.studio.finetune_mlx import render_mlx_training_script
-from dataforge.studio.models import StudioError
-from dataforge.studio.training_config import (
+from dataforge_workbench.studio.finetune_mlx import render_mlx_training_script
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.training_config import (
     ProTrainingConfig,
     compute_effective_settings_digest,
 )

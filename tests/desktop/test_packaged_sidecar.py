@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from dataforge.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
 
 SIDECAR = os.environ.get("DATAFORGE_DESKTOP_SIDECAR")
 PLUGIN_FIXTURE_ZIP = os.environ.get("DATAFORGE_PLUGIN_FIXTURE_ZIP")
@@ -142,7 +142,7 @@ def test_packaged_sidecar_application_diagnostic_keeps_process_alive(tmp_path) -
     assert frames[2]["diagnostics"] == [
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
-    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "0.6.0"}
+    assert frames[3]["result"] == {"state": "healthy", "dataforge_version": "0.6.1"}
     assert frames[4]["result"] == {"state": "stopping"}
 
 
@@ -196,7 +196,7 @@ def test_packaged_sidecar_reports_malformed_request_and_remains_usable() -> None
 
 @pytest.mark.skipif(not SIDECAR, reason="packaged sidecar smoke requires a fresh arm64 bundle")
 def test_packaged_sidecar_invokes_trusted_plugin_and_blocks_disabled_execution(tmp_path) -> None:
-    from dataforge.plugins.registry import PluginRegistry, _tree_sha256
+    from dataforge_workbench.plugins.registry import PluginRegistry, _tree_sha256
 
     assert SIDECAR is not None
     home = tmp_path / "home"
@@ -328,8 +328,8 @@ type = "python"
 def test_packaged_sidecar_runs_exact_revision_b_in_gui_like_environment_through_trust_boundary(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dataforge.plugins.installer import PluginInstaller
-    from dataforge.plugins.registry import PluginRegistry
+    from dataforge_workbench.plugins.installer import PluginInstaller
+    from dataforge_workbench.plugins.registry import PluginRegistry
 
     assert SIDECAR is not None
     assert PLUGIN_FIXTURE_ZIP is not None

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio import weights as weights_mod
-from dataforge.studio.models import StudioError
-from dataforge.studio.weights import (
+from dataforge_workbench.studio import weights as weights_mod
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.weights import (
     _bf16_u16_to_float,
     _float_to_bf16_u16,
     _parse_safetensors_header,
@@ -248,6 +248,7 @@ def test_stream_bake_stdlib_row_streaming_and_worker_delegation(
 ) -> None:
     ast.parse(weights_mod._LOCAL_NUMPY_STREAM_WORKER)
     assert "dataforge" not in weights_mod._LOCAL_NUMPY_STREAM_WORKER
+    assert "dataforge_workbench" not in weights_mod._LOCAL_NUMPY_STREAM_WORKER
 
     ckpt = _create_sharded_checkpoint(tmp_path)
     monkeypatch.setattr(weights_mod, "_try_import_numpy", lambda: None)

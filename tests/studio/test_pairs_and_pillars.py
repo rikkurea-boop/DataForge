@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.artifacts.record_ndjson import RecordNDJSONWriter
-from dataforge.cli.single_node import init_workspace
-from dataforge.datasets import DatasetSplitConfig
-from dataforge.datasets.m11 import (
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.artifacts.record_ndjson import RecordNDJSONWriter
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.datasets import DatasetSplitConfig
+from dataforge_workbench.datasets.m11 import (
     InstructionDatasetStage,
     M11CandidateInput,
     M11DatasetExportStage,
@@ -20,11 +20,11 @@ from dataforge.datasets.m11 import (
     M11ExportInput,
     M11SplitInput,
 )
-from dataforge.domain.artifact import Artifact
-from dataforge.domain.record import Record
-from dataforge.media.models import RecordArtifact
-from dataforge.state import SQLiteStateRepository
-from dataforge.studio import (
+from dataforge_workbench.domain.artifact import Artifact
+from dataforge_workbench.domain.record import Record
+from dataforge_workbench.media.models import RecordArtifact
+from dataforge_workbench.state import SQLiteStateRepository
+from dataforge_workbench.studio import (
     FROZEN_TRACK_B_MODULES,
     STUDIO_PILLARS,
     StudioError,
@@ -296,7 +296,7 @@ def test_import_sft_pairs_preflight_qa_warnings(tmp_path: Path) -> None:
 
 
 def test_sft_export_streams_entire_train_split_without_heldout_rows(tmp_path, monkeypatch):
-    from dataforge.studio.pairs import read_dataset_export_rows
+    from dataforge_workbench.studio.pairs import read_dataset_export_rows
 
     source = tmp_path / "large.jsonl"
     source.write_text("".join(json.dumps({"input": f"Question {i}", "output": f"Answer {i}"}) + "\n" for i in range(2400)))
@@ -309,7 +309,7 @@ def test_sft_export_streams_entire_train_split_without_heldout_rows(tmp_path, mo
     assert len(all_rows) == 2400
     assert set(row["split"] for row in all_rows) == {"train", "validation", "test"}
     assert {row["split"] for row in train_rows} == {"train"}
-    import dataforge.studio.pairs as pairs_module
+    import dataforge_workbench.studio.pairs as pairs_module
 
     def materialization_forbidden(*args, **kwargs):
         raise AssertionError("Export must stream rather than materialize all dataset rows")
@@ -322,7 +322,7 @@ def test_sft_export_streams_entire_train_split_without_heldout_rows(tmp_path, mo
 
 
 def test_sft_import_split_membership_is_stable_across_imports_and_row_order(tmp_path):
-    from dataforge.studio.pairs import read_dataset_export_rows
+    from dataforge_workbench.studio.pairs import read_dataset_export_rows
 
     rows = [{"input": f"Question {i}", "output": f"Answer {i}"} for i in range(120)]
     assignments = []

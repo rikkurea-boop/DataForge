@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio.models import StudioError
-from dataforge.studio.weights import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.weights import (
     _bf16_u16_to_float,
     _float_to_bf16_u16,
     edit_adapter_weights,
@@ -360,7 +360,7 @@ def test_edit_adapter_weights_accepts_leaf_zero_modules_and_index_layer_keys(tmp
 
 @pytest.mark.parametrize("archive", [False, True])
 def test_weight_edit_run_kind_separates_standalone_weights_from_adapters(tmp_path, archive):
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.service import StudioService
 
     weights = _build_safetensors_bytes({
         "model.layers.0.mlp.down_proj.weight": ("F32", [2, 2], [1.0, 2.0, 3.0, 4.0]),

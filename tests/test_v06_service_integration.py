@@ -19,23 +19,23 @@ from uuid import uuid4
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import PROTOCOL_VERSION, parse_request
-from dataforge.studio import StudioError, StudioService
-from dataforge.studio import service as studio_service
-from dataforge.studio.bundles import MultimodalBundleStore
-from dataforge.studio.recipes import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, parse_request
+from dataforge_workbench.studio import StudioError, StudioService
+from dataforge_workbench.studio import service as studio_service
+from dataforge_workbench.studio.bundles import MultimodalBundleStore
+from dataforge_workbench.studio.recipes import (
     RecipeCapabilities,
     TrlVlmSftRecipe,
     WhisperLoraRecipe,
 )
-from dataforge.studio.telemetry import (
+from dataforge_workbench.studio.telemetry import (
     extract_emitted_artifact_targets,
     parse_dataforge_events,
 )
-from dataforge.studio.training_config import ProTrainingConfig
+from dataforge_workbench.studio.training_config import ProTrainingConfig
 
 
 @pytest.fixture
@@ -237,7 +237,7 @@ def test_text_notebook_export_rejects_invalid_unicode(service, rpc, field):
 
 def test_text_notebook_export_validates_generated_json_before_writing(service, monkeypatch):
     monkeypatch.setattr(
-        "dataforge.studio.service_training.build_ipynb_notebook",
+        "dataforge_workbench.studio.service_training.build_ipynb_notebook",
         lambda *_: {"metadata": {"name": chr(0xD800)}},
     )
 

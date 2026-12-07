@@ -6,11 +6,11 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-import dataforge.sources.service as source_service
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.diagnostics.engine import DiagnosticEngine
-from dataforge.sources import SourceIngestionService
-from dataforge.state import SQLiteSourceStateRepository
+import dataforge_workbench.sources.service as source_service
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.diagnostics.engine import DiagnosticEngine
+from dataforge_workbench.sources import SourceIngestionService
+from dataforge_workbench.state import SQLiteSourceStateRepository
 
 
 def test_plugin_probe_and_materialization_share_m3_source_lock_and_history_is_offline(

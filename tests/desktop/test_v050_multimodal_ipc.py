@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import encode_frame, parse_request, read_frame
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import encode_frame, parse_request, read_frame
 
 
 def _make_png_bytes(width: int, height: int, payload: bytes = b"px") -> bytes:

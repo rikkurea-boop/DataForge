@@ -5,12 +5,12 @@ from typing import ClassVar
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.diagnostics.redaction import redact_evidence, redact_json
-from dataforge.plugins.models import PluginError
-from dataforge.plugins.url import canonicalize_url, sanitize_provenance_url
-from dataforge.plugins.url_transport import PublicHttpClient
-from dataforge.tools import ToolsService
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.diagnostics.redaction import redact_evidence, redact_json
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.plugins.url import canonicalize_url, sanitize_provenance_url
+from dataforge_workbench.plugins.url_transport import PublicHttpClient
+from dataforge_workbench.tools import ToolsService
 
 
 class _QueryFixtureResponse:

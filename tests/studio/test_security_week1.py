@@ -19,17 +19,17 @@ from typing import Any
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.security import sandbox as sandbox_mod
-from dataforge.security import secrets as secrets_mod
-from dataforge.security.sandbox import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.security import sandbox as sandbox_mod
+from dataforge_workbench.security import secrets as secrets_mod
+from dataforge_workbench.security.sandbox import (
     SandboxPolicy,
     apply_linux_landlock,
     build_macos_seatbelt_profile,
     prepare_sandboxed_command,
     sanitized_subprocess_env,
 )
-from dataforge.security.secrets import (
+from dataforge_workbench.security.secrets import (
     SECRET_GOOGLE_OAUTH_CLIENT,
     SECRET_HF_TOKEN,
     FileFallbackSecretBackend,
@@ -42,7 +42,7 @@ from dataforge.security.secrets import (
     redact_secret_text,
     ssh_key_slot,
 )
-from dataforge.security.supply_chain import (
+from dataforge_workbench.security.supply_chain import (
     ModelSecurityPolicy,
     assert_model_artifact_safe,
     scan_chat_template_ssti,
@@ -50,21 +50,21 @@ from dataforge.security.supply_chain import (
     scan_pickle_bytes,
     validate_hf_revision,
 )
-from dataforge.studio.colab import ColabTokenStore
-from dataforge.studio.finetune import (
+from dataforge_workbench.studio.colab import ColabTokenStore
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     render_adapter_compare_script,
     render_model_export_script,
     render_unsloth_training_script,
 )
-from dataforge.studio.local import run_local_script
-from dataforge.studio.models import StudioError
-from dataforge.studio.service import StudioService
-from dataforge.studio.steering import (
+from dataforge_workbench.studio.local import run_local_script
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.steering import (
     render_steering_compare_script,
     render_steering_extract_script,
 )
-from dataforge.studio.weights import inspect_weights_artifact
+from dataforge_workbench.studio.weights import inspect_weights_artifact
 
 
 def _write_minimal_safetensors(path: Path, *, tensor_name: str = "lora_A.weight") -> None:
@@ -760,7 +760,7 @@ def test_live_linux_landlock_enforces_workspace_write_isolation(
 import json
 import os
 from pathlib import Path
-from dataforge.security.paths import open_artifact_file
+from dataforge_workbench.security.paths import open_artifact_file
 
 ok_path = Path({str(work / 'ok.txt')!r})
 ok_path.write_text("allowed_ok", encoding="utf-8")

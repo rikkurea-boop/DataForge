@@ -8,17 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.__main__ import serve
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.__main__ import serve
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import (
     PROTOCOL_VERSION,
     encode_frame,
     parse_request,
     read_frame,
 )
-from dataforge.studio.colab import ColabTokenStore
+from dataforge_workbench.studio.colab import ColabTokenStore
 
 
 def _request_frame(req_id: str, method: str, payload: dict[str, object]) -> bytes:
@@ -51,12 +51,12 @@ def training_rpc():
 
 
 def test_training_preflight_and_preset_roundtrip_without_workspace(training_rpc, monkeypatch) -> None:
-    import dataforge.studio
+    import dataforge_workbench.studio
 
     def unexpected_service(*_args, **_kwargs):
         pytest.fail("Read-only training RPCs must bypass StudioService")
 
-    monkeypatch.setattr(dataforge.studio, "StudioService", unexpected_service)
+    monkeypatch.setattr(dataforge_workbench.studio, "StudioService", unexpected_service)
     estimate = training_rpc(
         "studio.estimate_vram",
         base_model="example/vision-model",
@@ -126,7 +126,7 @@ def test_estimate_vram_rejects_invalid_input(training_rpc, field, value) -> None
 
 @pytest.mark.parametrize("field", ["target_family", "quantization_mode", "gradient_checkpointing"])
 def test_estimate_vram_rejects_invalid_enum_before_estimation(training_rpc, monkeypatch, field) -> None:
-    from dataforge.studio import preflight
+    from dataforge_workbench.studio import preflight
 
     def estimate(**_kwargs):
         pytest.fail("Invalid VRAM settings reached the estimator")
@@ -207,8 +207,8 @@ def test_training_preset_rejects_boolean_numeric_hyperparameters(training_rpc, e
 def test_legacy_launches_forward_only_valid_supplied_pro_config(
     training_rpc, tmp_path, monkeypatch, method, launch, required, explicit_keyword,
 ) -> None:
-    from dataforge.studio import StudioService
-    from dataforge.studio.training_config import ProTrainingConfig
+    from dataforge_workbench.studio import StudioService
+    from dataforge_workbench.studio.training_config import ProTrainingConfig
 
     init_workspace(tmp_path)
     payload = {"workspace": str(tmp_path), "base_model": "example/model", **required}
@@ -248,8 +248,8 @@ def test_legacy_launches_forward_only_valid_supplied_pro_config(
 
 
 def test_whisper_launch_dispatches_typed_arguments(training_rpc, tmp_path, monkeypatch) -> None:
-    from dataforge.studio import StudioService
-    from dataforge.studio.training_config import ProTrainingConfig
+    from dataforge_workbench.studio import StudioService
+    from dataforge_workbench.studio.training_config import ProTrainingConfig
 
     init_workspace(tmp_path)
     calls = []
@@ -303,14 +303,14 @@ def test_whisper_launch_dispatches_typed_arguments(training_rpc, tmp_path, monke
 def test_whisper_launch_rejects_invalid_input_before_dispatch(
     training_rpc, tmp_path, monkeypatch, field, value,
 ) -> None:
-    import dataforge.studio
+    import dataforge_workbench.studio
 
     init_workspace(tmp_path)
 
     def construct(_workspace):
         pytest.fail("Invalid Whisper settings constructed StudioService")
 
-    monkeypatch.setattr(dataforge.studio, "StudioService", construct)
+    monkeypatch.setattr(dataforge_workbench.studio, "StudioService", construct)
     with pytest.raises(ProtocolFault) as fault:
         training_rpc(
             "studio.whisper.finetune.launch", workspace=str(tmp_path),
@@ -320,7 +320,7 @@ def test_whisper_launch_rejects_invalid_input_before_dispatch(
 
 
 def test_whisper_launch_rejects_cleanly_on_older_service(training_rpc, tmp_path, monkeypatch) -> None:
-    import dataforge.studio
+    import dataforge_workbench.studio
 
     init_workspace(tmp_path)
 
@@ -328,7 +328,7 @@ def test_whisper_launch_rejects_cleanly_on_older_service(training_rpc, tmp_path,
         def __init__(self, _workspace):
             pass
 
-    monkeypatch.setattr(dataforge.studio, "StudioService", LegacyService)
+    monkeypatch.setattr(dataforge_workbench.studio, "StudioService", LegacyService)
     for kwargs, code in (({"pro_config": "[]"}, "DF618"), ({}, "DF619")):
         with pytest.raises(ProtocolFault) as fault:
             training_rpc(
@@ -339,7 +339,7 @@ def test_whisper_launch_rejects_cleanly_on_older_service(training_rpc, tmp_path,
 
 
 def test_whisper_unsupported_pro_config_returns_df619_and_keeps_serving(tmp_path, monkeypatch) -> None:
-    import dataforge.studio
+    import dataforge_workbench.studio
 
     class LegacyService:
         def __init__(self, _workspace):
@@ -353,7 +353,7 @@ def test_whisper_unsupported_pro_config_returns_df619_and_keeps_serving(tmp_path
             return {"bundle_id": bundle_id}
 
     init_workspace(tmp_path)
-    monkeypatch.setattr(dataforge.studio, "StudioService", LegacyService)
+    monkeypatch.setattr(dataforge_workbench.studio, "StudioService", LegacyService)
     rejected_id = "00000000-0000-4000-8000-000000000201"
     accepted_id = "00000000-0000-4000-8000-000000000202"
     payload = {"workspace": str(tmp_path), "bundle_id": "audio-1", "base_model": "openai/whisper-small"}
@@ -615,7 +615,7 @@ def test_studio_ipc_import_pairs_and_colab_login(tmp_path: Path, monkeypatch) ->
         )
 
     monkeypatch.setattr(
-        "dataforge.studio.service.run_loopback_oauth_login",
+        "dataforge_workbench.studio.service.run_loopback_oauth_login",
         fake_login,
     )
 
@@ -909,8 +909,8 @@ def test_studio_runs_cancel_stops_active_subprocess_and_handles_terminal(tmp_pat
     import sys
     import threading
 
-    from dataforge.studio.models import StudioRunRecord, utc_now_iso
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.models import StudioRunRecord, utc_now_iso
+    from dataforge_workbench.studio.service import StudioService
 
     ws = tmp_path / "ws_cancel"
     ws.mkdir()
@@ -980,8 +980,8 @@ def test_studio_runs_cancel_stops_active_subprocess_and_handles_terminal(tmp_pat
         assert orphaned["run"]["events"][-1]["stage"] == "cancelled"
 
         # Active local subprocess cancellation via run_local_script + studio.runs.cancel
-        from dataforge.studio.local import run_local_script
-        from dataforge.studio.telemetry import format_dataforge_event
+        from dataforge_workbench.studio.local import run_local_script
+        from dataforge_workbench.studio.telemetry import format_dataforge_event
 
         started = threading.Event()
         started_event = format_dataforge_event("started")
@@ -1115,7 +1115,7 @@ def test_studio_compare_allows_empty_prompt_when_prompts_provided_and_partial_co
     """Batch --prompts compare RPCs and partial colab_configure updates succeed over IPC."""
     import uuid
 
-    from dataforge.desktop.protocol import PROTOCOL_VERSION, parse_request
+    from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, parse_request
 
     for method, key_id in (
         ("studio.steering.compare", "vector_id"),
@@ -1212,7 +1212,7 @@ def test_studio_ipc_local_mlx_configure_and_launch(tmp_path: Path) -> None:
     import sys
     import uuid
 
-    from dataforge.desktop.protocol import PROTOCOL_VERSION, parse_request
+    from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, parse_request
 
     req = parse_request(
         json.dumps(
@@ -1273,8 +1273,8 @@ def test_studio_ipc_local_mlx_configure_and_launch(tmp_path: Path) -> None:
 def test_studio_ipc_huggingface_hub_roundtrip(tmp_path: Path, monkeypatch) -> None:
     import struct
 
-    from dataforge.security.secrets import InMemorySecretBackend
-    from dataforge.studio import HuggingFaceHubClient
+    from dataforge_workbench.security.secrets import InMemorySecretBackend
+    from dataforge_workbench.studio import HuggingFaceHubClient
 
     ws = tmp_path / "hf_ipc_ws"
     ws.mkdir()
@@ -1285,7 +1285,7 @@ def test_studio_ipc_huggingface_hub_roundtrip(tmp_path: Path, monkeypatch) -> No
 
     shared_backend = InMemorySecretBackend()
     monkeypatch.setattr(
-        "dataforge.security.secrets._select_backend",
+        "dataforge_workbench.security.secrets._select_backend",
         lambda _ws, _b=None: shared_backend,
     )
 
@@ -1338,15 +1338,15 @@ def test_studio_ipc_huggingface_hub_roundtrip(tmp_path: Path, monkeypatch) -> No
         raise AssertionError(f"Unexpected HF URL: {url}")
 
     monkeypatch.setattr(
-        "dataforge.studio.service.HuggingFaceHubClient",
+        "dataforge_workbench.studio.service.HuggingFaceHubClient",
         lambda tok: HuggingFaceHubClient(tok, opener=fake_opener),
     )
 
     vec_file = ws / "studio" / "vectors" / "vec-hf.json"
     vec_file.parent.mkdir(parents=True, exist_ok=True)
     vec_file.write_text(json.dumps({"vector": [0.2, -0.4]}), encoding="utf-8")
-    from dataforge.studio.models import SteeringVectorArtifact, utc_now_iso
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.models import SteeringVectorArtifact, utc_now_iso
+    from dataforge_workbench.studio.service import StudioService
 
     StudioService(ws)._save_vector(
         SteeringVectorArtifact(
@@ -1496,7 +1496,7 @@ def test_studio_ipc_ssh_configure_probe_and_secrets_roundtrip_without_echo(
                 "probe_error": None,
             }
 
-        monkeypatch.setattr("dataforge.studio.service.probe_ssh_remote", _fake_probe_ssh_remote)
+        monkeypatch.setattr("dataforge_workbench.studio.service.probe_ssh_remote", _fake_probe_ssh_remote)
         probe_res = _send(adapter, uid, "studio.ssh.probe", {"workspace": str(ws)})
         assert probe_res["reachable"] is True
         assert probe_res["gpu_name"] == "NVIDIA L40S"
@@ -1517,8 +1517,8 @@ def test_studio_ipc_ssh_configure_probe_and_secrets_roundtrip_without_echo(
 def test_preference_and_eval_rpc_contracts(tmp_path: Path) -> None:
     import hashlib
 
-    from dataforge.studio.eval_lab import EvalSuiteResult, ExperimentDiffResult
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.eval_lab import EvalSuiteResult, ExperimentDiffResult
+    from dataforge_workbench.studio.service import StudioService
 
     ws = tmp_path / "workspace"
     ws.mkdir()
@@ -1674,13 +1674,13 @@ def test_preference_finetune_and_notebook_rpc(tmp_path: Path) -> None:
 
 
 def test_phase_one_model_validation_and_round_trips() -> None:
-    from dataforge.studio.eval_lab import (
+    from dataforge_workbench.studio.eval_lab import (
         EvalRubricRule,
         EvalRubricSpec,
         EvalSuiteRequest,
     )
-    from dataforge.studio.finetune import FinetuneJobConfig
-    from dataforge.studio.models import ColabConfig, ColabFallbackState, StudioError
+    from dataforge_workbench.studio.finetune import FinetuneJobConfig
+    from dataforge_workbench.studio.models import ColabConfig, ColabFallbackState, StudioError
 
     state = ColabFallbackState("gpu_a100", "gpu_t4", attempted_specs=("gpu_a100", "gpu_t4"))
     assert ColabFallbackState.from_dict(state.to_dict()) == state
@@ -1704,8 +1704,8 @@ def test_phase_one_model_validation_and_round_trips() -> None:
 
 
 def test_phase_one_exports_and_eval_reject_symlinked_workspace_artifacts(tmp_path: Path) -> None:
-    from dataforge.studio.models import StudioError
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.models import StudioError
+    from dataforge_workbench.studio.service import StudioService
 
     ws = tmp_path / "workspace"
     svc = StudioService(ws)

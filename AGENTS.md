@@ -12,12 +12,12 @@ DataForge exposes four interfaces over the same workspace SQLite state and conte
 | :--- | :--- | :--- |
 | **Fast Synchronized CLI (`dforge` · `dataforge.live.v1`)** | **Primary AI agent interface** covering all **77 RPC methods** via Desktop Live IPC (or `--headless` bundled sidecar): workspace, ingest, jobs, datasets, review, search, export, Model Studio, Eval Lab, diagnostics, and plugins | Single-line compact JSON (`-c`), on-demand `schema`, filters (`--fields`, `--limit`, `--max-bytes`, `--summary`), guardrails (`--dry-run`, `--yes`), async `--wait`, `$steps[i]` batch chaining, semantic exit codes |
 | **Python CLI (`dataforge`)** | Offline single-node pipeline execution, `tool` dispatcher, and `dataforge live` LiveClient wrapper | Append `--json` (or `--compact` under `dataforge live`) for machine-readable output |
-| **Python API (`dataforge.studio.service.StudioService`)** | Direct in-process Python automation (`execution_mode="local"`, SFT `.jsonl/.csv/.tsv` import, `weights_*`, `vector_*`, `adapter_compare`, `model_export`) | Returns structured Python `dict[str, Any]` |
+| **Python API (`dataforge_workbench.studio.service.StudioService`)** | Direct in-process Python automation (`execution_mode="local"`, SFT `.jsonl/.csv/.tsv` import, `weights_*`, `vector_*`, `adapter_compare`, `model_export`) | Returns structured Python `dict[str, Any]` |
 | **Desktop App (`DataForge.app`)** | Interactive workspace onboarding, human review queue (`Review`), visual weight/neuron heatmaps, browser-based Google OAuth login, built-in CLI terminal overlay | Tauri v2 UI + Live IPC TCP bridge (`dataforge.live.v1`) backed by pure-stdlib `dataforge-sidecar` |
 
 **Agent Rule of Thumb:**
 - If you have shell access and do **not** need GUI visual inspection, prefer **Pure-CLI Agent v2 (`dforge -c ...`)** first: run `dforge -c agent-brief` once, inspect exact RPC parameters on demand with `dforge -c schema <method|ns>`, and pass `--fields` / `--limit` / `--max-bytes` / `--summary` to keep context compact.
-- Use Python **`StudioService`** (or `dataforge.cli.live_client.LiveClient`) when orchestrating directly from Python without invoking `dforge`.
+- Use Python **`StudioService`** (or `dataforge_workbench.cli.live_client.LiveClient`) when orchestrating directly from Python without invoking `dforge`.
 - If you are automating **DataForge Desktop UI** directly, follow **Section 3 (Critical Gates)** and **Section 4–5 (Desktop Shell & Tab Manual)**—all UI labels are listed in **English / Tiếng Việt** so you can operate regardless of the active language setting.
 
 ---
@@ -27,7 +27,7 @@ DataForge exposes four interfaces over the same workspace SQLite state and conte
 | Surface | Supported Platforms | Notes / Binary Acquisition |
 | :--- | :--- | :--- |
 | **Desktop App (`DataForge`)** | **macOS Apple Silicon (`arm64`)**, **Windows (`x64`)**, **Linux (`x64` / `arm64`)** | macOS uses `.dmg`/`.app`; Windows uses `dataforge-sidecar.exe` + NSIS `.exe` / `.msi`; Linux uses `.deb` / `.AppImage`. Prebuilt installers are produced natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) on GitHub Releases or built locally from source. |
-| **Python Core & CLI (`dataforge`)** | **macOS**, **Linux**, **Windows** | `src/dataforge/state/locks.py` uses POSIX `fcntl.flock` on macOS/Linux and `msvcrt.locking` on Windows, keeping SQLite workspace state authoritative across all 3 platforms. |
+| **Python Core & CLI (`dataforge`)** | **macOS**, **Linux**, **Windows** | `src/dataforge_workbench/state/locks.py` uses POSIX `fcntl.flock` on macOS/Linux and `msvcrt.locking` on Windows, keeping SQLite workspace state authoritative across all 3 platforms. |
 
 **Optional ML & Document Runtimes (Never Assumed Installed):**
 - The packaged Desktop sidecar ships **pure Python stdlib only**.
@@ -221,7 +221,7 @@ JSON
 ```
 
 ### 6.5 Python `LiveClient` & `dataforge live` Sync
-- `dataforge.cli.live_client.LiveClient` exposes:
+- `dataforge_workbench.cli.live_client.LiveClient` exposes:
   - `schema(filter=..., include_params=...)`
   - `rpc(..., dry_run=..., confirm=..., enforce_confirm=...)` and `batch(..., dry_run=..., confirm=..., enforce_confirm=...)`
   - `wait_job(...)`, `wait_run(...)`, `wait_plugin_install(...)` (matching terminal statuses + `DF_NOT_FOUND` exit `3` / `DF_WAIT_TIMEOUT` exit `5`)
@@ -270,7 +270,7 @@ dataforge export --workspace ./ws --run RUN_ID --output ./verified-dataset --jso
 ### Workflow B: Fine-Tune a Model & Export to GGUF (via `StudioService`)
 Use CLI for Colab OAuth / Notebook runs, or `StudioService` when running locally (`execution_mode="local"`) or importing SFT files directly and exporting GGUF:
 ```python
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.service import StudioService
 
 svc = StudioService("./ws")
 
@@ -346,7 +346,7 @@ dataforge studio steer-compare \
 ```
 To permanently bake a vector shard-by-shard into a multi-shard `.safetensors` model directory with O(1) RAM:
 ```python
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.service import StudioService
 
 svc = StudioService("./ws")
 info = svc.weights_inspect(artifact_path="/path/to/hf-checkpoint")

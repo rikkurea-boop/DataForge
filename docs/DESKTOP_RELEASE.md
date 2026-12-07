@@ -3,12 +3,12 @@
 ## Product & Support Scope
 
 - **Application:** `DataForge` (`com.dataforge.desktop`)
-- **Current version:** `0.6.0` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
+- **Current version:** `0.6.1` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
 - **Desktop targets (source & CI matrix):**
   - **macOS (`arm64` / `x86_64`, minimum macOS `11.0`):** `.app` & `.dmg`
   - **Windows (`x64` / `arm64`):** NSIS `.exe` setup & `.msi` installer (WebView2 bootstrapper configured)
   - **Linux (`x64` / `arm64`):** `.deb` package & `.AppImage` bundle (requires WebKitGTK 4.1 on target distro)
-- **Cross-platform file locking:** `src/dataforge/state/locks.py` uses POSIX `fcntl.flock` on macOS/Linux and Windows `msvcrt.locking` on Windows while keeping SQLite state authoritative.
+- **Cross-platform file locking:** `src/dataforge_workbench/state/locks.py` uses POSIX `fcntl.flock` on macOS/Linux and Windows `msvcrt.locking` on Windows while keeping SQLite state authoritative.
 - **Local-first execution & compute isolation:** TXT, Markdown, and SRT/VTT/ASS subtitle curation, O(1)-RAM Streaming Weight Surgery (`studio.weights.stream_bake`), and checkpoint directory inspection run locally inside the chosen workspace. Optional Local GPU/MPS LoRA & steering runs (`execution_mode="local"`) execute in the user's configured external Python ML environment (`local_python`), keeping the packaged desktop sidecar pure Python stdlib. Google Colab GPU integration activates only when configured by the user with their own Google OAuth 2.0 credentials (or via exported `.ipynb` notebooks).
 - **Windows isolation:** Community Python plugins and default local Studio workers require a filesystem and network sandbox backend. They fail closed on Windows while that backend is unavailable.
 - **Optional runtimes:** Missing optional dependencies (Docling, Unstructured, FFmpeg/FasterWhisper, local NLLB weights) are reported explicitly through diagnostics and never silently downloaded on startup.
@@ -49,7 +49,7 @@ What `npm run build:release` executes:
 5. Verifies signing/structure (`codesign --verify --deep --strict` + `.dmg` SHA-256 parity on macOS) and scans packaged binaries for leaked local build paths.
 
 Generated outputs appear under `apps/desktop/src-tauri/target/release/bundle/`:
-- **macOS:** `macos/DataForge.app` & `dmg/DataForge_0.6.0_aarch64.dmg`
+- **macOS:** `macos/DataForge.app` & `dmg/DataForge_0.6.1_aarch64.dmg`
 - **Windows:** `nsis/*.exe` & `msi/*.msi`
 - **Linux:** `deb/*.deb` & `appimage/*.AppImage`
 

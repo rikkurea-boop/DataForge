@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.studio import StudioError, StudioService
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.studio import StudioError, StudioService
 
 
 def _launch(service):
@@ -21,7 +21,7 @@ def _launch(service):
 def test_async_finetuning_survives_immediate_caller_exit(tmp_path):
     script = """
 import json, sys, time
-from dataforge.studio import StudioService
+from dataforge_workbench.studio import StudioService
 
 def runner(**kwargs):
     time.sleep(0.2)

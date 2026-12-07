@@ -4,6 +4,21 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-07
+
+### Added
+- **Canonical Contracts Registry & Drift Verification (`contracts/`, `scripts/generate_contracts.py`, `dforge`):** Added canonical JSON registries for Live IPC, MCP tools, and error catalogs with a pure-stdlib CI drift verifier (`generate_contracts.py --check`) and the `dforge` CLI alias (`pyproject.toml`).
+- **Commit-State Idempotency Ledger & Bounded Control-Lane Scheduler (`desktop/commit_state.py`, `desktop/scheduler.py`):** Added durable sidecar idempotency tracking and bounded concurrency scheduling across desktop RPC dispatch.
+- **2PC Multimodal Bundle Journal & Crash-Recovery Reconciler (`studio/migrations/0002_bundle_2pc_state.sql`, `studio/bundles.py`):** Added two-phase commit journaling and crash-recovery reconciliation for multimodal bundle materialization, plus isolated readonly bundle views and NTFS-safe cleanup.
+- **Fail-Closed Checkpoint Resume & Training Acceptance Gate (`studio/checkpoint_manifest.py`, `studio/checkpoint_store.py`, `studio/resume_contract.py`, `studio/split_guard.py`, `studio/training_acceptance.py`):** Added SHA-256 checkpoint manifest verification, runtime digest / split guards, durable Whisper checkpoints, MLX/VLM resume reconciliation, and extended preflight checks.
+- **Speech Normalization Profiles, Rubric Provenance & Pre-1.0 Roadmap (`studio/speech_normalization.py`, `studio/eval_provenance.py`, `studio/pair_quality.py`, `docs/ROADMAP.md`):** Added `strict_unicode_v1` / `vi_asr_v1` speech normalization, deterministic rubric provenance digests, and the pre-1.0 roadmap (`v0.6.x` → `v0.7.0` *Forge Impact* MVP → `v1.0.0` GA).
+
+### Changed
+- **PyPI Package & Import Namespace Rename (Issue #7):** Renamed the Python distribution to `dataforge-workbench` and the import namespace from `dataforge` to `src/dataforge_workbench/` (`pyproject.toml`, `apps/desktop/scripts/build_sidecar.py`), preserving wire protocol identifiers (`dataforge.desktop.v1`, `dataforge.live.v1`, `dataforge.plugin.v1`) and desktop product naming.
+
+### Fixed
+- **Windows SSH & Filesystem Hardening (`studio/ssh.py`, `live_ipc.rs`):** Enforced Windows owner-SID/`TokenOwner` ACL verification and safe cleanup for ephemeral SSH keys, added Win32 sharing-violation retries for artifact pinning, and fixed `live_ipc` auth timeout handling.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

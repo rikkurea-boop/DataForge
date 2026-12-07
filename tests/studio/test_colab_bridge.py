@@ -21,8 +21,8 @@ from urllib.request import urlopen
 
 import pytest
 
-from dataforge.studio import colab as colab_mod
-from dataforge.studio.colab import (
+from dataforge_workbench.studio import colab as colab_mod
+from dataforge_workbench.studio.colab import (
     _JUPYTER_STREAM_READ_BYTES,
     COLAB_SCOPE_FULL,
     DEFAULT_COLAB_SPECS,
@@ -45,7 +45,7 @@ from dataforge.studio.colab import (
     run_loopback_oauth_login,
     to_colab_runtime_key,
 )
-from dataforge.studio.models import StudioError
+from dataforge_workbench.studio.models import StudioError
 
 
 def test_pkce_and_oauth_url_generation() -> None:
@@ -480,8 +480,8 @@ def test_create_runtime_retries_transient_no_runtimes() -> None:
 def test_format_colab_operation_error_and_gpu_fallback() -> None:
     import pytest
 
-    from dataforge.studio.colab import _format_colab_operation_error
-    from dataforge.studio.models import StudioError
+    from dataforge_workbench.studio.colab import _format_colab_operation_error
+    from dataforge_workbench.studio.models import StudioError
 
     err_msg = _format_colab_operation_error(
         {
@@ -893,7 +893,7 @@ def test_real_tls_websocket_jupyter_round_trip(tmp_path: Path) -> None:
 
 
 def test_exec_scratchpad_colab_requires_connected_oauth_token(tmp_path: Path) -> None:
-    from dataforge.studio.service import StudioService
+    from dataforge_workbench.studio.service import StudioService
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -1148,7 +1148,7 @@ def test_download_file_to_path_contents_fallback_and_large_streaming_unavailable
 )
 def test_websocket_success_requires_matching_reply_and_idle(messages, ending, succeeds, monkeypatch):
     from types import SimpleNamespace
-    from dataforge.studio import colab
+    from dataforge_workbench.studio import colab
 
     class FakeSocket:
         def __init__(self):

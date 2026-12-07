@@ -14,16 +14,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.security import paths, sandbox, secrets, supply_chain
-from dataforge.studio import local
-from dataforge.studio.compute import ColabComputeBackend, ComputeLaunchRequest
-from dataforge.studio.huggingface import HuggingFaceHubClient, _StripAuthRedirectHandler
-from dataforge.studio.models import ColabConfig, StudioError
-from dataforge.studio.service import StudioService
-from dataforge.studio.ssh import _safe_remote_rel_path
-from dataforge.studio.telemetry import format_dataforge_event
-from dataforge.studio.weights import _extract_vector_values
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.security import paths, sandbox, secrets, supply_chain
+from dataforge_workbench.studio import local
+from dataforge_workbench.studio.compute import ColabComputeBackend, ComputeLaunchRequest
+from dataforge_workbench.studio.huggingface import HuggingFaceHubClient, _StripAuthRedirectHandler
+from dataforge_workbench.studio.models import ColabConfig, StudioError
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.ssh import _safe_remote_rel_path
+from dataforge_workbench.studio.telemetry import format_dataforge_event
+from dataforge_workbench.studio.weights import _extract_vector_values
 
 
 @pytest.mark.parametrize("name", ["CON", "nul.txt", "dir/PRN.json", "COM1.log", "LPT9", "aux", "a. /x", "a.", "a ", "x\x1fy", "x\x7fy"])
@@ -417,8 +417,8 @@ def test_hf_duplicate_normalized_destinations_fail_before_network(names):
 
 def test_plugin_archive_rejects_normalized_destination_collision(tmp_path):
     import tarfile
-    from dataforge.plugins.installer import _extract_archive
-    from dataforge.plugins.models import PluginError
+    from dataforge_workbench.plugins.installer import _extract_archive
+    from dataforge_workbench.plugins.models import PluginError
 
     archive = tmp_path / "source.tar"
     with tarfile.open(archive, "w") as output:

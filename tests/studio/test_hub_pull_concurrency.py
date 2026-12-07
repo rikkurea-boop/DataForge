@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio.huggingface import HuggingFaceHubClient
+from dataforge_workbench.studio.huggingface import HuggingFaceHubClient
 
 
 REVISION = "a" * 40
@@ -83,7 +83,7 @@ def test_destination_promotion_lock_is_shared_across_processes(tmp_path, monkeyp
     script = """
 import sys
 from pathlib import Path
-from dataforge.studio.huggingface import HuggingFaceHubClient
+from dataforge_workbench.studio.huggingface import HuggingFaceHubClient
 class Hub(HuggingFaceHubClient):
     def list_tree(self, *args, **kwargs):
         return [{"type": "file", "path": "train.txt"}]

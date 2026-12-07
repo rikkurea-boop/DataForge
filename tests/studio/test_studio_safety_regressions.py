@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.studio import StudioError, StudioService
-from dataforge.studio.colab import ColabExecutionNotStartedError
-from dataforge.studio.models import utc_now_iso
+from dataforge_workbench.studio import StudioError, StudioService
+from dataforge_workbench.studio.colab import ColabExecutionNotStartedError
+from dataforge_workbench.studio.models import utc_now_iso
 
 
 def _service_with_pairs(tmp_path):
@@ -17,7 +17,7 @@ def _service_with_pairs(tmp_path):
 
 
 def test_same_second_studio_invocations_have_distinct_run_ids(tmp_path, monkeypatch):
-    monkeypatch.setattr("dataforge.studio.service.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
+    monkeypatch.setattr("dataforge_workbench.studio.service.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
     service = _service_with_pairs(tmp_path)
     first = service.finetune_launch(base_model="Qwen/Qwen2.5-0.5B-Instruct", records=[{"input": "Q", "output": "A"}])
     second = service.finetune_launch(base_model="Qwen/Qwen2.5-0.5B-Instruct", records=[{"input": "Q", "output": "A"}])
@@ -34,7 +34,7 @@ def test_same_second_studio_invocations_have_distinct_run_ids(tmp_path, monkeypa
 
 
 def test_same_second_vector_edits_do_not_overwrite_previous_output(tmp_path, monkeypatch):
-    monkeypatch.setattr("dataforge.studio.service_weights.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
+    monkeypatch.setattr("dataforge_workbench.studio.service_weights.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
     service = _service_with_pairs(tmp_path)
     monkeypatch.setattr(service, "_launch_compute", lambda **kwargs: {
         "events": [{"stage": "steering_extracted", "layer_index": 2, "vector_dim": 2, "vector": [1.0, 2.0]}]
@@ -47,7 +47,7 @@ def test_same_second_vector_edits_do_not_overwrite_previous_output(tmp_path, mon
 
 
 def test_same_second_weight_operations_have_distinct_outputs(tmp_path, monkeypatch):
-    monkeypatch.setattr("dataforge.studio.service_weights.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
+    monkeypatch.setattr("dataforge_workbench.studio.service_weights.utc_now_iso", lambda: "2026-12-03T00:00:00Z")
     source = tmp_path / "model.safetensors"
     header = json.dumps({"model.layers.0.mlp.down_proj.weight": {
         "dtype": "F32", "shape": [2, 2], "data_offsets": [0, 16],

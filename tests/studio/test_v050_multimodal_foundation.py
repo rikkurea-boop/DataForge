@@ -6,6 +6,8 @@ import ast
 import hashlib
 import json
 import os
+import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -15,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.state import MigrationChecksumError, SQLiteStateRepository
-from dataforge.studio import (
+from dataforge_workbench.state import MigrationChecksumError, SQLiteStateRepository
+from dataforge_workbench.studio import (
     BUNDLE_SCHEMA_VERSION,
     DecodeBudget,
     LocalDirectoryChunkSink,
@@ -33,8 +35,8 @@ from dataforge.studio import (
     transfer_bundle_resumable,
     verify_output_manifest,
 )
-from dataforge.studio.local import StudioRunCancelled
-from dataforge.studio.recipes import OutputManifestSpec
+from dataforge_workbench.studio.local import StudioRunCancelled
+from dataforge_workbench.studio.recipes import OutputManifestSpec
 
 
 def _make_png_bytes(width: int, height: int, payload: bytes = b"px") -> bytes:
@@ -54,7 +56,7 @@ def _make_wav_file(path: Path, *, sample_rate: int = 16000, duration_s: float = 
 def test_studio_migration_isolation_and_checksum_fail_closed(tmp_path: Path) -> None:
     # Track B migrations remain strictly untouched.
     track_b = sorted(
-        path.name for path in Path("src/dataforge/state/migrations").glob("*.sql")
+        path.name for path in Path("src/dataforge_workbench/state/migrations").glob("*.sql")
     )
     assert track_b == [
         "0001_initial.sql",
@@ -73,17 +75,21 @@ def test_studio_migration_isolation_and_checksum_fail_closed(tmp_path: Path) -> 
             "multimodal_assets",
             "multimodal_bundles",
             "multimodal_bundle_assets",
+            "multimodal_bundle_commits",
         } <= store.state_repo.table_names()
 
     # Reopen is idempotent.
     with MultimodalBundleStore.for_workspace(ws) as reopened:
         rows = reopened.state_repo.migration_rows()
-        assert [(r["version"], r["name"]) for r in rows] == [(1, "0001_multimodal_bundles")]
+        assert [(r["version"], r["name"]) for r in rows] == [
+            (1, "0001_multimodal_bundles"),
+            (2, "0002_bundle_2pc_state"),
+        ]
 
     # Tampered migration checksum fails closed.
     tampered_dir = tmp_path / "tampered_migrations"
     tampered_dir.mkdir()
-    orig_sql = Path("src/dataforge/studio/migrations/0001_multimodal_bundles.sql").read_text(encoding="utf-8")
+    orig_sql = Path("src/dataforge_workbench/studio/migrations/0001_multimodal_bundles.sql").read_text(encoding="utf-8")
     (tampered_dir / "0001_multimodal_bundles.sql").write_text(orig_sql + "\n-- tampered\n", encoding="utf-8")
     with pytest.raises(MigrationChecksumError):
         SQLiteStateRepository(ws / "studio" / "multimodal.sqlite", migrations_dir=tampered_dir)
@@ -280,8 +286,10 @@ def test_bundle_split_leakage_safety_verification_and_readonly_view(tmp_path: Pa
             mounted_img = mounted / "images" / "a.png"
             assert mounted_img.read_bytes() == img_a.read_bytes()
             if os.name != "nt":
-                # Zero-copy hardlink shares inode with ArtifactStore object and blocks writes.
-                assert mounted_img.stat().st_ino == store.artifact_store._path_for_id(rec_a.artifact_id).stat().st_ino
+                # Isolated read-only copy: separate inode from canonical ArtifactStore object.
+                canonical_path = store.artifact_store._path_for_id(rec_a.artifact_id)
+                assert mounted_img.stat().st_ino != canonical_path.stat().st_ino
+                assert stat.S_IMODE(mounted_img.stat().st_mode) == 0o444
                 with pytest.raises(PermissionError):
                     mounted_img.write_bytes(b"mutate")
                 with pytest.raises(PermissionError):
@@ -858,8 +866,8 @@ def test_studio_service_vlm_ssh_remote_stages_bundle_before_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import dataforge.studio.service as studio_service_mod
-    from dataforge.studio.transport import TransferResult
+    import dataforge_workbench.studio.service as studio_service_mod
+    from dataforge_workbench.studio.transport import TransferResult
 
     monkeypatch.setenv("DATAFORGE_ALLOW_FILE_VAULT_FALLBACK", "1")
     ws = tmp_path / "ws_ssh"
@@ -937,3 +945,35 @@ def test_studio_service_vlm_ssh_remote_stages_bundle_before_run(
     assert res["run"]["status"] == "completed"
     assert res["run"]["config_summary"]["ssh_remote"] is True
     assert res["run"]["config_summary"]["verified_output_manifest"]["verified"] is True
+
+
+def test_cleanup_readonly_view_retries_transient_permission_error_and_clears_readonly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataforge_workbench.studio import bundles as studio_bundles
+
+    view_dir = tmp_path / "ro_view"
+    (view_dir / "assets").mkdir(parents=True)
+    ro_file = view_dir / "assets" / "sample.bin"
+    ro_file.write_bytes(b"readonly-payload")
+    os.chmod(ro_file, 0o444)
+
+    real_rmtree = shutil.rmtree
+    attempts = [0]
+
+    def flaky_rmtree(path, *args, **kwargs):
+        attempts[0] += 1
+        if attempts[0] == 1:
+            handler = kwargs.get("onexc") or kwargs.get("onerror")
+            if handler is not None:
+                handler(lambda p: os.unlink(p), str(ro_file), PermissionError("readonly"))
+            raise PermissionError("transient handle lock")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(studio_bundles.shutil, "rmtree", flaky_rmtree)
+    monkeypatch.setattr(studio_bundles.time, "sleep", lambda _s: None)
+
+    cleanup_readonly_view(view_dir)
+    assert attempts[0] == 2
+    assert not view_dir.exists()

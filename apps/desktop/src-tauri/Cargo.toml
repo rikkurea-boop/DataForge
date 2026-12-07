@@ -1,6 +1,6 @@
 [package]
 name = "dataforge-desktop"
-version = "0.6.0"
+version = "0.6.1"
 description = "DataForge native desktop shell"
 authors = ["DataForge"]
 license = "Apache-2.0"

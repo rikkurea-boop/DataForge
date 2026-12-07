@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from dataforge.security.secrets import (
+from dataforge_workbench.security.secrets import (
     FileFallbackSecretBackend, InMemorySecretBackend, SECRET_HF_TOKEN, WorkspaceSecretVault, secure_wipe_file,
 )
 

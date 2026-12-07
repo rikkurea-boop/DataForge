@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio import service as service_module
-from dataforge.studio.models import ContrastivePair, StudioRunRecord
-from dataforge.studio.service import StudioService
-from dataforge.studio.telemetry import consume_dataforge_event_lines, parse_dataforge_events
-from dataforge.studio.weights_codec import _bf16_u16_to_float, _decode_float_slice
+from dataforge_workbench.studio import service as service_module
+from dataforge_workbench.studio.models import ContrastivePair, StudioRunRecord
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.studio.telemetry import consume_dataforge_event_lines, parse_dataforge_events
+from dataforge_workbench.studio.weights_codec import _bf16_u16_to_float, _decode_float_slice
 
 
 @pytest.mark.parametrize("container", [bytes, bytearray, memoryview])

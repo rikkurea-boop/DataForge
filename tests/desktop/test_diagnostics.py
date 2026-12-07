@@ -1,5 +1,5 @@
-from dataforge.diagnostics.catalog import CATALOG, make_finding
-from dataforge.domain import DiagnosticSeverity
+from dataforge_workbench.diagnostics.catalog import CATALOG, make_finding
+from dataforge_workbench.domain import DiagnosticSeverity
 
 
 def test_desktop_diagnostics_are_exact_and_additive() -> None:

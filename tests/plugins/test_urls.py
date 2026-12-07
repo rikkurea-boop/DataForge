@@ -5,16 +5,16 @@ from typing import ClassVar
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.artifacts.record_ndjson import iter_record_ndjson
-from dataforge.cli.single_node import init_workspace
-from dataforge.multiworker.service import MultiworkerService
-from dataforge.plugins import url_plugins, url_transport
-from dataforge.plugins.models import PluginError
-from dataforge.plugins.url import canonicalize_url, classify_url
-from dataforge.plugins.url_transport import PublicHttpClient
-from dataforge.sources import SourceIngestionService
-from dataforge.state import SQLiteSourceStateRepository
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.artifacts.record_ndjson import iter_record_ndjson
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.multiworker.service import MultiworkerService
+from dataforge_workbench.plugins import url_plugins, url_transport
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.plugins.url import canonicalize_url, classify_url
+from dataforge_workbench.plugins.url_transport import PublicHttpClient
+from dataforge_workbench.sources import SourceIngestionService
+from dataforge_workbench.state import SQLiteSourceStateRepository
 
 
 class FixtureResponse:
@@ -261,7 +261,7 @@ def test_redirect_to_private_host_is_rejected_before_followup_request(
 def test_interrupted_download_removes_partial_staging_file(
     http_fixture_url, tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr("dataforge.plugins.url_transport._IO_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr("dataforge_workbench.plugins.url_transport._IO_TIMEOUT_SECONDS", 0.2)
     client = PublicHttpClient(
         resolver=_test_resolver,
         private_test_hosts={"example.test"},
@@ -401,7 +401,7 @@ def test_builtin_url_import_publishes_canonical_m3_source(
     ("<p>one\n <span>two</span>\t three</p>", "one two three"),
 ])
 def test_html_inline_boundaries_follow_original_text(html, expected):
-    from dataforge.plugins.url_plugins import _ReadableHtml
+    from dataforge_workbench.plugins.url_plugins import _ReadableHtml
 
     parser = _ReadableHtml()
     # Network chunks can split a word in exactly the same way as inline tags.

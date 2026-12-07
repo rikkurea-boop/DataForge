@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.studio.models import StudioError
-from dataforge.studio.steering import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.steering import (
     extract_mean_diff_direction,
     orthogonalize_weight_matrix,
     project_score,

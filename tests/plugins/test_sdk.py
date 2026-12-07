@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import io
 
-from dataforge.plugins.models import PLUGIN_API_VERSION, PLUGIN_PROTOCOL, PluginError
-from dataforge.plugins.protocol import encode_frame, read_frame
-from dataforge.plugins.sdk import serve
+from dataforge_workbench.plugins.models import PLUGIN_API_VERSION, PLUGIN_PROTOCOL, PluginError
+from dataforge_workbench.plugins.protocol import encode_frame, read_frame
+from dataforge_workbench.plugins.sdk import serve
 
 _ID = "a6e5b9b6-4df6-47c5-92ec-0ab1e18b795d"
 

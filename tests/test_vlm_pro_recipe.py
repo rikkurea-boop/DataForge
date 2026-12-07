@@ -10,19 +10,19 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from dataforge.studio.bundles import (
+from dataforge_workbench.studio.bundles import (
     DecodeBudget,
     MultimodalBundleStore,
     MultimodalSample,
 )
-from dataforge.studio.models import StudioError
-from dataforge.studio.recipes import (
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.recipes import (
     RecipeCapabilities,
     compute_plan_digest,
     verify_output_manifest,
 )
-from dataforge.studio.recipes_vlm import TrlVlmSftRecipe
-from dataforge.studio.training_config import ProTrainingConfig
+from dataforge_workbench.studio.recipes_vlm import TrlVlmSftRecipe
+from dataforge_workbench.studio.training_config import ProTrainingConfig
 
 
 def _write_png(path, intensity):

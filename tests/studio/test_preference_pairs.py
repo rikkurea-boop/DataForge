@@ -6,16 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.datasets import m11
-from dataforge.studio.models import StudioError
-from dataforge.studio.pairs import (
+from dataforge_workbench.datasets import m11
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.pairs import (
     StudioPairStore,
     export_preference_from_dataset_rows,
     export_preference_jsonl,
     import_sft_pairs_file,
     read_dataset_export_rows,
 )
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.service import StudioService
 
 
 def test_export_empty_preference_store(tmp_path: Path) -> None:
@@ -206,7 +206,7 @@ def test_windows_none_pin_handle_omits_dir_fd_kwargs(monkeypatch, tmp_path: Path
     import contextlib
     import os as std_os
 
-    from dataforge.studio import finetune_mlx, pairs, service_eval
+    from dataforge_workbench.studio import finetune_mlx, pairs, service_eval
 
     class _NoDirFdOs:
         def __getattr__(self, name: str):

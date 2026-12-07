@@ -7,12 +7,12 @@ from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_LZMA, ZipFile
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import encode_frame, parse_request
-from dataforge.studio import eval_lab, service_eval
-from dataforge.studio.eval_lab import (
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import encode_frame, parse_request
+from dataforge_workbench.studio import eval_lab, service_eval
+from dataforge_workbench.studio.eval_lab import (
     EvalRubricRule,
     EvalRubricSpec,
     EvalSampleScore,
@@ -22,8 +22,8 @@ from dataforge.studio.eval_lab import (
     diff_experiment_runs,
     grade_rubric_suite,
 )
-from dataforge.studio.models import StudioError, StudioRunRecord
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.models import StudioError, StudioRunRecord
+from dataforge_workbench.studio.service import StudioService
 
 
 def _grade(rules, *samples, threshold=70):

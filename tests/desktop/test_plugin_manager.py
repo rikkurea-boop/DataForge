@@ -13,20 +13,20 @@ from uuid import uuid4
 
 import pytest
 
-import dataforge.desktop.adapter as adapter_module
-import dataforge.plugins.installer as installer_module
-from dataforge.desktop.__main__ import serve
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.errors import ProtocolFault
-from dataforge.desktop.protocol import (
+import dataforge_workbench.desktop.adapter as adapter_module
+import dataforge_workbench.plugins.installer as installer_module
+from dataforge_workbench.desktop.__main__ import serve
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.errors import ProtocolFault
+from dataforge_workbench.desktop.protocol import (
     PROTOCOL_VERSION,
     encode_frame,
     parse_request,
     read_frame,
 )
-from dataforge.plugins.host import PluginHost
-from dataforge.plugins.models import PluginError
-from dataforge.plugins.registry import PluginRegistry, _tree_sha256
+from dataforge_workbench.plugins.host import PluginHost
+from dataforge_workbench.plugins.models import PluginError
+from dataforge_workbench.plugins.registry import PluginRegistry, _tree_sha256
 
 
 def _request(method: str, payload: dict[str, object]) -> object:
@@ -107,7 +107,7 @@ def _serve_plugin_messages(
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", PreparedAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", PreparedAdapter)
     incoming = io.BytesIO(
         encode_frame(json.dumps({"protocol": PROTOCOL_VERSION, "type": "hello"}).encode())
         + b"".join(
@@ -198,7 +198,7 @@ def test_plugin_invoke_uses_installed_revision_not_manifest_revision(tmp_path, m
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("dataforge.desktop.__main__.DesktopAdapter", GuardingAdapter)
+    monkeypatch.setattr("dataforge_workbench.desktop.__main__.DesktopAdapter", GuardingAdapter)
 
     def frame(method: str, payload: dict[str, object]) -> bytes:
         return encode_frame(json.dumps({
@@ -898,10 +898,10 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
     from types import SimpleNamespace
     from uuid import UUID
 
-    from dataforge.desktop import __main__ as sidecar_main
-    from dataforge.desktop.capabilities import CapabilityRegistry
-    from dataforge.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
-    from dataforge.plugins.host import PluginHost
+    from dataforge_workbench.desktop import __main__ as sidecar_main
+    from dataforge_workbench.desktop.capabilities import CapabilityRegistry
+    from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+    from dataforge_workbench.plugins.host import PluginHost
 
     class ImmediateThread:
         def __init__(self, *, target, **_kwargs) -> None:
@@ -1084,7 +1084,7 @@ def test_package_worker_labels_import_verification_failure(
     from io import BytesIO
     from types import ModuleType
 
-    from dataforge.plugins import package_worker
+    from dataforge_workbench.plugins import package_worker
 
     environment = tmp_path / "environment"
     target = environment / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
@@ -1133,8 +1133,8 @@ def test_package_worker_labels_import_verification_failure(
 def test_capability_verification_failure_has_phase_and_cleanup_evidence(
     tmp_path, monkeypatch
 ) -> None:
-    from dataforge.desktop.capabilities import CapabilityRegistry
-    from dataforge.plugins.installer import PluginInstaller
+    from dataforge_workbench.desktop.capabilities import CapabilityRegistry
+    from dataforge_workbench.plugins.installer import PluginInstaller
 
     registry = PluginRegistry(storage_root=tmp_path / "plugins")
     installer = PluginInstaller(registry)

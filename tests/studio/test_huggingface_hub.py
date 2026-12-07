@@ -14,8 +14,8 @@ from typing import Self
 
 import pytest
 
-from dataforge.security.secrets import SECRET_HF_TOKEN, InMemorySecretBackend
-from dataforge.studio import (
+from dataforge_workbench.security.secrets import SECRET_HF_TOKEN, InMemorySecretBackend
+from dataforge_workbench.studio import (
     HuggingFaceHubClient,
     StudioError,
     StudioRunRecord,
@@ -24,8 +24,8 @@ from dataforge.studio import (
     mask_hf_token,
     validate_hf_repo_id,
 )
-from dataforge.studio.huggingface import _StripAuthRedirectHandler
-from dataforge.studio.models import SteeringVectorArtifact, utc_now_iso
+from dataforge_workbench.studio.huggingface import _StripAuthRedirectHandler
+from dataforge_workbench.studio.models import SteeringVectorArtifact, utc_now_iso
 
 _PINNED_SHA = "0123456789abcdef0123456789abcdef01234567"
 _SECRET_TOKEN = "hf_testSuperSecretToken9876543210"
@@ -89,7 +89,7 @@ def _new_service(tmp_path: Path, opener: _MockHfOpener | None = None) -> StudioS
 
 
 def test_huggingface_module_is_pure_python_stdlib() -> None:
-    src_path = Path(__file__).resolve().parents[2] / "src" / "dataforge" / "studio" / "huggingface.py"
+    src_path = Path(__file__).resolve().parents[2] / "src" / "dataforge_workbench" / "studio" / "huggingface.py"
     tree = ast.parse(src_path.read_text(encoding="utf-8"))
     roots: set[str] = set()
     for node in ast.walk(tree):
@@ -99,7 +99,7 @@ def test_huggingface_module_is_pure_python_stdlib() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             roots.add(node.module.split(".")[0])
 
-    allowed = sys.stdlib_module_names | {"dataforge", "__future__"}
+    allowed = sys.stdlib_module_names | {"dataforge_workbench", "__future__"}
     assert roots <= allowed, f"Non-stdlib imports found: {sorted(roots - allowed)}"
 
 

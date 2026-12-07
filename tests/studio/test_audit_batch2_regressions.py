@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.artifacts.record_ndjson import RecordNDJSONWriter
-from dataforge.cli.single_node import init_workspace
-from dataforge.domain.artifact import Artifact
-from dataforge.domain.external_job import ExternalJobState
-from dataforge.domain.record import Record
-from dataforge.external import ExternalJobCoordinator
-from dataforge.media import (
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.artifacts.record_ndjson import RecordNDJSONWriter
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.domain.artifact import Artifact
+from dataforge_workbench.domain.external_job import ExternalJobState
+from dataforge_workbench.domain.record import Record
+from dataforge_workbench.external import ExternalJobCoordinator
+from dataforge_workbench.media import (
     ASRDecodingConfig,
     ASRResult,
     ASRSegment,
@@ -26,19 +26,19 @@ from dataforge.media import (
     FasterWhisperConfig,
     PublishedMediaArtifact,
 )
-from dataforge.media.errors import MediaFailure
-from dataforge.pipeline.stage import StageContext
-from dataforge.security.supply_chain import ModelSecurityPolicy, scan_model_artifact
-from dataforge.state import (
+from dataforge_workbench.media.errors import MediaFailure
+from dataforge_workbench.pipeline.stage import StageContext
+from dataforge_workbench.security.supply_chain import ModelSecurityPolicy, scan_model_artifact
+from dataforge_workbench.state import (
     ExternalJobError,
     SQLiteExternalJobRepository,
     SQLiteStateRepository,
     StateError,
 )
-from dataforge.studio.colab import ColabApiClient, ColabTokenStore
-from dataforge.studio.models import StudioError
-from dataforge.studio.service import StudioService
-from dataforge.teachers import (
+from dataforge_workbench.studio.colab import ColabApiClient, ColabTokenStore
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.service import StudioService
+from dataforge_workbench.teachers import (
     LocalTeacherAdapter,
     TeacherRequestConfig,
     TeacherRequestStage,
@@ -115,7 +115,7 @@ def test_external_coordinator_rejects_mismatched_job_for_request(tmp_path: Path)
             schema_version="1",
             metadata={"record_count": 1},
         )
-        from dataforge.media.models import RecordArtifact
+        from dataforge_workbench.media.models import RecordArtifact
 
         rec_art = RecordArtifact(f"asset-{name}", art, ref, 1)
         cfg = TeacherRequestConfig("local", "reference-v1", f"prompt-{name}", "1")

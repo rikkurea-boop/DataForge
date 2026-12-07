@@ -6,8 +6,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from dataforge import studio as studio_pkg
-from dataforge.studio import (
+from dataforge_workbench import studio as studio_pkg
+from dataforge_workbench.studio import (
     EXPORT_STREAM_DOWNLOAD_CAP_BYTES,
     ColabComputeBackend,
     ComputeBackend,
@@ -24,19 +24,19 @@ from dataforge.studio import (
     format_dataforge_event,
     parse_dataforge_events,
 )
-from dataforge.studio import (
+from dataforge_workbench.studio import (
     colab as colab_mod,
 )
-from dataforge.studio import (
+from dataforge_workbench.studio import (
     finetune as finetune_mod,
 )
-from dataforge.studio import (
+from dataforge_workbench.studio import (
     service as service_mod,
 )
-from dataforge.studio import (
+from dataforge_workbench.studio import (
     weights as weights_mod,
 )
-from dataforge.studio.models import utc_now_iso
+from dataforge_workbench.studio.models import utc_now_iso
 
 
 class _CustomBackend:
@@ -299,7 +299,7 @@ def test_split_module_reexports_and_numpy_patch_compatibility(tmp_path: Path, mo
 
 
 def test_telemetry_history_retains_latest_results_with_bounded_progress():
-    from dataforge.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS, append_telemetry_event
+    from dataforge_workbench.studio.telemetry import MAX_LIVE_TELEMETRY_EVENTS, append_telemetry_event
 
     events = []
     for index in range(1000):

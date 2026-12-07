@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.plugins.host import PluginHost, _next_frame
-from dataforge.plugins.manifest import load_manifest
-from dataforge.plugins.models import PLUGIN_API_VERSION, PLUGIN_PROTOCOL, PluginError
-from dataforge.plugins.protocol import encode_frame
-from dataforge.plugins.registry import (
+from dataforge_workbench.plugins.host import PluginHost, _next_frame
+from dataforge_workbench.plugins.manifest import load_manifest
+from dataforge_workbench.plugins.models import PLUGIN_API_VERSION, PLUGIN_PROTOCOL, PluginError
+from dataforge_workbench.plugins.protocol import encode_frame
+from dataforge_workbench.plugins.registry import (
     PluginRegistry,
     _contains_symlinks,
     _has_symlink_component,

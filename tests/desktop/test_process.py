@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from dataforge.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
 
 
 def test_real_module_process_keeps_stdout_protocol_only() -> None:
@@ -39,7 +39,7 @@ def test_real_module_process_keeps_stdout_protocol_only() -> None:
         for message in messages
     )
     process = subprocess.Popen(
-        [sys.executable, "-m", "dataforge.desktop"],
+        [sys.executable, "-m", "dataforge_workbench.desktop"],
         cwd=repository_root,
         env=environment,
         stdin=subprocess.PIPE,
@@ -60,10 +60,10 @@ def test_real_module_process_keeps_stdout_protocol_only() -> None:
     assert ready == {
         "protocol": PROTOCOL_VERSION,
         "type": "ready",
-        "dataforge_version": "0.6.0",
+        "dataforge_version": "0.6.1",
     }
     assert health["type"] == "response" and health["id"] == request_id
-    assert health["result"] == {"state": "healthy", "dataforge_version": "0.6.0"}
+    assert health["result"] == {"state": "healthy", "dataforge_version": "0.6.1"}
     assert shutdown["id"] == shutdown_id
     assert shutdown["result"] == {"state": "stopping"}
 
@@ -71,6 +71,6 @@ def test_real_module_process_keeps_stdout_protocol_only() -> None:
 def test_desktop_adapter_import_does_not_load_optional_runtime_modules() -> None:
     import importlib
 
-    importlib.import_module("dataforge.desktop")
+    importlib.import_module("dataforge_workbench.desktop")
     optional_roots = {"argilla", "docling", "faster_whisper", "torch", "transformers"}
     assert not optional_roots.intersection(sys.modules)

@@ -1,0 +1,55 @@
+{
+  "codes": [
+    {
+      "code": "DF614",
+      "safe_summary": "DESKTOP_PROTOCOL_VERSION_UNSUPPORTED",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF615",
+      "safe_summary": "DESKTOP_FRAME_INVALID",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF616",
+      "safe_summary": "DESKTOP_FRAME_TOO_LARGE",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF617",
+      "safe_summary": "DESKTOP_JSON_INVALID",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF618",
+      "safe_summary": "DESKTOP_REQUEST_INVALID",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF619",
+      "safe_summary": "DESKTOP_METHOD_UNSUPPORTED",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF622",
+      "safe_summary": "DESKTOP_HANDSHAKE_FAILED",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF627",
+      "safe_summary": "DESKTOP_RESPONSE_INVALID",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF629",
+      "safe_summary": "DESKTOP_INTERNAL_ERROR",
+      "severity": "ERROR"
+    },
+    {
+      "code": "DF910",
+      "safe_summary": "PLUGIN_OPERATION_FAILED",
+      "severity": "ERROR"
+    }
+  ],
+  "schema_version": "dataforge.contracts.errors.v1"
+}

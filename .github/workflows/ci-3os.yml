@@ -100,7 +100,8 @@ jobs:
           else
             PY=".venv/Scripts/python.exe"
           fi
-          "$PY" -m pytest -q -m "not integration" tests/desktop tests/plugins tests/studio tests/subtitles tests/test_audio_stt_bundles.py tests/test_pro_text_runners.py tests/test_pro_training_config.py tests/test_speech_metrics.py tests/test_v06_security_contracts.py tests/test_v06_service_integration.py tests/test_vlm_pro_recipe.py tests/test_whisper_lora_recipe.py
+          "$PY" scripts/generate_contracts.py --check
+          "$PY" -m pytest -q -m "not integration" tests/desktop tests/plugins tests/studio tests/subtitles tests/test_audio_stt_bundles.py tests/test_pro_text_runners.py tests/test_pro_training_config.py tests/test_speech_metrics.py tests/test_v06_security_contracts.py tests/test_v06_service_integration.py tests/test_vlm_pro_recipe.py tests/test_whisper_lora_recipe.py tests/test_v061_remediation.py tests/test_v061_hardware_e2e.py tests/test_v061_architecture_2pc.py
           if [ "$(uname -s)" = "Linux" ]; then
             "$PY" -m pytest -rs -v tests/studio/test_security_week1.py -k "test_live_linux_landlock_enforces_workspace_write_isolation"
           elif [ "$(uname -s)" = "Darwin" ]; then

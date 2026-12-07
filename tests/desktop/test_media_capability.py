@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.domain.artifact import Artifact
-from dataforge.domain.asset import SourceAsset
-from dataforge.media import AudioExtractStage, FFmpegConfig, MediaSourceInput
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.domain.artifact import Artifact
+from dataforge_workbench.domain.asset import SourceAsset
+from dataforge_workbench.media import AudioExtractStage, FFmpegConfig, MediaSourceInput
 
 _FORMATS = {
     ".wav": ("-c:a", "pcm_s16le"),

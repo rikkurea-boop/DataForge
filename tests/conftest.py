@@ -14,8 +14,8 @@ def local_worker_on_windows(monkeypatch):
 def community_plugin_worker_on_windows(monkeypatch):
     """Exercise the real child protocol with controlled fixture plugins on Windows."""
     if os.name == "nt":
-        from dataforge.plugins import host
-        from dataforge.security.sandbox import SandboxedLaunch
+        from dataforge_workbench.plugins import host
+        from dataforge_workbench.security.sandbox import SandboxedLaunch
 
         def prepare_fixture(command, policy):
             assert policy.mode == "enforce"

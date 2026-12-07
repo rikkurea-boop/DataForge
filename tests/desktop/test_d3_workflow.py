@@ -6,15 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.artifacts.local import LocalArtifactStore
-from dataforge.connectors.errors import ConnectorError, ConnectorErrorKind
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.protocol import ProtocolFault, parse_request
-from dataforge.domain.artifact import ArtifactRef
-from dataforge.multiworker.service import MultiworkerService
-from dataforge.plugins.host import PluginHost
-from dataforge.plugins.registry import PluginRegistry
-from dataforge.state import RunLockBusyError, SQLiteSourceStateRepository
+from dataforge_workbench.artifacts.local import LocalArtifactStore
+from dataforge_workbench.connectors.errors import ConnectorError, ConnectorErrorKind
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.protocol import ProtocolFault, parse_request
+from dataforge_workbench.domain.artifact import ArtifactRef
+from dataforge_workbench.multiworker.service import MultiworkerService
+from dataforge_workbench.plugins.host import PluginHost
+from dataforge_workbench.plugins.registry import PluginRegistry
+from dataforge_workbench.state import RunLockBusyError, SQLiteSourceStateRepository
 
 
 def _request(
@@ -189,7 +189,7 @@ def test_file_ingest_rejects_invalid_explicit_selection_without_artifacts(
 
 
 def test_profile_capabilities_are_suffix_specific_and_truthful(tmp_path, monkeypatch):
-    from dataforge.desktop import capabilities
+    from dataforge_workbench.desktop import capabilities
 
     monkeypatch.setattr(capabilities, "application_support_dir", lambda: tmp_path)
     adapter = DesktopAdapter(start_workers=False)

@@ -11,9 +11,9 @@ from uuid import UUID
 
 import pytest
 
-from dataforge.desktop.__main__ import _serve_requests
-from dataforge.desktop.adapter import _finetune_options
-from dataforge.desktop.protocol import (
+from dataforge_workbench.desktop.__main__ import _serve_requests
+from dataforge_workbench.desktop.adapter import _finetune_options
+from dataforge_workbench.desktop.protocol import (
     MAX_PAYLOAD_BYTES,
     PROTOCOL_VERSION,
     ProtocolFault,
@@ -22,8 +22,8 @@ from dataforge.desktop.protocol import (
     parse_request,
     read_frame,
 )
-from dataforge.security import paths as artifact_paths
-from dataforge.security.secrets import redact_secret_text
+from dataforge_workbench.security import paths as artifact_paths
+from dataforge_workbench.security.secrets import redact_secret_text
 
 _FIXTURE = (
     Path(__file__).parents[2]
@@ -144,7 +144,10 @@ def test_windows_artifact_pinning_distinguishes_missing_paths(monkeypatch, error
     else:
         assert type(error.value) is OSError
         assert f"Win32 error {error_code}" in str(error.value)
-    get_last_error.assert_called_once_with()
+    if error_code == 32:
+        assert get_last_error.call_count == 5
+    else:
+        get_last_error.assert_called_once_with()
     kernel.CloseHandle.assert_not_called()
 
 
@@ -414,7 +417,7 @@ def test_plugin_manager_rejects_noncanonical_or_unconfirmed_payloads(
 
 
 def test_path_fields_accept_windows_absolute_paths_and_reject_relative(monkeypatch) -> None:
-    import dataforge.desktop.protocol as proto
+    import dataforge_workbench.desktop.protocol as proto
 
     monkeypatch.setattr(proto, "Path", PureWindowsPath)
     parsed = parse_request(
@@ -620,7 +623,7 @@ def test_oversized_numeric_strings_are_protocol_faults(method, payload, key, val
 
 
 def test_numeric_conversion_failure_is_a_protocol_fault(monkeypatch):
-    from dataforge.desktop import protocol
+    from dataforge_workbench.desktop import protocol
 
     def failed_conversion(_value):
         raise ValueError("integer conversion failed")

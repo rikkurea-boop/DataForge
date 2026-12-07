@@ -8,9 +8,9 @@ from types import ModuleType
 
 import pytest
 
-import dataforge.plugins.installer as installer_module
-from dataforge.desktop.capabilities import _packages_match
-from dataforge.plugins.package_worker import _read_request, run
+import dataforge_workbench.plugins.installer as installer_module
+from dataforge_workbench.desktop.capabilities import _packages_match
+from dataforge_workbench.plugins.package_worker import _read_request, run
 
 
 def _request(
@@ -114,7 +114,7 @@ def test_package_worker_uses_fixed_wheel_only_pip_and_verifies_known_capability(
         module.__path__ = []
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(
-        "dataforge.plugins.package_worker.importlib.import_module",
+        "dataforge_workbench.plugins.package_worker.importlib.import_module",
         lambda name: imports.append(name),
     )
 
@@ -158,7 +158,7 @@ def test_package_worker_fails_closed_when_pip_check_finds_inconsistent_runtime(
 
     imported: list[str] = []
     monkeypatch.setattr(
-        "dataforge.plugins.package_worker.importlib.import_module",
+        "dataforge_workbench.plugins.package_worker.importlib.import_module",
         lambda name: imported.append(name),
     )
 

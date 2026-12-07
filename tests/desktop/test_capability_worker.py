@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dataforge.desktop.capability_worker import _read_request
+from dataforge_workbench.desktop.capability_worker import _read_request
 
 
 def _request(**fields: object) -> bytes:
@@ -43,7 +43,7 @@ def test_optional_packages_are_loaded_only_in_the_child_process(tmp_path: Path) 
     (site_packages / "capability_marker.py").write_text('VALUE = "isolated"\n', encoding="utf-8")
     source_root = Path(__file__).resolve().parents[2] / "src"
     code = (
-        "import sys; from dataforge.desktop.capability_worker import _activate_site_packages; "
+        "import sys; from dataforge_workbench.desktop.capability_worker import _activate_site_packages; "
         "_activate_site_packages([sys.argv[1]]); import capability_marker; "
         "print(capability_marker.VALUE)"
     )

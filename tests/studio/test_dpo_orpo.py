@@ -11,13 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from dataforge.studio.finetune import (
+from dataforge_workbench.studio.finetune import (
     FinetuneJobConfig,
     render_unsloth_training_script,
     write_unsloth_notebook,
 )
-from dataforge.studio.models import StudioError
-from dataforge.studio.service import StudioService
+from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.service import StudioService
 
 
 def _config(**overrides) -> FinetuneJobConfig:

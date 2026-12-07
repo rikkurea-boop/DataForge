@@ -10,12 +10,12 @@ from uuid import uuid4
 
 import pytest
 
-from dataforge.cli.single_node import init_workspace
-from dataforge.desktop.adapter import DesktopAdapter
-from dataforge.desktop.protocol import parse_request
-from dataforge.studio import colab
-from dataforge.studio.models import ColabFallbackState, StudioError, StudioRunRecord
-from dataforge.studio.service import StudioService, wait_for_active_runs
+from dataforge_workbench.cli.single_node import init_workspace
+from dataforge_workbench.desktop.adapter import DesktopAdapter
+from dataforge_workbench.desktop.protocol import parse_request
+from dataforge_workbench.studio import colab
+from dataforge_workbench.studio.models import ColabFallbackState, StudioError, StudioRunRecord
+from dataforge_workbench.studio.service import StudioService, wait_for_active_runs
 
 
 def test_preference_to_eval_offline(tmp_path: Path, monkeypatch) -> None:
@@ -180,8 +180,8 @@ def test_preference_to_eval_offline(tmp_path: Path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("explicit_records", [True, False])
 def test_preference_launch_exports_dataset_rows(tmp_path: Path, monkeypatch, explicit_records: bool) -> None:
-    from dataforge.datasets import m11
-    from dataforge.studio.pairs import import_sft_pairs_file
+    from dataforge_workbench.datasets import m11
+    from dataforge_workbench.studio.pairs import import_sft_pairs_file
 
     service = StudioService(tmp_path)
     custom_order = ["L4", "T4"]
