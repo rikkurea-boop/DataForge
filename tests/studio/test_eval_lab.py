@@ -42,6 +42,7 @@ def _grade(rules, *samples, threshold=70):
         ("json_schema", {"schema": {"type": "boolean"}}, "true", "1"),
         ("min_length", {"target": "5"}, "  hello  ", " hi "),
         ("max_length", {"threshold": 5}, "  hello  ", " hello! "),
+        ("word_count", {"target": "2..4"}, "one two", "one"),
         ("token_overlap", {"threshold": 0.5}, "WORLD HELLO again", "hello again"),
     ],
 )
@@ -61,6 +62,27 @@ def test_all_rubric_rule_kinds(kind, options, good, bad):
     assert result.pass_rate == 0.5
     assert first.rule_scores[0]["reason"]
     assert EvalSuiteResult.from_dict(result.to_dict()) == result
+
+
+def test_word_count_uses_inclusive_bounds_and_whitespace_separated_words():
+    rule = EvalRubricRule.from_dict({"rule_id": "length", "kind": "word_count", "target": "2..4"})
+    outputs = ["", "one", " one\t one ", "two\nmore\u00a0words", "one two three four!", "a b c d e"]
+    result = _grade([rule], *({"output": output} for output in outputs))
+    assert [sample.score for sample in result.samples] == [0, 0, 100, 100, 100, 0]
+    assert result.samples[-1].rule_scores[0]["reason"] == "Word count 5, expected 2..4"
+
+    empty = EvalRubricRule("empty", "word_count", target="0..0")
+    assert _grade([empty], {"output": " \n\t"}).passed_count == 1
+
+
+@pytest.mark.parametrize("target", [
+    None, "", "2", "1..", "..4", "4..2", "-1..4", "1.5..4", "0..65537", "9" * 100 + "..9",
+])
+def test_word_count_rejects_invalid_ranges(target):
+    with pytest.raises(StudioError) as error:
+        _grade([EvalRubricRule("words", "word_count", target=target)], {"output": "one two"})
+    assert error.value.code == "DF618"
+    assert "word_count" in str(error.value)
 
 
 def test_weighted_scores_and_threshold_boundary():

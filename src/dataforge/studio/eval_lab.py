@@ -27,7 +27,7 @@ from .models import (
 
 EVAL_RUBRIC_RULE_KINDS = frozenset({
     "exact_match", "contains", "not_contains", "regex", "json_valid",
-    "json_schema", "min_length", "max_length", "token_overlap",
+    "json_schema", "min_length", "max_length", "token_overlap", "word_count",
 })
 MAX_RULES = 50
 MAX_SAMPLES = 500
@@ -599,10 +599,24 @@ def _length_threshold(rule: EvalRubricRule) -> float:
     return threshold
 
 
+def _word_count_range(rule: EvalRubricRule) -> tuple[int, int]:
+    """Read an inclusive min..max target, e.g. '20..50'."""
+    target = rule.target or ""
+    if len(target) > 2 * len(str(MAX_SAMPLE_CHARS)) + 2:
+        raise _invalid("word_count target (expected min..max)")
+    match = re.fullmatch(r"([0-9]+)\.\.([0-9]+)", target)
+    if not match:
+        raise _invalid("word_count target (expected min..max)")
+    minimum, maximum = map(int, match.groups())
+    if not minimum <= maximum <= MAX_SAMPLE_CHARS:
+        raise _invalid(f"word_count target (expected 0 <= min <= max <= {MAX_SAMPLE_CHARS})")
+    return minimum, maximum
+
+
 def _grade_rule(
     rule: EvalRubricRule,
     sample: EvalSampleScore,
-    operand: re.Pattern[str] | float | None,
+    operand: re.Pattern[str] | float | tuple[int, int] | None,
     parsed_json: tuple[bool, Any],
 ) -> tuple[float, bool, str]:
     output, target = sample.output, rule.target
@@ -626,6 +640,12 @@ def _grade_rule(
             passed = output.strip() == target.strip()
         else:
             passed = (target in output) == (kind == "contains")
+    elif kind == "word_count":
+        assert isinstance(operand, tuple)
+        minimum, maximum = operand
+        count = len(output.split())
+        passed = minimum <= count <= maximum
+        return float(passed), passed, f"Word count {count}, expected {minimum}..{maximum}"
     elif kind == "regex":
         assert isinstance(operand, re.Pattern)
         passed = operand.search(output) is not None
@@ -671,7 +691,7 @@ def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
     regex_rule_count = sum(rule.kind == "regex" for rule in rules)
     per_eval_cap = max(25_000, _MAX_SUITE_REGEX_WORK // max(1, len(samples) * regex_rule_count))
     remaining_work = _MAX_SUITE_REGEX_WORK
-    operands: dict[str, re.Pattern[str] | float] = {}
+    operands: dict[str, re.Pattern[str] | float | tuple[int, int]] = {}
     for rule in rules:
         if rule.kind == "regex":
             pattern, work = _compile_regex(
@@ -681,6 +701,8 @@ def grade_rubric_suite(request: EvalSuiteRequest) -> EvalSuiteResult:
             remaining_work -= work * len(samples)
         elif rule.kind in {"min_length", "max_length"}:
             operands[rule.rule_id] = _length_threshold(rule)
+        elif rule.kind == "word_count":
+            operands[rule.rule_id] = _word_count_range(rule)
         elif rule.kind == "json_schema":
             _check_schema(rule.schema)
     try:
