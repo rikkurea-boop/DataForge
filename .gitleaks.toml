@@ -17,6 +17,7 @@ paths = [
     '''^apps/desktop/src-tauri/src/live_ipc\.rs$''',
     '''^apps/desktop/src-tauri/src/mcp\.rs$''',
     '''^tests/studio/test_eval_lab\.py$''',
+    '''^tests/test_v070_hf_model_browser\.py$''',
 ]
 regexes = [
     '''ya29\.super-secret-token-value''',

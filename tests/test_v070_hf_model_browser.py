@@ -288,7 +288,7 @@ def test_pull_expands_a_shard_selection_and_obeys_external_cancel(tmp_path):
 
 
 def test_download_ledger_is_redacted_bounded_and_cleanup_stays_inside_staging(tmp_path):
-    secret = "hf_abcdefghijklmnopqrstuvwxyz123456789"
+    secret = "hf_super_secret_token_987654321"
     record_download_state(tmp_path, DOWNLOAD_ID, status="downloading", file=f"{secret}.gguf", token=secret)
     payload = (tmp_path / "downloads.json").read_text()
     assert secret not in payload
