@@ -20,7 +20,11 @@ from pathlib import Path
 from typing import Any
 
 from dataforge_workbench.security import secrets as security_secrets
-from dataforge_workbench.security.paths import contained_destination, destination_key, external_relative_path
+from dataforge_workbench.security.paths import (
+    contained_destination,
+    destination_key,
+    external_relative_path,
+)
 from dataforge_workbench.security.sandbox import sanitized_subprocess_env
 from dataforge_workbench.security.secrets import (
     STANDARD_SECRET_SLOTS,
@@ -36,12 +40,170 @@ from dataforge_workbench.security.secrets import (
 from .compute import ComputeLaunchRequest, ComputeRunHandle
 from .local import StudioRunCancelled, terminate_local_process_tree
 from .models import SshHostConfig, SshHostKeyPolicy, StudioError, require_text
-from .telemetry import append_telemetry_event, consume_dataforge_event_lines, extract_emitted_artifact_targets
+from .telemetry import (
+    append_telemetry_event,
+    consume_dataforge_event_lines,
+    extract_emitted_artifact_targets,
+)
 
 _REMOTE_PYTHON_RE = re.compile(r"^[A-Za-z0-9_.:/\\~+-]{1,512}$")
 _UNSAFE_REMOTE_DIR_RE = re.compile(r"[\x00\r\n;|&$`'\"\\]")
 _MAX_STDIO_TAIL_CHARS = 64 * 1024
+_REMOTE_LOG_TAIL_BYTES = 16 * 1024
 _SHA256_STREAM_CHUNK_BYTES = 1024 * 1024
+
+# Shared by the remote runner and fresh SSH connections that recover its status.
+_DURABLE_STATUS_SOURCE = r'''
+import errno
+import json
+import os
+import subprocess
+from pathlib import Path
+
+
+def read_int(path):
+    try:
+        with path.open(encoding="ascii") as source:
+            return int(source.read(32))
+    except (OSError, ValueError):
+        return None
+
+
+def lock_metadata(metadata):
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(metadata.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(metadata, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def worker_running(root):
+    try:
+        with (root / ".df_job_meta.json").open("r+b") as metadata:
+            try:
+                lock_metadata(metadata)
+            except OSError as error:
+                return error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+    except OSError:
+        pass
+    return False
+
+
+def remote_status(root, tail_bytes):
+    pid = None
+    code = None
+    tail = ""
+    if (root / ".df_job_meta.json").is_file():
+        pid = read_int(root / ".df_pid")
+        code = read_int(root / ".df_exit_code")
+        try:
+            with (root / ".df_stdout.log").open("rb") as log:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - tail_bytes))
+                tail = log.read(tail_bytes).decode("utf-8", "replace")
+        except OSError:
+            pass
+    if code is None and pid is not None and worker_running(root):
+        state = "running"
+    else:
+        # Completion may race with the process liveness check.
+        if code is None and pid is not None:
+            code = read_int(root / ".df_exit_code")
+        state = "unknown" if code is None else ("completed" if code == 0 else "failed")
+    artifacts_present = False
+    for line in tail.splitlines():
+        if not line.startswith("DATAFORGE_EVENT:"):
+            continue
+        try:
+            event = json.loads(line.split(":", 1)[1])
+            for key in ("adapter_dir", "adapter_zip_path", "artifact_path"):
+                path = event.get(key)
+                if isinstance(path, str):
+                    candidate = (root / path).resolve()
+                    if candidate.is_relative_to(root) and candidate.exists():
+                        artifacts_present = True
+        except (ValueError, OSError, RuntimeError, AttributeError):
+            continue
+    return {"state": state, "pid": pid, "exit_code": code, "log_tail": tail, "artifacts_present": artifacts_present}
+'''
+
+_DURABLE_RUNNER_SOURCE = _DURABLE_STATUS_SOURCE + r'''
+import sys
+import time
+
+
+def write_status_file(name, value):
+    pending = Path(name + ".tmp")
+    pending.write_text(str(value), encoding="ascii")
+    pending.replace(name)
+
+
+def worker(script, timeout_s):
+    with open(".df_job_meta.json", "r+b") as metadata:
+        lock_metadata(metadata)
+        write_status_file(".df_pid", os.getpid())
+        try:
+            code = subprocess.run([sys.executable, "-u", "-X", "utf8", script], timeout=timeout_s).returncode
+        except subprocess.TimeoutExpired:
+            print(f"Training timed out after {timeout_s:g}s", flush=True)
+            code = 124
+        except OSError as exc:
+            print(f"Could not start training: {exc}", flush=True)
+            code = 1
+        write_status_file(".df_exit_code", code)
+
+
+def follow(child):
+    with open(".df_stdout.log", "rb") as log:
+        while True:
+            chunk = log.read(65536)
+            if chunk:
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+                continue
+            code = read_int(Path(".df_exit_code"))
+            if code is not None:
+                for chunk in iter(lambda: log.read(65536), b""):
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                return code if 0 <= code < 255 else 1
+            if child.poll() is not None:
+                # The child may have published the exit code since the preceding read.
+                code = read_int(Path(".df_exit_code"))
+                if code is None:
+                    return 1
+                continue
+            time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    action, script, timeout_arg = sys.argv[1:]
+    timeout_s = float(timeout_arg)
+    if action == "worker":
+        worker(script, timeout_s)
+        sys.exit(0)
+
+    if os.name == "nt":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS | subprocess.CREATE_BREAKAWAY_FROM_JOB
+        detach_options = {"creationflags": flags}
+    else:
+        detach_options = {"start_new_session": True}
+    try:
+        with open(".df_stdout.log", "ab") as log:
+            child = subprocess.Popen(
+                [sys.executable, "-u", "-X", "utf8", __file__, "worker", script, timeout_arg],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **detach_options,
+            )
+    except OSError:
+        write_status_file(".df_exit_code", 1)
+        raise
+    if action == "detach":
+        print(json.dumps({"pid": child.pid}), flush=True)
+    else:
+        sys.exit(follow(child))
+'''
 
 _REMOTE_PROBE_SCRIPT = (
     "import importlib.metadata, importlib.util, json, platform, shutil, sys; "
@@ -250,6 +412,10 @@ def build_scp_base_args(
 
 def _safe_job_tag(job_tag: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", str(job_tag or "ssh_job")).strip("._") or "ssh_job"
+
+
+def _remote_run_directory(host: SshHostConfig, job_tag: str) -> str:
+    return f"{_normalize_remote_base(host.remote_work_dir).rstrip('/')}/{_safe_job_tag(job_tag)}"
 
 
 def _safe_remote_rel_path(raw_name: str) -> str:
@@ -514,10 +680,23 @@ def _best_effort_remote_kill(
     env: Mapping[str, str],
     run_cmd: Callable[..., subprocess.CompletedProcess[str]],
     remote_os: str = "",
+    durable: bool = False,
 ) -> None:
     cmd = build_ssh_base_args(host, key_path=key_path, ssh_bin=ssh_bin, connect_timeout=5)
     run_input: str | None = None
-    if remote_os == "Windows":
+    if durable:
+        cmd.append(f"{_remote_python_expr(host.remote_python)} -")
+        run_input = _DURABLE_STATUS_SOURCE + (
+            "import signal\n"
+            f"root = Path({remote_job_dir!r}).expanduser()\n"
+            "pid = read_int(root / '.df_pid')\n"
+            "if pid is not None and pid > 0 and not (root / '.df_exit_code').exists() and worker_running(root):\n"
+            "    if os.name == 'nt':\n"
+            "        subprocess.run(['taskkill', '/T', '/F', '/PID', str(pid)], check=False)\n"
+            "    else:\n"
+            "        os.killpg(pid, signal.SIGTERM)\n"
+        )
+    elif remote_os == "Windows":
         cmd.append(f"{_remote_python_expr(host.remote_python)} -")
         run_input = (
             "import os, pathlib, subprocess\n"
@@ -557,12 +736,14 @@ def run_ssh_script(
     timeout_s: float = 14400.0,
     cancel_event: threading.Event | None = None,
     on_process_start: Callable[[subprocess.Popen[Any]], None] | None = None,
+    durable: bool = False,
+    detach: bool = False,
     ssh_bin: str | None = None,
     scp_bin: str | None = None,
     run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     popen_factory: Callable[..., subprocess.Popen[Any]] = subprocess.Popen,
 ) -> dict[str, Any]:
-    """Execute a Studio training/eval/export script over OpenSSH and retrieve verified artifacts."""
+    """Run over SSH, optionally using a durable worker or returning after detached launch."""
     if cancel_event is not None and cancel_event.is_set():
         raise StudioRunCancelled("Cancelled by user")
     if not host.is_configured():
@@ -575,8 +756,11 @@ def run_ssh_script(
         raise StudioError("DF611", "OpenSSH client binaries ('ssh' and 'scp') are required")
 
     safe_tag = _safe_job_tag(job_tag)
-    remote_base = _normalize_remote_base(host.remote_work_dir)
-    remote_job_dir = f"{remote_base.rstrip('/')}/{safe_tag}" if remote_base != "~" else f"~/{safe_tag}"
+    script_filename = f"{safe_tag}.py"
+    remote_job_dir = _remote_run_directory(host, job_tag)
+    durable = durable or detach
+    if durable and not (0 < timeout_s <= threading.TIMEOUT_MAX):
+        raise StudioError("DF618", "Invalid durable SSH run timeout")
     env = sanitized_subprocess_env(allow_hf_cache=False)
 
     if on_stage is not None:
@@ -588,10 +772,17 @@ def run_ssh_script(
 
         dir_expr = _remote_shell_expr(remote_job_dir)
         mkdir_script = (
-            "import json, os, pathlib, platform\n"
+            "import json, os, pathlib, platform, time\n"
             f"p = pathlib.Path(os.path.expanduser({remote_job_dir!r})).resolve()\n"
             "p.mkdir(parents=True, exist_ok=True)\n"
-            'print(json.dumps({"cwd": p.as_posix(), "os": platform.system()}))\n'
+            "claimed = True\n"
+            f"if {durable!r}:\n"
+            "    try:\n"
+            "        with (p / '.df_job_meta.json').open('x', encoding='utf-8') as metadata:\n"
+            f"            json.dump({{'version': 1, 'script': {script_filename!r}, 'created_at': time.time()}}, metadata)\n"
+            "    except FileExistsError:\n"
+            "        claimed = False\n"
+            'print(json.dumps({"cwd": p.as_posix(), "os": platform.system(), "claimed": claimed}))\n'
         )
         mkdir_cmd = build_ssh_base_args(host, key_path=key_path, ssh_bin=resolved_ssh)
         mkdir_cmd.append(f"{_remote_python_expr(host.remote_python)} -")
@@ -617,21 +808,29 @@ def run_ssh_script(
                 with contextlib.suppress(json.JSONDecodeError):
                     meta = json.loads(sline)
                     if isinstance(meta, Mapping) and meta.get("cwd"):
+                        if durable and meta.get("claimed") is not True:
+                            raise StudioError("DF618", "Durable SSH run already exists; reattach using its job tag")
                         resolved_remote_job_dir = str(meta["cwd"])
                         remote_os = str(meta.get("os") or "")
                         break
         if resolved_remote_job_dir is None:
+            if durable:
+                raise StudioError("DF099", "Could not confirm the remote durable job directory")
             pwd_lines = [line.strip() for line in (mkdir_proc.stdout or "").splitlines() if line.strip().startswith("/")]
             resolved_remote_job_dir = posixpath.normpath(pwd_lines[-1]) if pwd_lines else None
 
         if on_stage is not None:
             on_stage("uploading_dataset")
 
-        script_filename = f"{safe_tag}.py"
         with tempfile.TemporaryDirectory(prefix="df_ssh_stage_") as stage_raw:
             stage_dir = Path(stage_raw)
             staged_items: list[tuple[Path, str]] = []
             destinations = {destination_key(script_filename)}
+            if durable:
+                destinations.update(destination_key(name) for name in (
+                    ".df_runner.py", ".df_job_meta.json", ".df_pid", ".df_stdout.log", ".df_exit_code",
+                    ".df_pid.tmp", ".df_exit_code.tmp",
+                ))
             for remote_name, content in uploads:
                 rel = _safe_remote_rel_path(remote_name)
                 key = destination_key(rel)
@@ -649,6 +848,10 @@ def run_ssh_script(
             local_script = stage_dir / script_filename
             local_script.write_text(script, encoding="utf-8")
             staged_items.append((local_script, script_filename))
+            if durable:
+                runner_script = stage_dir / ".df_runner.py"
+                runner_script.write_text(_DURABLE_RUNNER_SOURCE, encoding="utf-8")
+                staged_items.append((runner_script, runner_script.name))
 
             subdirs = sorted({posixpath.dirname(rel) for _lf, rel in staged_items if "/" in rel})
             if subdirs:
@@ -700,7 +903,18 @@ def run_ssh_script(
         if on_stage is not None:
             on_stage("running_training")
 
-        if remote_os == "Windows" and resolved_remote_job_dir:
+        if durable:
+            action = "detach" if detach else "start"
+            command = (
+                f"{_remote_python_expr(host.remote_python)} -u -X utf8 "
+                f".df_runner.py {action} {script_filename} {float(timeout_s)}"
+            )
+            if remote_os == "Windows" and resolved_remote_job_dir:
+                win_job_dir = resolved_remote_job_dir.replace("/", "\\")
+                remote_exec_cmd = f'cd /d "{win_job_dir}" && {command}'
+            else:
+                remote_exec_cmd = f"cd {dir_expr} && {command}"
+        elif remote_os == "Windows" and resolved_remote_job_dir:
             win_job_dir = resolved_remote_job_dir.replace("/", "\\")
             remote_exec_cmd = (
                 f'cd /d "{win_job_dir}" && '
@@ -715,6 +929,25 @@ def run_ssh_script(
             )
         ssh_exec_cmd = build_ssh_base_args(host, key_path=key_path, ssh_bin=resolved_ssh)
         ssh_exec_cmd.append(remote_exec_cmd)
+
+        if detach:
+            started = run_cmd(
+                ssh_exec_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", env=env, timeout=30, check=False,
+            )
+            if started.returncode != 0:
+                raise StudioError("DF099", "SSH detached launch could not be confirmed; check remote run status")
+            try:
+                pid = json.loads(started.stdout.splitlines()[-1])["pid"]
+                if type(pid) is not int or pid <= 0:
+                    raise ValueError("invalid pid")
+            except (IndexError, KeyError, TypeError, ValueError):
+                raise StudioError("DF099", "Invalid detached SSH launch response; check remote run status") from None
+            return {
+                "ok": True, "state": "running", "pid": pid, "job_tag": safe_tag,
+                "ssh_remote": True, "resolved_runtime_spec": f"ssh:{host.host_id}",
+                "remote_job_dir": resolved_remote_job_dir or remote_job_dir,
+            }
 
         popen_kwargs: dict[str, Any] = {
             "stdin": subprocess.DEVNULL,
@@ -791,12 +1024,13 @@ def run_ssh_script(
             timer.cancel()
             if returncode is None or returncode != 0:
                 try:
-                    with contextlib.suppress(Exception):  # Cleanup must preserve the worker/callback error.
-                        _best_effort_remote_kill(
-                            host, key_path=key_path, ssh_bin=resolved_ssh,
-                            remote_job_dir=remote_job_dir, env=env, run_cmd=run_cmd,
-                            remote_os=remote_os,
-                        )
+                    if not durable:
+                        with contextlib.suppress(Exception):  # Preserve the worker/callback error.
+                            _best_effort_remote_kill(
+                                host, key_path=key_path, ssh_bin=resolved_ssh,
+                                remote_job_dir=remote_job_dir, env=env, run_cmd=run_cmd,
+                                remote_os=remote_os,
+                            )
                 finally:
                     terminate_local_process_tree(proc)
             if proc.stdout is not None:
@@ -820,6 +1054,7 @@ def run_ssh_script(
                 env=env,
                 run_cmd=run_cmd,
                 remote_os=remote_os,
+                durable=durable,
             )
             raise StudioRunCancelled("Cancelled by user")
         if timed_out.is_set():
@@ -831,9 +1066,12 @@ def run_ssh_script(
                 env=env,
                 run_cmd=run_cmd,
                 remote_os=remote_os,
+                durable=durable,
             )
             raise StudioError("DF626", f"SSH remote compute run timed out after {int(timeout_s)}s")
         if returncode != 0:
+            if durable and returncode == 255:
+                raise StudioError("DF099", "SSH connection lost; reattach using the existing run ID")
             err_detail = stderr_text.strip() or " ".join(tail_buf.splitlines()[-6:]).strip()
             clean_err = redact_secret_text(err_detail)[-400:]
             suffix = f": {clean_err}" if clean_err else ""
@@ -1017,6 +1255,11 @@ class SshComputeBackend:
         runner = self._runner_getter()
         raw_timeout = request.extra.get("timeout_s", 14400.0)
         timeout_s = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else 14400.0
+        runner_options = {}
+        if runner is run_ssh_script:
+            runner_options["durable"] = True
+        if request.extra.get("detach") is True:
+            runner_options["detach"] = True
         return runner(
             host=host,
             vault=self._secret_vault,
@@ -1029,7 +1272,65 @@ class SshComputeBackend:
             timeout_s=timeout_s,
             cancel_event=request.cancel_event,
             on_process_start=request.on_process_start,
+            **runner_options,
         )
+
+    def poll_remote_run(
+        self,
+        job_tag: str,
+        *,
+        ssh_bin: str | None = None,
+        run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    ) -> dict[str, Any]:
+        """Query a durable run using a fresh SSH connection."""
+        status = {"state": "unknown", "pid": None, "exit_code": None, "log_tail": "", "artifacts_present": False}
+        host = self._get_host_config()
+        require_text(job_tag, "job_tag", max_chars=128)
+        if not host.is_configured():
+            raise StudioError("DF618", "SSH host is not configured")
+        resolved_ssh = _resolve_binary(ssh_bin, "ssh")
+        if not resolved_ssh:
+            raise StudioError("DF611", "OpenSSH client binary ('ssh') is required")
+        remote_dir = _remote_run_directory(host, job_tag)
+        probe = _DURABLE_STATUS_SOURCE + (
+            f"root = Path({remote_dir!r}).expanduser().resolve()\n"
+            f"print(json.dumps(remote_status(root, {_REMOTE_LOG_TAIL_BYTES})))\n"
+        )
+        with materialize_ephemeral_ssh_key(self._secret_vault, host.host_id) as key_path:
+            command = build_ssh_base_args(host, key_path=key_path, ssh_bin=resolved_ssh)
+            command.append(f"{_remote_python_expr(host.remote_python)} -")
+            try:
+                result = run_cmd(
+                    command, input=probe, capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", env=sanitized_subprocess_env(allow_hf_cache=False),
+                    timeout=host.connect_timeout_s + 10, check=False,
+                )
+                if result.returncode != 0:
+                    return status
+                record = json.loads((result.stdout or "").splitlines()[-1])
+            except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                return status
+        if not isinstance(record, dict) or record.get("state") not in ("running", "completed", "failed", "unknown"):
+            return status
+        tail = record.get("log_tail")
+        tail = redact_secret_text(tail) if isinstance(tail, str) else ""
+        return {
+            "state": record["state"],
+            "pid": record.get("pid") if type(record.get("pid")) is int else None,
+            "exit_code": record.get("exit_code") if type(record.get("exit_code")) is int else None,
+            "log_tail": tail.encode("utf-8", "replace")[-_REMOTE_LOG_TAIL_BYTES:].decode("utf-8", "ignore"),
+            "artifacts_present": record.get("artifacts_present") is True,
+        }
+
+    def reattach_remote_run(
+        self,
+        job_tag: str,
+        *,
+        ssh_bin: str | None = None,
+        run_cmd: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    ) -> dict[str, Any]:
+        """Recover the existing run's state and latest log without relaunching it."""
+        return self.poll_remote_run(job_tag, ssh_bin=ssh_bin, run_cmd=run_cmd)
 
     def cancel(self, handle: ComputeRunHandle) -> bool:
         handle.cancel_event.set()

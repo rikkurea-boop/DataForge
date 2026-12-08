@@ -61,15 +61,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v0.6.1`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.6.1) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v0.7.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.7.0) (hoặc tự build từ mã nguồn):
 
 | Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.6.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.6.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_x64-setup.exe) · [`DataForge_0.6.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.6.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_amd64.deb) · [`DataForge_0.6.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.6.1_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.7.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_0.7.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_x64-setup.exe) · [`DataForge_0.7.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_0.7.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_amd64.deb) · [`DataForge_0.7.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.7.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/SHA256SUMS.txt). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/SHA256SUMS.txt). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 

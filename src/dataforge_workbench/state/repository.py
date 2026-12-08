@@ -22,6 +22,10 @@ from .models import (
     artifact_from_row,
 )
 
+DatabaseConnection = sqlite3.Connection
+DatabaseError = sqlite3.Error
+DatabaseRow = sqlite3.Row
+
 
 class StateError(RuntimeError):
     """The local control plane rejected an invalid state operation."""

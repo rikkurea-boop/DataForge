@@ -17,7 +17,6 @@ from dataforge_workbench.security.paths import (
     is_link_metadata,
     open_artifact_file,
 )
-from dataforge_workbench.security.supply_chain import validate_hf_revision
 from dataforge_workbench.state.repository import canonical_json
 
 from .bundles import (
@@ -261,12 +260,11 @@ class WhisperLoraRecipe:
         output_name = _single_component(
             require_text(options.get("output_name"), "output_name", max_chars=128), "output_name",
         )
-        raw_revision = options.get("model_revision")
-        if raw_revision is not None and not isinstance(raw_revision, str):
-            raise StudioError("DF618", "model_revision must be a string")
-        model_revision = validate_hf_revision(
-            raw_revision, required=_boolean(options, "require_pinned_revision"),
-        ) or ""
+        from .service import resolve_model_revision
+
+        model_revision, pinning_policy = resolve_model_revision(
+            options.get("model_revision"), require_pinned_revision=options.get("require_pinned_revision", False),
+        )
         epochs = _integer(options.get("epochs", 1), "epochs", 1, 20)
         lora_r = _integer(options.get("lora_r", 16), "lora_r", 4, 128)
         if lora_r not in (4, 8, 16, 32, 64, 128):
@@ -314,6 +312,8 @@ class WhisperLoraRecipe:
             "execution_mode": mode,
             "base_model": base_model,
             "model_revision": model_revision,
+            "revision_pinned": bool(model_revision),
+            "pinning_policy": pinning_policy,
             "output_name": output_name,
             "epochs": epochs,
             "lora_r": lora_r,

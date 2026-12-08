@@ -165,6 +165,7 @@ describe("Auditor D Studio refresh", () => {
     expect(screen.queryByRole("option", { name: "Dataset stale (1)" })).not.toBeInTheDocument();
     await act(async () => latest.resolve(overview()));
     await screen.findByRole("option", { name: "Dataset a (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
     fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
     const mode = screen.getByLabelText("Execution mode");
     fireEvent.change(mode, { target: { value: "local" } });
@@ -240,6 +241,7 @@ describe("Auditor D Studio refresh", () => {
     invokeMock.mockImplementation((command: string, payload?: Record<string, string>) => command === "studio_overview" ? Promise.resolve(overview([run()])) : original(command, payload));
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Dataset a (1)" });
+    fireEvent.click(await screen.findByRole("tab", { name: control === "runtime" ? "[1] Runtime" : "[4] Runs" }));
     invokeMock.mockRejectedValueOnce({ code: "DF099" });
     const name = control === "runtime" ? "Run cell: Google Colab GPU Bridge"
       : control === "runs" ? "Run cell: Recent Studio runs" : "Refresh";

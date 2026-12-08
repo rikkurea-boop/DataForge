@@ -1,0 +1,69 @@
+name: PyPI Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish built distributions to PyPI via OIDC"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: "3.12.14"
+          enable-cache: false
+      - name: Build and smoke-test the distributions
+        run: |
+          uv build
+          test -f dist/dataforge_workbench-*.whl
+          test -f dist/dataforge_workbench-*.tar.gz
+          uv venv "$RUNNER_TEMP/pypi-smoke"
+          uv pip install --python "$RUNNER_TEMP/pypi-smoke/bin/python" dist/dataforge_workbench-*.whl
+          "$RUNNER_TEMP/pypi-smoke/bin/dforge" --help
+          "$RUNNER_TEMP/pypi-smoke/bin/python" -c "import dataforge_workbench"
+      - name: Generate distribution checksums
+        working-directory: dist
+        run: sha256sum dataforge_workbench-*.whl dataforge_workbench-*.tar.gz > SHA256SUMS-pypi.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pypi-dist
+          path: |
+            dist/dataforge_workbench-*.whl
+            dist/dataforge_workbench-*.tar.gz
+            dist/SHA256SUMS-pypi.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/dataforge-workbench
+    permissions: { id-token: write }
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pypi-dist
+          path: dist/
+      - name: Verify distribution checksums
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS-pypi.txt
+          mv SHA256SUMS-pypi.txt ..
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/

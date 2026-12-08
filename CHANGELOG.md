@@ -4,6 +4,25 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-08
+
+### Added
+- **Forge Impact MVP & Basic Model CI (`src/dataforge_workbench/impact/`, `cli/cmd_impact.py`, `impact_commands.rs`, `ForgeImpactPanel.tsx`, `examples/case_studies/`, `docs/CASE_STUDIES.md`):**
+  - Added external Hugging Face / PEFT LoRA artifact import with SHA-256 verification and SQLite schema migration (`migrations/0001_forge_impact.sql`), pure-stdlib O(1)-RAM `.safetensors` structural X-Ray & diff (`impact/xray.py`), and `lm-evaluation-harness` adapter (`impact/lm_eval_adapter.py`) with strict artifact-digest binding plus report-only external log ingestion (`impact/report_ingest.py`).
+  - Added paired sample-level statistics (`impact/paired_stats.py` — exact McNemar & deterministic paired bootstrap CIs) with fail-closed statuses (`STALE`, `NOT_COMPARABLE`, `INCONCLUSIVE`, `CONTAMINATION_UNKNOWN`), LoRA scale sweep (`impact/lora_sweep.py`) that auto-marks prior evaluations stale, offline redacted HTML/JSON report export (`impact/report_export.py`), CLI acceptance gate (`dforge impact`), 8 bounded-JSON Tauri commands (`impact_commands.rs`), and 3 reproducible offline case studies.
+- **Hugging Face Model Discovery & Quantization Browser (`studio/hf_catalog.py`, `cli/cmd_hf.py`, `hf_browser_commands.rs`, `HfModelBrowser.tsx`, `HuggingFaceHubPanel.tsx`):**
+  - Added LM Studio–style GGUF quantization parser and hardware VRAM/RAM fit estimator (`studio/hf_catalog.py`), `.gguf` allowlist & magic header verification (`studio/huggingface.py`), opt-in HTTP Range resume, redacted download ledger, `dforge hf tree|downloads|cancel` commands, and 3 Tauri IPC commands (`hf_browser_commands.rs`).
+- **Stage 1 Multimodal VQA/Audio Desktop Workflows, Windows Sandbox & Modularization (`studio/migrations/0003_multimodal_lineage.sql`, `studio/bundle_dedup.py`, `media_preview.py`, `VqaAudioWorkbench.tsx`):**
+  - Added multi-parent multimodal lineage, pure-stdlib perceptual/spectral dedup & split-leakage audit, VQA thumbnail & audio waveform inspection previews, pure-stdlib Windows AppContainer sandbox containment, PyPI OIDC release workflow (`pypi-release.yml`), and structural modularization of `cli/main.py`, `StudioPages.tsx`, and `apps/desktop/src-tauri/src/lib.rs`.
+
+### Changed
+- **Desktop Startup & Visual Hierarchy Polish (`App.tsx`, `StudioPages.tsx`, `ModelStudioRoute.ts`, `EvalLabPage.tsx`, `ForgeImpactPanel.tsx`, `HuggingFaceHubPanel.tsx`, `styles.css`, `i18n.tsx`):**
+  - Simplified desktop launch to open Overview (`home`) only by default, removed redundant `<FineTuneStepper />` chrome, replaced hardcoded header version with dynamic `healthPing()` version, normalized HF Hub / Model Browser CSS tokens, defaulted Model Studio to the `"finetune"` cell, added progressive disclosure `<details>` steps in Forge Impact, kept Eval Lab sub-tabs single-row with localized `eval.runtimeBadge`, and split the 238 KB `StudioPages` chunk via `React.lazy` dynamic imports.
+
+### Fixed
+- **Cross-Platform Safety & Boundary Hardening (`impact/service.py`, `impact/lm_eval_adapter.py`, `studio/huggingface.py`, `impact/store.py`):**
+  - Enforced `ImpactService.run_lm_eval` artifact-path binding, permitted safe Windows backslashes in `output_path`/`model_args` without relaxing shell-metacharacter blocking, fixed HF concurrent pull staging isolation and opt-in Range resume, and preserved `dataforge_workbench` pure-stdlib and `state/repository.py` database boundary contracts (including 91 Live RPCs / 15 MCP tools unchanged).
+
 ## [0.6.1] - 2026-12-07
 
 ### Added

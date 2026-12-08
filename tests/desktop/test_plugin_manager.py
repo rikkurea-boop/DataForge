@@ -900,7 +900,11 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
 
     from dataforge_workbench.desktop import __main__ as sidecar_main
     from dataforge_workbench.desktop.capabilities import CapabilityRegistry
-    from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+    from dataforge_workbench.desktop.protocol import (
+        PROTOCOL_VERSION,
+        encode_frame,
+        read_frame,
+    )
     from dataforge_workbench.plugins.host import PluginHost
 
     class ImmediateThread:
@@ -989,7 +993,9 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
             }
         )
 
-    input_stream = BytesIO(
+    import threading
+
+    phase1 = (
         frame({"protocol": PROTOCOL_VERSION, "type": "hello"})
         + request(
             "00000000-0000-4000-8000-000000000001",
@@ -1000,7 +1006,9 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
                 "confirmation": "INSTALL_FIRST_PARTY_CAPABILITY",
             },
         )
-        + request(
+    )
+    phase2 = (
+        request(
             "00000000-0000-4000-8000-000000000002",
             "plugin.install.status",
             {"install_id": str(install_id)},
@@ -1021,15 +1029,39 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
             {},
         )
     )
-    output_stream = BytesIO()
+    install_done = threading.Event()
+
+    class _StagedInput:
+        def __init__(self) -> None:
+            self._bufs = [BytesIO(phase1), BytesIO(phase2)]
+            self._index = 0
+
+        def read(self, size: int = -1) -> bytes:
+            data = self._bufs[self._index].read(size)
+            if not data and self._index == 0:
+                assert install_done.wait(timeout=5)
+                self._index = 1
+                data = self._bufs[self._index].read(size)
+            return data
+
+    class _SignalingOutput(BytesIO):
+        def write(self, data: bytes) -> int:
+            written = super().write(data)
+            if b"00000000-0000-4000-8000-000000000001" in bytes(data):
+                install_done.set()
+            return written
+
+    input_stream = _StagedInput()
+    output_stream = _SignalingOutput()
 
     assert sidecar_main.serve(input_stream, output_stream) == 0
     output_stream.seek(0)
     messages = []
     while payload := read_frame(output_stream):
         messages.append(json.loads(payload))
+    by_id = {msg["id"]: msg for msg in messages if "id" in msg}
 
-    status = messages[2]["result"]
+    status = by_id["00000000-0000-4000-8000-000000000002"]["result"]
     detail = status["technical_detail"]
     assert status["state"] == "FAILED"
     assert status["error_code"] == "DF910"
@@ -1060,12 +1092,12 @@ def test_capability_failure_detail_reaches_sidecar_and_cleanup_is_complete(
         assert "<redacted>" in detail
     assert credential not in detail
     assert len(detail) <= 4096
-    assert messages[3]["result"]["recent_capability_failure"] == {
+    assert by_id["00000000-0000-4000-8000-000000000003"]["result"]["recent_capability_failure"] == {
         "capability": capability,
         "error_code": "DF910",
         "technical_detail": detail,
     }
-    assert messages[4]["result"]["state"] == "healthy"
+    assert by_id["00000000-0000-4000-8000-000000000004"]["result"]["state"] == "healthy"
 
     staging_root = registry.storage_root / "capability-environments" / ".staging"
     assert list(staging_root.iterdir()) == []

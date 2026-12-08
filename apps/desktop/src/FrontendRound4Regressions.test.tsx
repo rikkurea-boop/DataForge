@@ -123,6 +123,7 @@ describe("Round 4 frontend regressions", () => {
     });
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Dataset (1)" });
+    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
     fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
     fireEvent.click(screen.getByTestId("gpu-power-toggle"));
     expect(screen.getByLabelText("Execution mode")).toHaveValue("local_mlx");
@@ -139,6 +140,7 @@ describe("Round 4 frontend regressions", () => {
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
+    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
     await screen.findByTestId("ssh-remote-panel");
     expect(screen.getByLabelText("GPU to enable").querySelectorAll("option")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("gpu-power-toggle"));
@@ -162,6 +164,7 @@ describe("Round 4 frontend regressions", () => {
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
+    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
     await screen.findByTestId("ssh-remote-panel");
     const host = screen.getByLabelText("Hostname or IP");
     const button = screen.getByRole("button", { name: "Probe Remote GPU" });

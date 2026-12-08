@@ -32,10 +32,15 @@ from dataforge_workbench.security.sandbox import (
     SandboxPolicy,
     prepare_sandboxed_command,
     sanitized_subprocess_env,
+    spawn_sandboxed_process,
 )
 
 from .models import StudioError, require_text
-from .telemetry import append_telemetry_event, consume_dataforge_event_lines, extract_emitted_artifact_targets
+from .telemetry import (
+    append_telemetry_event,
+    consume_dataforge_event_lines,
+    extract_emitted_artifact_targets,
+)
 
 _LOCAL_PACKAGES = (
     "torch",
@@ -768,13 +773,18 @@ def run_local_script(
         "env": env,
         "start_new_session": (os.name != "nt"),
     }
-    if launch.preexec_fn is not None and os.name == "posix":
-        popen_kwargs["preexec_fn"] = launch.preexec_fn
-
     with contextlib.ExitStack() as stack:
-        stack.callback(launch.cleanup)
+        cleanup_fn = getattr(launch, "cleanup", None)
+        if cleanup_fn is not None:
+            stack.callback(cleanup_fn)
         work_fd = stack.enter_context(pin_artifact_directory(work_dir_resolved))
-        proc = subprocess.Popen(launch.argv, **popen_kwargs)
+        if getattr(launch, "launcher", None) is not None:
+            proc = spawn_sandboxed_process(launch, **popen_kwargs)
+        else:
+            preexec_fn = getattr(launch, "preexec_fn", None)
+            if preexec_fn is not None and os.name == "posix":
+                popen_kwargs["preexec_fn"] = preexec_fn
+            proc = subprocess.Popen(launch.argv, **popen_kwargs)
         timed_out = threading.Event()
 
         def _kill_proc_tree() -> None:

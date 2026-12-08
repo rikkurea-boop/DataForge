@@ -167,7 +167,9 @@ describe("destructive action target binding", () => {
     invokeMock.mockImplementation((command: string) => command === "studio_pairs_list" ? Promise.resolve({
       pairs: [{ pair_id: "pair-a", trait: "concise", prompt: "hello", positive_response: "yes", negative_response: "no" }], traits: [], total: 1,
     }) : original(command));
-    render(<ModelStudioPage ready />); fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    render(<ModelStudioPage ready />);
+    fireEvent.click(screen.getByRole("tab", { name: "[3] Steering" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     expect(invokeMock.mock.calls.some(([c]) => c === "studio_pairs_delete")).toBe(false);
     expect(screen.getByRole("alertdialog")).toHaveTextContent("pair-a"); fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(invokeMock.mock.calls.some(([c]) => c === "studio_pairs_delete")).toBe(false);
@@ -183,6 +185,7 @@ describe("destructive action target binding", () => {
     } : { execution_mode: "ssh_remote", ssh: { configured: true, host_id: "default", target: "root@example.org", has_key: true, host_key_policy: "strict" } }) };
     invokeMock.mockImplementation((command: string) => command === "studio_overview" ? Promise.resolve({ ...ov, colab }) : original(command));
     render(<ModelStudioPage ready />);
+    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
     if (kind === "runtime") fireEvent.click(await screen.findByRole("button", { name: "Colab settings" }));
     const label = kind === "runtime" ? "Disconnect Runtime" : "Delete Key";
     const command = kind === "runtime" ? "studio_colab_disconnect" : "secrets_delete";

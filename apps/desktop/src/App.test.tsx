@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackendStatus, JobDetail, PluginView } from "./desktopIpc";
 import App, { openTabsKey, routes, sidebarCollapsedKey, themeKey } from "./App";
@@ -105,6 +105,35 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByRole("button", { name: "Get started" })).toBeEnabled();
     expect(screen.getByText(/optional document and media tools/i)).toBeInTheDocument();
     expect(screen.queryByText(/M8|SQLite|ArtifactStore|DF\d{3}/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Recent work" })).not.toBeInTheDocument();
+  });
+
+  it("shows the backend version, clears it on disconnect and updates it on reconnect", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    let version = " 0.7.0 ";
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command !== "health_ping") return fallback(command);
+      if (!version) throw new Error("backend went offline");
+      return { state: "healthy", dataforgeVersion: version };
+    });
+    window.location.hash = "#/sources";
+    vi.useFakeTimers();
+    try {
+      await act(async () => { render(<App />); });
+      const versionLabel = document.querySelector(".statusbar-version");
+      expect(versionLabel).toHaveTextContent(/^DataForge 0\.7\.0$/);
+
+      version = "";
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(versionLabel).toHaveTextContent(/^DataForge$/);
+
+      version = "0.7.1";
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(versionLabel).toHaveTextContent(/^DataForge 0\.7\.1$/);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it("uses explicit workspace initialization instead of creating it on selection", async () => {
@@ -510,7 +539,9 @@ describe("DataForge desktop D3 product journey", () => {
 
     render(<App />);
     expect(await screen.findByRole("heading", { name: "A calmer place to prepare data.", level: 1 })).toBeInTheDocument();
-    expect(screen.getByText("DataForge ready")).toBeInTheDocument();
+    expect(await screen.findByText("Workspace ready: df-work")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Local engine");
+    expect(screen.queryByRole("region", { name: "DataForge status" })).not.toBeInTheDocument();
     expect(screen.getByText("PROCESSING ACTIVITY")).toBeInTheDocument();
 
     cleanup();
@@ -518,9 +549,10 @@ describe("DataForge desktop D3 product journey", () => {
     window.location.hash = "#/home";
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Nơi gọn gàng để chuẩn bị dữ liệu.", level: 1 })).toBeInTheDocument();
-    expect(screen.getByText("DataForge đã sẵn sàng")).toBeInTheDocument();
+    expect(await screen.findByText("Không gian đã sẵn sàng: df-work")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Động cơ cục bộ");
     expect(screen.getByText("HOẠT ĐỘNG XỬ LÝ")).toBeInTheDocument();
-    expect(screen.queryByText("DataForge ready")).not.toBeInTheDocument();
+    expect(screen.queryByText("Workspace ready: df-work")).not.toBeInTheDocument();
   });
 
   it("updates Overview language immediately and restores it after app remount", async () => {
@@ -541,14 +573,14 @@ describe("DataForge desktop D3 product journey", () => {
     expect(screen.getByRole("group", { name: "Ngôn ngữ ứng dụng" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("navigation", { name: "Điều hướng chính" })).getByRole("link", { name: "Tổng quan" }));
     expect(await screen.findByRole("heading", { name: "Nơi gọn gàng để chuẩn bị dữ liệu.", level: 1 })).toBeInTheDocument();
-    expect(screen.queryByText("DataForge ready")).not.toBeInTheDocument();
+    expect(screen.queryByText("Workspace ready: df-work")).not.toBeInTheDocument();
 
     cleanup();
     window.location.hash = "#/home";
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Nơi gọn gàng để chuẩn bị dữ liệu.", level: 1 })).toBeInTheDocument();
-    expect(screen.getByText("DataForge đã sẵn sàng")).toBeInTheDocument();
-    expect(screen.queryByText("DataForge ready")).not.toBeInTheDocument();
+    expect(await screen.findByText("Không gian đã sẵn sàng: df-work")).toBeInTheDocument();
+    expect(screen.queryByText("Workspace ready: df-work")).not.toBeInTheDocument();
   });
 
   it("keeps page guides available in both languages and restores the saved language", async () => {
@@ -887,24 +919,26 @@ describe("DataForge desktop D3 product journey", () => {
     expect(invokeMock).toHaveBeenCalledWith("review_edit", { reviewId: "review-edit", expectedVersion: "1", input: "repaired" });
   });
 
-  it("manages VS Code editor tabs for opening, switching, and closing views", async () => {
+  it("starts with only Overview open and dynamically adds, switches, and closes tabs", async () => {
     render(<App />);
     const tablist = await screen.findByRole("tablist", { name: "Open tabs" });
-    for (const label of ["Overview", "Import", "Datasets", "Model Studio", "Eval Lab"]) {
-      expect(within(tablist).getByRole("tab", { name: label })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    for (const label of ["Import", "Datasets", "Model Studio", "Eval Lab", "Settings"]) {
+      expect(within(tablist).queryByRole("tab", { name: label })).not.toBeInTheDocument();
     }
 
-    fireEvent.click(within(tablist).getByRole("tab", { name: "Model Studio" }));
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    fireEvent.click(nav.getByRole("link", { name: "Model Studio" }));
     await waitFor(() => expect(window.location.hash).toBe("#/studio"));
-    expect(within(tablist).getByRole("tab", { name: "Model Studio" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(tablist).findByRole("tab", { name: "Model Studio" })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Settings" }));
+    fireEvent.click(nav.getByRole("link", { name: "Settings" }));
     const settingsTab = await within(tablist).findByRole("tab", { name: "Settings" });
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
 
     fireEvent.click(within(tablist).getByRole("button", { name: "Close Settings tab" }));
     expect(within(tablist).queryByRole("tab", { name: "Settings" })).not.toBeInTheDocument();
-    expect(within(tablist).getByRole("tab", { name: "Eval Lab" })).toHaveAttribute("aria-selected", "true");
+    expect(within(tablist).getByRole("tab", { name: "Model Studio" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("persists openTabs and sidebarCollapsed across remounts", async () => {
@@ -993,8 +1027,13 @@ describe("DataForge desktop D3 product journey", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     expect(screen.queryByText("Ready for export")).not.toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Import" }));
     expect(await screen.findByRole("heading", { name: "Import", level: 1 })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "1", ctrlKey: true });
+    await waitFor(() => expect(window.location.hash).toBe("#/home"));
+    expect(within(screen.getByRole("tablist", { name: "Open tabs" })).getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+    expect(await screen.findByRole("heading", { name: "Diagnostics", level: 1 })).toBeInTheDocument();
 
     window.location.hash = "#/datasets";
     const chooseWsBtn = await screen.findByRole("button", { name: "Choose Workspace" });
@@ -1109,11 +1148,13 @@ describe("DataForge desktop D3 product journey", () => {
 
     window.location.hash = "#/settings";
     render(<App />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Import" }));
     const importTabTrigger = await screen.findByRole("tab", { name: "Import" });
     const importTabWrapper = importTabTrigger.closest(".editor-tab") as HTMLElement;
     fireEvent.mouseDown(importTabWrapper, { button: 1 });
     fireEvent(importTabWrapper, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Import" })).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
 
     const checkBtn = await screen.findByRole("button", { name: "Check for updates" });
     fireEvent.click(checkBtn);

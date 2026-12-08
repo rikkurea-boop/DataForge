@@ -31,8 +31,8 @@ const HomeDataSummary = lazy(() => import("./DatasetReviewPages").then((m) => ({
 const SearchPage = lazy(() => import("./D5Pages").then((m) => ({ default: memo(m.SearchPage) })));
 const ExportPage = lazy(() => import("./D5Pages").then((m) => ({ default: memo(m.ExportPage) })));
 const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
-const ModelStudioPage = lazy(() => import("./StudioPages").then((m) => ({ default: m.ModelStudioPage })));
-const EvalLabPage = lazy(() => import("./StudioPages").then((m) => ({ default: m.EvalLabPage })));
+const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
+const EvalLabPage = lazy(() => import("./studio/EvalLabPage").then((m) => ({ default: m.EvalLabPage })));
 import {
   BottomPanel,
   CommandPalette,
@@ -163,7 +163,7 @@ const stepGroupHeadings: Record<StepGroup, TranslationKey> = {
   system: "nav.system",
 };
 
-const DEFAULT_OPEN_TABS: RouteId[] = ["home", "sources", "datasets", "studio", "eval"];
+const DEFAULT_OPEN_TABS: RouteId[] = ["home"];
 
 const themeKey = "dataforge.desktop.theme";
 const openTabsKey = "dataforge.desktop.openTabs";
@@ -375,6 +375,7 @@ function AppShell() {
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [backend, setBackend] = useState<BackendStatus>({ state: "starting", diagnostic: null });
+  const [backendVersion, setBackendVersion] = useState("");
   const [workspace, setWorkspace] = useState<WorkspaceResult>({ state: "not_selected" });
   const workspaceRef = useRef(workspace);
   const workspaceGeneration = useRef(0);
@@ -505,13 +506,19 @@ function AppShell() {
   useEffect(() => {
     let active = true;
     const update = (status: BackendStatus) => {
-      if (active) setBackend((current) => JSON.stringify(current) === JSON.stringify(status) ? current : status);
+      if (!active) return;
+      setBackend((current) => JSON.stringify(current) === JSON.stringify(status) ? current : status);
+      if (status.state !== "connected") setBackendVersion("");
+    };
+    const checkHealth = async () => {
+      const health = await desktopIpc.healthPing();
+      if (active) setBackendVersion(health?.dataforgeVersion?.trim() ?? "");
     };
     let initialized = false;
     const connect = async () => {
       try {
         update(await desktopIpc.initializeBackend());
-        await desktopIpc.healthPing();
+        await checkHealth();
         const currentWorkspace = await loadWorkspace(desktopIpc.workspaceCheck);
         if (!active || !currentWorkspace) return;
         if (active) {
@@ -556,7 +563,7 @@ function AppShell() {
     const pollHealth = async () => {
       try {
         if (!initialized) await connect();
-        else { await desktopIpc.healthPing(); update({ state: "connected", diagnostic: null }); }
+        else { await checkHealth(); update({ state: "connected", diagnostic: null }); }
       }
       catch (error) { initialized = false; update({ state: stateForError(error), diagnostic: error instanceof DesktopIpcError ? error.diagnostic : null }); }
       finally { if (active) timer = window.setTimeout(pollHealth, 5000); }
@@ -1836,10 +1843,6 @@ function AppShell() {
 
             <ContextHelpDialog route={helpRoute} open={helpOpen} onClose={closeHelp} />
 
-            {!showingOnboarding && workspace.state === "valid" && (["sources", "jobs", "datasets", "review", "studio", "eval"] as RouteId[]).includes(route.id) && (
-              <FineTuneStepper active={route.id} go={link} />
-            )}
-
             {actionError && <div className="action-error" role="alert">{actionError}</div>}
 
             {!showingOnboarding && workspaceLoaded && backend.state === "connected" && (workspace.state === "invalid" || workspace.state === "version_mismatch") && route.id !== "settings" && route.id !== "diagnostics" && (
@@ -2077,7 +2080,7 @@ function AppShell() {
             >
               <span aria-hidden="true">{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
             </button>
-            <span className="statusbar-version">DataForge 0.1</span>
+            <span className="statusbar-version">{backend.state === "connected" && backendVersion ? `DataForge ${backendVersion}` : "DataForge"}</span>
           </div>
         </div>
       </main>
@@ -2098,33 +2101,6 @@ function AppShell() {
         </div>
       )}
     </div>
-  );
-}
-
-function FineTuneStepper({ active, go }: { active: RouteId; go: (id: RouteId) => string }) {
-  const { t } = useI18n();
-  const activeStage = active === "sources" || active === "jobs" ? 1
-    : active === "datasets" || active === "review" ? 2
-      : active === "studio" ? 3
-        : 4;
-  const steps: { stage: number; target: RouteId; label: string }[] = [
-    { stage: 1, target: "sources", label: t("flow.step1") },
-    { stage: 2, target: "datasets", label: t("flow.step2") },
-    { stage: 3, target: "studio", label: t("flow.step3") },
-    { stage: 4, target: "eval", label: t("flow.step4") },
-  ];
-  return (
-    <nav className="step-guide-bar" aria-label={t("flow.ariaLabel")}>
-      {steps.map((step) => (
-        <a
-          key={step.target}
-          href={go(step.target)}
-          className={`step-guide-item${activeStage === step.stage ? " active" : activeStage > step.stage ? " done" : ""}`}
-        >
-          {step.label}
-        </a>
-      ))}
-    </nav>
   );
 }
 
@@ -2153,8 +2129,6 @@ function HomePage({
     : backend.state === "starting"
       ? t("home.checkingService")
       : t("home.serviceUnavailable");
-  const connectionTitle = serviceStateLabel(backend.state, t);
-
   return (
     <div className="home-content">
       <section className="welcome-panel" aria-labelledby="welcome-title">
@@ -2187,20 +2161,24 @@ function HomePage({
         </div>
       </section>
 
-      <section className="recent-jobs" aria-labelledby="recent-jobs-title">
-      <div className="section-title-row"><div><div className="eyebrow">{t("home.processingActivity")}</div><h2 id="recent-jobs-title">{t("home.recentJobs")}</h2></div><a className="banner-link" href={go("jobs")}>{t("home.openList")} <Icon name="chevron" size={14} /></a></div>
-        {workspace.state !== "valid" ? <p className="muted-copy">{t("home.selectValidWorkspace")}</p> : jobs.length === 0 ? <p className="muted-copy">{t("home.noJobs")}</p> : jobs.slice(0, 3).map((job) => <JobRow key={job.jobId} job={job} />)}
-      </section>
+      {workspace.state === "valid" && (
+        <section className="recent-jobs" aria-labelledby="recent-jobs-title">
+          <div className="section-title-row"><div><div className="eyebrow">{t("home.processingActivity")}</div><h2 id="recent-jobs-title">{t("home.recentJobs")}</h2></div><a className="banner-link" href={go("jobs")}>{t("home.openList")} <Icon name="chevron" size={14} /></a></div>
+          {jobs.length === 0 ? <p className="muted-copy">{t("home.noJobs")}</p> : jobs.slice(0, 3).map((job) => <JobRow key={job.jobId} job={job} />)}
+        </section>
+      )}
 
       <Suspense fallback={null}>
         <HomeDataSummary ready={workspace.state === "valid" && backend.state === "connected"} />
       </Suspense>
 
-      <section className="connection-banner" aria-label={t("home.dataForgeStatus")}>
-        <span className="banner-symbol"><Icon name="diagnostics" size={18} /></span>
-        <div><strong>{connectionTitle}</strong><p>{connectionMessage}</p></div>
-        <a href={go("diagnostics")} className="banner-link">{t("home.viewDetails")} <Icon name="chevron" size={14} /></a>
-      </section>
+      {backend.state !== "connected" && (
+        <section className="connection-banner" aria-label={t("home.dataForgeStatus")}>
+          <span className="banner-symbol"><Icon name="diagnostics" size={18} /></span>
+          <div><strong>{serviceStateLabel(backend.state, t)}</strong><p>{connectionMessage}</p></div>
+          <a href={go("diagnostics")} className="banner-link">{t("home.viewDetails")} <Icon name="chevron" size={14} /></a>
+        </section>
+      )}
     </div>
   );
 }

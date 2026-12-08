@@ -273,7 +273,10 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
         "pro_config", "name", "target_family", "notes", "hyperparameters",
     }),
     "studio.bundles.list": frozenset({"modality", "limit"}),
-    "studio.bundles.get": frozenset({"verify"}),
+    "studio.bundles.get": frozenset({
+        "verify", "preview_asset_digest", "preview_max_bytes", "include_waveform",
+        "waveform_bins", "include_held_out_samples",
+    }),
     "studio.bundles.register_asset": frozenset({"metadata", "rights", "parent_digest", "transform_fingerprint"}),
     "studio.bundles.build": frozenset({"shard_size"}),
     "studio.vlm.finetune.launch": frozenset(
@@ -463,7 +466,10 @@ def parse_studio_json(value: object) -> object:
 
 
 def parse_studio_fallback_order(value: object) -> tuple[str, ...]:
-    from dataforge_workbench.studio.models import StudioError, normalize_colab_fallback_order
+    from dataforge_workbench.studio.models import (
+        StudioError,
+        normalize_colab_fallback_order,
+    )
 
     order = parse_studio_json(value)
     if not isinstance(order, list):
@@ -564,6 +570,19 @@ def _validate_studio_multimodal(method: str, payload: dict[str, object]) -> None
             verify = str(payload.get("verify") or "")
             if verify and verify not in {"true", "false"}:
                 raise ProtocolFault("DF618")
+            if "preview_asset_digest" in payload and not re.fullmatch(
+                r"sha256:[0-9a-fA-F]{64}", str(payload["preview_asset_digest"])
+            ):
+                raise ProtocolFault("DF618")
+            for key in ("include_waveform", "include_held_out_samples"):
+                if key in payload and payload[key] not in ("true", "false"):
+                    raise ProtocolFault("DF618")
+            for key, minimum, maximum in (
+                ("preview_max_bytes", 1, 262_144),
+                ("waveform_bins", 8, 512),
+            ):
+                if key in payload and not minimum <= _decimal_int(str(payload[key]), len(str(maximum))) <= maximum:
+                    raise ProtocolFault("DF618")
         elif method == "studio.vlm.finetune.launch":
             if (output_name := str(payload.get("output_name") or "").strip()) and (
                 len(output_name) > 128 or has_parent_traversal(output_name) or "/" in output_name or "\\" in output_name
@@ -624,6 +643,11 @@ def parse_request(payload: bytes) -> DesktopRequest:
     if not (expected_keys <= actual_keys <= (expected_keys | optional_keys)):
         raise ProtocolFault("DF618")
     for key, item in request_payload.items():
+        if method == "studio.bundles.get":
+            if key in {"verify", "include_waveform", "include_held_out_samples"} and type(item) is bool:
+                request_payload[key] = item = "true" if item else "false"
+            if key in {"preview_max_bytes", "waveform_bins"} and type(item) is int:
+                request_payload[key] = item = str(item)
         if key == "pro_config" and (isinstance(item, dict) or item is None):
             continue
         if method == "studio.export_training_preset" and key == "hyperparameters" and isinstance(item, dict):

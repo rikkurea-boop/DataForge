@@ -338,12 +338,13 @@ export type StudioPreferenceExportResult = {
 export type EvalRubricRule = {
   rule_id: string;
   kind: "exact_match" | "contains" | "not_contains" | "regex" | "json_valid"
-    | "json_schema" | "min_length" | "max_length" | "token_overlap";
+    | "json_schema" | "min_length" | "max_length" | "token_overlap" | "word_count" | "max_wer" | "max_cer";
   weight?: number;
   target?: string | null;
   schema?: Record<string, unknown> | null;
   threshold?: number | null;
   case_sensitive?: boolean;
+  normalization_profile?: "legacy_v1" | "strict_unicode_v1" | "vi_asr_v1";
   description?: string;
 };
 
@@ -475,7 +476,111 @@ export type TrainingPresetExportResult = {
   preset_json: string;
 };
 
-export type WhisperFinetuneLaunchPayload = {
+export type StudioBundleModality = "text" | "vlm" | "audio_stt";
+export type StudioBundleSplit = "train" | "val" | "test";
+
+type StudioBundleAssetRef = { asset_digest: string; rel_path: string };
+type StudioBundleMessage = {
+  role: string;
+  content: string | (
+    { type: "text"; text: string }
+    | ({ type: "image" | "audio"; clip_start_ms?: number; clip_end_ms?: number } & StudioBundleAssetRef)
+  )[];
+};
+
+type StudioBundleSample = {
+  sample_id: string;
+  split: StudioBundleSplit;
+  split_group: string;
+  messages: StudioBundleMessage[];
+  target?: string;
+  asset_refs?: StudioBundleAssetRef[];
+};
+
+export type StudioHeldOutSample = {
+  sample_id: string;
+  split: "val" | "test";
+  prompt: string;
+  reference: string;
+  messages: StudioBundleMessage[];
+  asset_refs: StudioBundleAssetRef[];
+};
+
+type StudioBundleIdentity = {
+  bundle_id: string;
+  schema_version: string;
+  modality: StudioBundleModality;
+  bundle_digest: string;
+  manifest_artifact_id: string;
+  total_asset_bytes: number;
+  created_at: string;
+};
+
+export type StudioBundleSummary = StudioBundleIdentity & { sample_count: number; shard_count: number };
+export type StudioBundleAsset = StudioBundleAssetRef & {
+  artifact_id: string;
+  media_type: string;
+  byte_size: number;
+  split: StudioBundleSplit;
+  split_group: string;
+  parent_digest?: string | null;
+};
+export type StudioBundleManifest = StudioBundleIdentity & {
+  assets: StudioBundleAsset[];
+  shards: {
+    rel_path: string;
+    artifact_id: string;
+    sha256: string;
+    byte_size: number;
+    sample_count: number;
+    split_counts: Partial<Record<StudioBundleSplit, number>>;
+  }[];
+  split_counts: Partial<Record<StudioBundleSplit, number>>;
+  digest_version?: number;
+};
+
+export type StudioAssetPreview = {
+  asset_digest: string;
+  media_type: string;
+  byte_size: number;
+  max_bytes: number;
+  truncated: boolean;
+  truncation_reason?: "ipc_limit";
+  metadata: { width?: number; height?: number; duration_ms?: number };
+  data_uri?: string;
+  data_base64?: string;
+};
+
+export type StudioWaveformPreview =
+  | { available: true; peaks: number[]; duration_ms: number; sample_rate: number; channels: number }
+  | { available: false; reason: string; duration_ms?: number; ffmpeg_available: boolean; faster_whisper_available: boolean };
+
+export type StudioBundleGetResult = {
+  bundle: StudioBundleManifest;
+  verification?: Pick<StudioBundleIdentity, "bundle_id" | "bundle_digest" | "modality" | "total_asset_bytes"> & {
+    ok: boolean;
+    shard_count: number;
+    asset_count: number;
+    split_counts: StudioBundleManifest["split_counts"];
+  };
+  asset_preview?: StudioAssetPreview;
+  waveform_preview?: StudioWaveformPreview;
+  held_out_samples?: StudioHeldOutSample[];
+};
+
+type StudioRegisteredAsset = {
+  artifact_id: string;
+  asset_digest: string;
+  media_type: string;
+  byte_size: number;
+  metadata: Record<string, unknown>;
+  rights: Record<string, unknown>;
+  parent_digest: string | null;
+  transform_fingerprint: string;
+  created_at: string;
+};
+
+type MultimodalFinetuneLaunchPayload = {
   bundleId: string;
   baseModel: string;
   outputName?: string;
@@ -484,15 +589,25 @@ export type WhisperFinetuneLaunchPayload = {
   loraAlpha?: number;
   learningRate?: number;
   batchSize?: number;
-  language?: string;
-  task?: "transcribe" | "translate";
-  maxDurationMs?: number;
   loadIn4bit?: boolean;
   modelRevision?: string;
   executionMode?: Exclude<StudioExecutionMode, "local_mlx">;
   runtimeSpec?: string;
   asyncMode?: boolean;
   pro_config?: ProTrainingConfig;
+};
+
+export type WhisperFinetuneLaunchPayload = MultimodalFinetuneLaunchPayload & {
+  language?: string;
+  task?: "transcribe" | "translate";
+  maxDurationMs?: number;
+};
+
+export type VlmFinetuneLaunchPayload = MultimodalFinetuneLaunchPayload & {
+  maxSeqLength?: number;
+  minPixels?: number;
+  maxPixels?: number;
+  allowUnslothLgpl?: boolean;
 };
 
 type StudioFinetuneOptions = {
@@ -785,6 +900,8 @@ export type StudioHfPulledItem = {
   total_bytes: number;
   file_count: number;
   pulled_at: string;
+  artifact_path?: string | null;
+  base_model_path?: string | null;
 };
 
 export type StudioHfPushRecord = {
@@ -828,6 +945,11 @@ export type StudioHfSearchItem = {
   safetensors_files: string[];
   unsafe_weight_files: string[];
   total_safetensors_bytes: number;
+  has_gguf?: boolean;
+  gguf_files?: Array<{ path: string; size: number; quant: string; recommended: boolean }>;
+  total_gguf_bytes?: number;
+  model_family_hint?: "text_llm" | "vlm" | "whisper_asr";
+  parameter_count_hint?: string;
 };
 
 export type StudioHfSearchResult = {
@@ -849,6 +971,64 @@ export type StudioHfPullResult = {
   total_bytes: number;
   security_report: Record<string, unknown>;
   pulled_at: string;
+};
+
+export type StudioHfHardwareFit = {
+  fit_tier: "FULL_GPU_FIT" | "PARTIAL_OFFLOAD" | "CPU_ONLY" | "TOO_LARGE" | "UNKNOWN";
+  estimated_memory_bytes: number;
+  vram_bytes: number | null;
+  ram_bytes: number | null;
+  unified_memory: boolean;
+};
+
+export type StudioHfCatalogFile = {
+  path: string;
+  size_bytes: number;
+  lfs_oid: string | null;
+};
+
+export type StudioHfGgufVariant = StudioHfCatalogFile & {
+  quant: string;
+  bits_per_weight: number | null;
+  quality_tier: "ultra_compact" | "balanced" | "high_quality" | "lossless" | "unknown";
+  recommended: boolean;
+  hardware_fit: StudioHfHardwareFit;
+  shard_count?: number;
+  variant_size_bytes?: number;
+};
+
+export type StudioHfTreeResult = {
+  repo_id: string;
+  revision: string;
+  kind: "model" | "dataset";
+  gguf_variants: StudioHfGgufVariant[];
+  safetensors_bundle: {
+    files: StudioHfCatalogFile[];
+    total_bytes: number;
+    is_lora_adapter: boolean;
+    hardware_fit: StudioHfHardwareFit;
+  };
+  config_files: StudioHfCatalogFile[];
+  dataset_files: StudioHfCatalogFile[];
+  blocked_files: Array<{ path: string; reason: string }>;
+};
+
+export type StudioHfDownload = {
+  download_id: string;
+  status: "queued" | "downloading" | "finalizing" | "completed" | "failed" | "cancelled";
+  repo_id?: string;
+  file?: string;
+  revision?: string;
+  kind?: "model" | "dataset";
+  updated_at?: string;
+  downloaded_bytes: number | null;
+  total_bytes: number | null;
+};
+
+export type StudioHfDownloadsResult = {
+  downloads: StudioHfDownload[];
+  pulled_models: StudioHfPulledItem[];
+  pulled_datasets: StudioHfPulledItem[];
 };
 
 export type StudioHfPushResult = {
@@ -1403,7 +1583,277 @@ function parsePluginInvocationDiagnostic(value: unknown): PluginInvocationDiagno
   };
 }
 
+export type ImpactArtifactKind = "hf_checkpoint" | "peft_lora_adapter" | "gguf_export" | "hf_merged_export";
+export type ImpactModelFamily = "text_llm" | "vlm" | "whisper_asr";
+export type ImpactTrainer = "unsloth" | "axolotl" | "llama_factory" | "trl" | "peft" | "dataforge" | "generic_hf" | "unknown";
+export type ImpactVerificationTier = "VERIFIED_LOCAL" | "VERIFIED_HARNESS" | "REPORT_ONLY_UNVERIFIED";
+export type ImpactComparisonStatus = "COMPARABLE" | "STALE" | "NOT_COMPARABLE" | "INCONCLUSIVE" | "CONTAMINATION_UNKNOWN";
+export type ImpactContaminationStatus = "CLEAN" | "CONTAMINATION_UNKNOWN" | "CONTAMINATED";
+export type ImpactGateVerdict = "PASS" | "FAIL" | "INCONCLUSIVE";
+export type ImpactSplit = "held_out" | "dev" | "unknown";
+
+export interface ImpactArtifact {
+  schema: "dataforge.impact.artifact.v1";
+  artifact_id: string;
+  content_digest: string;
+  source_path: string;
+  artifact_kind: ImpactArtifactKind;
+  model_family: ImpactModelFamily;
+  trainer_source: ImpactTrainer;
+  model_id: string | null;
+  model_revision: string | null;
+  base_artifact_id: string | null;
+  base_model_name_or_path: string | null;
+  base_revision: string | null;
+  lora_r: number | null;
+  lora_alpha: number | null;
+  target_modules: string[];
+  lora_scale: number;
+  adapter_enabled: boolean;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ImpactEvalRun {
+  schema: "dataforge.impact.eval_run.v1";
+  eval_id: string;
+  artifact_id: string;
+  verification_tier: ImpactVerificationTier;
+  dataset_digest: string | null;
+  split: ImpactSplit | null;
+  harness: string | null;
+  metrics: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  stale: boolean;
+  stale_reason: string | null;
+  created_at: string;
+}
+
+export interface ImpactXrayTensorDelta {
+  name: string;
+  relative_delta: number | null;
+  delta_l2_norm: number | null;
+  cosine_similarity: number | null;
+  max_abs_delta: number | null;
+  changed: boolean;
+}
+
+interface ImpactXrayModule {
+  module_name: string;
+  adapter_name?: string;
+}
+
+export interface ImpactXrayCompatibility {
+  compatible: boolean;
+  matched_modules: ImpactXrayModule[];
+  missing_modules: ImpactXrayModule[];
+  dimension_mismatches: (ImpactXrayModule & {
+    base_shape: number[] | null;
+    lora_a_shape: number[];
+    lora_b_shape: number[];
+  })[];
+  unpaired_modules: ImpactXrayModule[];
+}
+
+export interface ImpactXrayInspection {
+  schema_version: "dataforge.impact.xray.v1";
+  source_digest: string;
+  tensor_count: number;
+  nan_tensor_count: number;
+  inf_tensor_count: number;
+  zero_tensor_count: number;
+  total_parameters: number;
+  total_bytes: number;
+  dtype_histogram: Record<string, number>;
+  tensors: {
+    name: string;
+    shape: number[];
+    dtype: string;
+    numel: number;
+    l2_norm: number | null;
+    rms: number | null;
+    mean: number | null;
+    std: number | null;
+    min: number | null;
+    max: number | null;
+    zero_fraction: number;
+    nan_count: number;
+    inf_count: number;
+  }[];
+  lora_summary: Record<string, unknown> | null;
+  config_summary: Record<string, unknown> | null;
+  tokenizer_summary: Record<string, unknown> | null;
+}
+
+export interface ImpactXrayDiff {
+  schema_version: "dataforge.impact.xray.v1";
+  baseline_digest: string;
+  candidate_digest: string;
+  changed_tensor_count: number;
+  max_relative_delta: number | null;
+  mean_relative_delta: number | null;
+  added_tensors: string[];
+  removed_tensors: string[];
+  shape_changed_tensors: string[];
+  dtype_changed_tensors: string[];
+  tensor_diffs: ImpactXrayTensorDelta[];
+  top_changed_tensors: ImpactXrayTensorDelta[];
+  adapter_compatibility: ImpactXrayCompatibility | null;
+  config_diff: {
+    added: Record<string, unknown>;
+    removed: Record<string, unknown>;
+    changed: Record<string, { baseline: unknown; candidate: unknown }>;
+  };
+  tokenizer_diff: {
+    vocab_size_delta: number | null;
+    chat_template_changed: boolean;
+    added_special_tokens: string[];
+    removed_special_tokens: string[];
+  };
+}
+
+export type ImpactXrayResult = ImpactXrayInspection | ImpactXrayDiff;
+
+export interface ImpactBootstrapInterval {
+  mean_delta: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+  alpha: number;
+  n_resamples: number;
+}
+
+export interface ImpactPairedMetrics {
+  status_reasons: string[];
+  n_paired: number;
+  unmatched_baseline_count: number;
+  unmatched_candidate_count: number;
+  matrix: { pass_to_pass: number; fail_to_pass: number; pass_to_fail: number; fail_to_fail: number };
+  baseline_pass_rate: number | null;
+  candidate_pass_rate: number | null;
+  pass_rate_delta: number | null;
+  regression_rate: number | null;
+  improvement_rate: number | null;
+  n_discordant: number;
+  insufficient_discordant: boolean;
+  mcnemar: { n01: number; n10: number; p_value: number; chi2_corrected: number };
+  bootstrap_pass_rate: ImpactBootstrapInterval;
+  bootstrap_score: ImpactBootstrapInterval;
+  regression_sample_ids: string[];
+  improvement_sample_ids: string[];
+}
+
+interface ImpactComparisonIdentity {
+  comparison_id: string;
+  baseline_eval_id: string;
+  candidate_eval_id: string;
+  status: ImpactComparisonStatus;
+  contamination_status: ImpactContaminationStatus;
+}
+
+export type ImpactComparison = ImpactComparisonIdentity & ImpactPairedMetrics;
+
+export interface ImpactStoredComparison extends ImpactComparisonIdentity {
+  schema: "dataforge.impact.comparison.v1";
+  gate_verdict: ImpactGateVerdict;
+  metrics: ImpactPairedMetrics;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ImpactInventory {
+  artifacts: ImpactArtifact[];
+  eval_runs: ImpactEvalRun[];
+  comparisons: ImpactStoredComparison[];
+}
+
+export interface ImpactGatePolicy {
+  max_regression_rate: number;
+  max_pass_to_fail: number | null;
+  min_pass_rate: number;
+  min_samples: number;
+  require_stat_sig_improvement: boolean;
+  alpha: number;
+  require_exact_release_artifact: boolean;
+  allow_contamination_unknown: boolean;
+  allow_report_only: boolean;
+  reject_xray_nan_inf: boolean;
+  max_relative_weight_delta: number | null;
+}
+
+export interface ImpactGateResult {
+  schema: "dataforge.impact.gate.v1";
+  verdict: ImpactGateVerdict;
+  exit_code: 0 | 1 | 2;
+  reasons: string[];
+  policy: ImpactGatePolicy;
+  release_artifact_verified: boolean;
+  comparison_id: string;
+}
+
+export interface ImpactReportResult {
+  schema: "dataforge.impact.report.v1";
+  json_path: string;
+  html_path: string;
+  report: Record<string, unknown>;
+}
+
+export interface ImpactSweepResult {
+  artifact: ImpactArtifact;
+  sweep: {
+    schema: "dataforge.impact.lora_sweep.v1";
+    sweep_id: string;
+    artifact_id: string;
+    enabled: boolean;
+    points: { scale: number; effective_scale: number; result: unknown }[];
+    created_at: string;
+  };
+}
+
 type CommandPayloads = {
+  impact_list_artifacts: undefined;
+  impact_import_artifact: {
+    path: string;
+    kind?: ImpactArtifactKind;
+    family?: ImpactModelFamily;
+    trainer?: ImpactTrainer;
+    baseId?: string;
+    strictPin?: boolean;
+  };
+  impact_xray: { target: string; baseline?: string };
+  impact_ingest_eval: {
+    artifactId: string;
+    reportPath: string;
+    platform?: string;
+    split?: ImpactSplit;
+    metric?: string;
+    threshold?: number;
+    trainDigests?: string;
+  };
+  impact_compare: {
+    baselineEvalId: string;
+    candidateEvalId: string;
+    releaseArtifactId?: string;
+    minSamples?: number;
+  };
+  impact_gate: {
+    comparisonId: string;
+    releaseArtifactId?: string;
+    maxRegressionRate?: number;
+    maxPassToFail?: number;
+    minPassRate?: number;
+    minSamples?: number;
+    allowContaminationUnknown?: boolean;
+    allowReportOnly?: boolean;
+    xrayBaseline?: string;
+    xrayCandidate?: string;
+  };
+  impact_export_report: {
+    comparisonId: string;
+    outputDir?: string;
+    stem?: string;
+    releaseArtifactId?: string;
+  };
+  impact_lora_sweep: { artifactId: string; scales: string; disabled?: boolean };
   initialize_backend: undefined;
   backend_status: undefined;
   health_ping: undefined;
@@ -1517,6 +1967,26 @@ type CommandPayloads = {
     hyperparameters?: TrainingPresetHyperparameters;
   };
   studio_import_training_preset: { presetJson: string | Record<string, unknown> };
+  studio_bundles_list: { modality?: StudioBundleModality; limit?: number };
+  studio_bundles_get: {
+    bundleId: string;
+    verify?: boolean;
+    previewAssetDigest?: string;
+    previewMaxBytes?: number;
+    includeWaveform?: boolean;
+    waveformBins?: number;
+    includeHeldOutSamples?: boolean;
+  };
+  studio_bundles_register_asset: {
+    sourcePath: string;
+    mediaType: string;
+    metadata?: Record<string, unknown>;
+    rights?: Record<string, unknown>;
+    parentDigest?: string;
+    transformFingerprint?: string;
+  };
+  studio_bundles_build: { modality: StudioBundleModality; samples: StudioBundleSample[]; shardSize?: number };
+  studio_vlm_finetune_launch: VlmFinetuneLaunchPayload;
   studio_whisper_finetune_launch: WhisperFinetuneLaunchPayload;
   studio_finetune_launch: StudioFinetuneOptions & {
     baseModel: string;
@@ -1597,6 +2067,16 @@ type CommandPayloads = {
   };
   studio_runs_list: undefined;
   studio_run_cancel: { runId: string };
+  hf_model_tree: {
+    repoId: string;
+    revision: string;
+    kind?: "model" | "dataset";
+    vramMb?: number;
+    ramMb?: number;
+    unified?: boolean;
+  };
+  hf_downloads_list: undefined;
+  hf_download_cancel: { downloadId: string; cleanupPartial?: boolean };
   studio_hf_status: { verify?: boolean };
   studio_hf_auth: { action: "set" | "clear" | "verify"; token?: string };
   studio_hf_search: { query: string; kind?: "model" | "dataset"; limit?: number; safetensorsOnly?: boolean };
@@ -1727,6 +2207,27 @@ function normalizeDatasetSummary(raw: DatasetSummary | Record<string, unknown>):
 }
 
 export const desktopIpc = {
+  impactListArtifacts: async () => {
+    const inventory = await call<"impact_list_artifacts", ImpactInventory>("impact_list_artifacts", undefined);
+    if (!Array.isArray(inventory?.artifacts) || !Array.isArray(inventory.eval_runs) || !Array.isArray(inventory.comparisons)) {
+      throw mapDesktopIpcError({ code: "DF627" });
+    }
+    return inventory;
+  },
+  impactImportArtifact: (payload: CommandPayloads["impact_import_artifact"]) =>
+    call<"impact_import_artifact", { artifact: ImpactArtifact }>("impact_import_artifact", payload),
+  impactXray: (payload: CommandPayloads["impact_xray"]) =>
+    call<"impact_xray", ImpactXrayResult>("impact_xray", payload),
+  impactIngestEval: (payload: CommandPayloads["impact_ingest_eval"]) =>
+    call<"impact_ingest_eval", { eval_run: ImpactEvalRun; sample_count: number }>("impact_ingest_eval", payload),
+  impactCompare: (payload: CommandPayloads["impact_compare"]) =>
+    call<"impact_compare", ImpactComparison>("impact_compare", payload),
+  impactGate: (payload: CommandPayloads["impact_gate"]) =>
+    call<"impact_gate", ImpactGateResult>("impact_gate", payload),
+  impactExportReport: (payload: CommandPayloads["impact_export_report"]) =>
+    call<"impact_export_report", ImpactReportResult>("impact_export_report", payload),
+  impactLoraSweep: (payload: CommandPayloads["impact_lora_sweep"]) =>
+    call<"impact_lora_sweep", ImpactSweepResult>("impact_lora_sweep", payload),
   initializeBackend: () => call<"initialize_backend", BackendStatus>("initialize_backend", undefined),
   backendStatus: () => call<"backend_status", BackendStatus>("backend_status", undefined),
   healthPing: () => call<"health_ping", { state: "healthy"; dataforgeVersion: string }>("health_ping", undefined),
@@ -1855,6 +2356,22 @@ export const desktopIpc = {
     call<"studio_export_training_preset", TrainingPresetExportResult>("studio_export_training_preset", payload),
   studioImportTrainingPreset: (payload: CommandPayloads["studio_import_training_preset"]) =>
     call<"studio_import_training_preset", TrainingPresetImportResult>("studio_import_training_preset", payload),
+  studioBundlesList: (payload: CommandPayloads["studio_bundles_list"] = {}) =>
+    call<"studio_bundles_list", { bundles: StudioBundleSummary[]; count: number }>("studio_bundles_list", payload),
+  studioBundlesGet: (payload: CommandPayloads["studio_bundles_get"]) =>
+    call<"studio_bundles_get", StudioBundleGetResult>("studio_bundles_get", payload),
+  studioBundlesRegisterAsset: (payload: CommandPayloads["studio_bundles_register_asset"]) =>
+    call<"studio_bundles_register_asset", { asset: StudioRegisteredAsset }>("studio_bundles_register_asset", payload),
+  studioBundlesBuild: (payload: CommandPayloads["studio_bundles_build"]) =>
+    call<"studio_bundles_build", { bundle: StudioBundleManifest }>("studio_bundles_build", payload),
+  studioVlmFinetuneLaunch: (payload: VlmFinetuneLaunchPayload) =>
+    call<"studio_vlm_finetune_launch", {
+      run: StudioRun;
+      bundle: StudioBundleManifest;
+      plan_digest: string;
+      effective_settings_digest?: string;
+      requires_oauth_for_live_api: boolean;
+    }>("studio_vlm_finetune_launch", payload),
   studioWhisperFinetuneLaunch: (payload: WhisperFinetuneLaunchPayload) =>
     call<"studio_whisper_finetune_launch", { run: StudioRun }>("studio_whisper_finetune_launch", payload),
   studioSteeringExtract: (payload: CommandPayloads["studio_steering_extract"]) =>
@@ -1877,6 +2394,11 @@ export const desktopIpc = {
     call<"studio_vector_edit", VectorEditResult>("studio_vector_edit", payload),
   studioRunsList: () => call<"studio_runs_list", { runs: StudioRun[] }>("studio_runs_list", undefined),
   studioRunCancel: (runId: string) => call<"studio_run_cancel", StudioRunCancelResult>("studio_run_cancel", { runId }),
+  hfModelTree: (payload: CommandPayloads["hf_model_tree"]) =>
+    call<"hf_model_tree", StudioHfTreeResult>("hf_model_tree", payload),
+  hfDownloadsList: () => call<"hf_downloads_list", StudioHfDownloadsResult>("hf_downloads_list", undefined),
+  hfDownloadCancel: (payload: CommandPayloads["hf_download_cancel"]) =>
+    call<"hf_download_cancel", { ok: boolean; download: StudioHfDownload }>("hf_download_cancel", payload),
   studioHfStatus: (verify = false) =>
     call<"studio_hf_status", StudioHfStatus>("studio_hf_status", { verify }),
   studioHfAuth: (action: "set" | "clear" | "verify", token?: string) =>

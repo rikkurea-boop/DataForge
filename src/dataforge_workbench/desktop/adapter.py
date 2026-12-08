@@ -31,7 +31,7 @@ from dataforge_workbench.desktop.scheduler import BoundedRequestScheduler
 if TYPE_CHECKING:
     from dataforge_workbench.studio.training_config import ProTrainingConfig
 
-DATAFORGE_VERSION = "0.6.1"
+DATAFORGE_VERSION = "0.7.0"
 _MAX_PATH_CHARS = 4096
 _TEXT_SUFFIXES = frozenset({".txt", ".md"})
 _SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt", ".ass", ".ssa"})
@@ -228,7 +228,17 @@ class DesktopAdapter:
         self.commit_ledger = CommitLedger()
         self.scheduler = BoundedRequestScheduler()
 
-    def close(self) -> None:
+    def close(self, *, wait: bool = True, timeout_s: float | None = None) -> None:
+        if not wait:
+            self.scheduler.shutdown(wait=False)
+            return
+        from time import monotonic
+
+        deadline = monotonic() + timeout_s if timeout_s is not None else None
+
+        def remaining() -> float | None:
+            return max(0.0, deadline - monotonic()) if deadline is not None else None
+
         try:
             with self._worker_lock:
                 processes = tuple(self._worker_processes.values())
@@ -239,44 +249,25 @@ class DesktopAdapter:
             for process in processes:
                 if process.poll() is None:
                     try:
-                        process.wait(timeout=3)
+                        timeout = remaining()
+                        process.wait(timeout=3 if timeout is None else min(3, timeout))
                     except subprocess.TimeoutExpired:
                         process.kill()
-                        process.wait()
+                        try:
+                            process.wait(timeout=remaining())
+                        except subprocess.TimeoutExpired:
+                            pass
             for worker in workers:
                 if worker is not threading.current_thread():
-                    worker.join()
+                    worker.join(remaining())
             from dataforge_workbench.studio.service import wait_for_active_runs
 
-            wait_for_active_runs()
+            wait_for_active_runs(timeout_s=remaining())
         finally:
             self.scheduler.shutdown(wait=True)
 
     def dispatch(self, request: DesktopRequest) -> dict[str, Any]:
-        self.commit_ledger.begin(request.request_id, request.method, idempotency_key=None)
-        completed = False
-        recorded_error = "INTERNAL_ERROR"
-        try:
-            result = self._dispatch_untracked(request)
-            self.commit_ledger.mark_committed(
-                request.request_id,
-                request.method,
-                None,
-                result,
-            )
-            completed = True
-            return result
-        except ProtocolFault as fault:
-            recorded_error = fault.code
-            raise
-        finally:
-            if not completed:
-                self.commit_ledger.mark_failed(
-                    request.request_id,
-                    request.method,
-                    None,
-                    recorded_error,
-                )
+        return self.dispatch_idempotent(request)
 
     def dispatch_idempotent(
         self,
@@ -291,7 +282,9 @@ class DesktopAdapter:
             idempotency_key,
         )
         if replayed and record.result is not None:
-            return dict(record.result)
+            from copy import deepcopy
+
+            return deepcopy(record.result)
         completed = False
         recorded_error = "INTERNAL_ERROR"
         try:
@@ -324,7 +317,9 @@ class DesktopAdapter:
     ) -> Future[dict[str, Any]]:
         """Schedule a request on its control/read/per-workspace write lane."""
         ws_val = request.payload.get("workspace")
-        workspace_key = str(ws_val) if isinstance(ws_val, str) and ws_val else "__global__"
+        workspace_key = (
+            os.path.normcase(os.path.normpath(ws_val)) if isinstance(ws_val, str) and ws_val else "__global__"
+        )
         return self.scheduler.submit(
             request.method,
             lambda: self.dispatch_idempotent(request, idempotency_key=idempotency_key),
@@ -1098,10 +1093,23 @@ class DesktopAdapter:
                     limit=int(raw_limit),
                 )
             if method == "studio.bundles.get":
-                return service.bundles_get(
+                from dataforge_workbench.desktop.protocol import MAX_PAYLOAD_BYTES
+                from dataforge_workbench.studio import service_multimodal
+                from dataforge_workbench.studio.media_preview import fit_bundle_previews
+
+                result = service_multimodal.bundles_get(
+                    service,
                     bundle_id=str(payload["bundle_id"]),
                     verify=str(payload.get("verify") or "").strip().lower() == "true",
+                    preview_asset_digest=str(payload["preview_asset_digest"]) if "preview_asset_digest" in payload else None,
+                    preview_max_bytes=int(str(payload.get("preview_max_bytes", "262144"))),
+                    include_waveform=payload.get("include_waveform") == "true",
+                    waveform_bins=int(str(payload.get("waveform_bins", "128"))),
+                    include_held_out_samples=payload.get("include_held_out_samples") == "true",
                 )
+                if "asset_preview" in result or "held_out_samples" in result:
+                    return fit_bundle_previews(result, max_bytes=MAX_PAYLOAD_BYTES - 1024)
+                return result
             if method == "studio.bundles.register_asset":
                 metadata = (
                     parse_studio_json(payload["metadata"])

@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dataforge_workbench.security.paths import external_relative_path
-from dataforge_workbench.security.supply_chain import validate_hf_revision
 
 from .bundles import (
     DecodeBudget,
@@ -538,10 +537,13 @@ def main() -> None:
     manifest, train_rows, val_rows = _load_bundle_splits(bundle_root)
     emit("loading_model", model=CONFIG["base_model"], use_unsloth=CONFIG["use_unsloth"])
 
+    import torch
+
     FastVisionModel = None
     if CONFIG["use_unsloth"]:
+        if not torch.cuda.is_available() or os.environ.get("DATAFORGE_LOCAL_DEVICE") in {"cpu", "mps"}:
+            raise RuntimeError("Unsloth VLM training requires local CUDA")
         from unsloth import FastVisionModel
-    import torch
     from datasets import Dataset
     from peft import LoraConfig
     from transformers import EarlyStoppingCallback, set_seed
@@ -661,8 +663,11 @@ class TrlVlmSftRecipe:
             raise StudioError("DF618", "output_name must be a safe single filename") from exc
         if output_path.parts != (output_name,):
             raise StudioError("DF618", "output_name must be a safe single filename")
-        raw_rev = str(options.get("model_revision") or "").strip()
-        model_revision = validate_hf_revision(raw_rev, required=bool(options.get("require_pinned_revision"))) or ""
+        from .service import resolve_model_revision
+
+        model_revision, pinning_policy = resolve_model_revision(
+            options.get("model_revision"), require_pinned_revision=options.get("require_pinned_revision", False),
+        )
 
         epochs = int(options.get("epochs", 1))
         lora_r = int(options.get("lora_r", 16))
@@ -678,7 +683,11 @@ class TrlVlmSftRecipe:
         if not 1e-6 <= learning_rate <= 1e-2:
             raise StudioError("DF618", "learning_rate out of safe range (1e-6..1e-2)")
         # Gate Unsloth explicitly behind LGPL acknowledgement + installed package check.
-        use_unsloth = capabilities.allow_unsloth_lgpl is True and bool(capabilities.packages.get("unsloth"))
+        use_unsloth = (
+            mode == "local"
+            and capabilities.allow_unsloth_lgpl is True
+            and bool(capabilities.packages.get("unsloth"))
+        )
         pro_config = parse_pro_training_config(options.get("pro_config"))
         effective, _ = validate_pro_config_for_target(
             pro_config,
@@ -722,6 +731,8 @@ class TrlVlmSftRecipe:
             "recipe_version": self.recipe_version,
             "base_model": base_model,
             "model_revision": model_revision,
+            "revision_pinned": bool(model_revision),
+            "pinning_policy": pinning_policy,
             "output_name": output_name,
             "epochs": epochs,
             "lora_r": lora_r,

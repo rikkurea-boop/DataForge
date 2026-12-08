@@ -156,7 +156,8 @@ function DiffTable({ result, copy }: { result: ExperimentDiffResult; copy: Copy 
 }
 
 const ruleKinds = ["exact_match", "contains", "not_contains", "regex", "json_valid", "json_schema",
-  "min_length", "max_length", "token_overlap"] as const satisfies readonly EvalRubricRule["kind"][];
+  "min_length", "max_length", "token_overlap", "word_count", "max_wer", "max_cer"] as const satisfies readonly EvalRubricRule["kind"][];
+const normalizationProfiles = ["legacy_v1", "strict_unicode_v1", "vi_asr_v1"] as const;
 const presets = {
   jsonSchemaPreset: { kind: "json_schema", schema: '{"type":"object","required":["status"],"properties":{"status":{"type":"string"}}}' },
   keywordPreset: { kind: "contains", target: "approved" },
@@ -171,12 +172,16 @@ type RuleDraft = {
   weight: string;
   target: string;
   threshold: string;
+  min_words: string;
+  max_words: string;
+  normalization_profile: NonNullable<EvalRubricRule["normalization_profile"]>;
   case_sensitive: boolean;
   schema: string;
 };
 
 function makeRule(key: number, defaults: Partial<RuleDraft> = {}): RuleDraft {
   return { key, rule_id: `rule-${key}`, kind: "contains", weight: "1", target: "", threshold: "",
+    min_words: "0", max_words: "100", normalization_profile: "legacy_v1",
     case_sensitive: false, schema: "{}", ...defaults };
 }
 
@@ -185,7 +190,11 @@ function hasTarget(kind: RuleDraft["kind"]) {
 }
 
 function hasThreshold(kind: RuleDraft["kind"]) {
-  return kind === "min_length" || kind === "max_length" || kind === "token_overlap";
+  return kind === "min_length" || kind === "max_length" || kind === "token_overlap" || isSpeechRule(kind);
+}
+
+function isSpeechRule(kind: RuleDraft["kind"]) {
+  return kind === "max_wer" || kind === "max_cer";
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -225,12 +234,17 @@ function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
     return "invalidNumbers";
   }
   const rules: EvalRubricRule[] = [];
-  for (const { rule_id, kind, weight, target, threshold, case_sensitive, schema } of drafts) {
+  for (const { rule_id, kind, weight, target, threshold, case_sensitive, schema, min_words, max_words,
+    normalization_profile } of drafts) {
     const numericWeight = Number(weight || "1");
     const numericThreshold = hasThreshold(kind) && threshold.trim() ? Number(threshold) : undefined;
     if ((kind === "min_length" || kind === "max_length") &&
       (numericThreshold === undefined || !Number.isFinite(numericThreshold) || numericThreshold < 0)) {
       return "missingLengthThreshold";
+    }
+    if (isSpeechRule(kind) &&
+      (numericThreshold === undefined || !Number.isFinite(numericThreshold) || numericThreshold < 0 || numericThreshold > 2)) {
+      return "invalidSpeechThreshold";
     }
     if ((kind === "regex" || kind === "contains" || kind === "not_contains") && !target.trim()) {
       return "missingRuleTarget";
@@ -244,6 +258,15 @@ function buildRubric(drafts: RuleDraft[], passThreshold: string, name: string):
       if (target) rule.target = target;
       rule.case_sensitive = case_sensitive;
     }
+    if (kind === "word_count") {
+      const minimum = Number(min_words);
+      const maximum = Number(max_words);
+      if (!/^[0-9]+$/.test(min_words) || !/^[0-9]+$/.test(max_words) || minimum > maximum || maximum > 65_536) {
+        return "invalidWordCount";
+      }
+      rule.target = `${minimum}..${maximum}`;
+    }
+    if (isSpeechRule(kind)) rule.normalization_profile = normalization_profile;
     if (numericThreshold !== undefined) rule.threshold = numericThreshold;
     if (kind === "json_schema") {
       try {
@@ -272,12 +295,15 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
   const [selectedRun, setSelectedRun] = useState("");
   const [adapterPath, setAdapterPath] = useState("");
   const [samplesText, setSamplesText] = useState("");
+  const [bundleId, setBundleId] = useState("");
+  const [loadingHeldOut, setLoadingHeldOut] = useState(false);
+  const [loadedHeldOut, setLoadedHeldOut] = useState(false);
   const [result, setResult] = useState<EvalSuiteResult>();
   const [error, setError] = useState<{ key: EvalV4StringKey; detail?: string }>();
   const [running, setRunning] = useState(false);
   const mounted = useMounted();
   const runId = runs.some((run) => run.run_id === selectedRun) ? selectedRun : "";
-  const locked = busy || running;
+  const locked = busy || running || loadingHeldOut;
   const prepared = useRef<Parameters<typeof desktopIpc.studioEvalRunRubric>[0] | undefined>(undefined);
   const outputRevision = useRef(0);
   useEffect(() => {
@@ -307,11 +333,40 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
 
   function loadSampleTemplate() {
     recordEdit();
+    setLoadedHeldOut(false);
     const output = preset === "jsonSchemaPreset" ? '{"status":"approved"}' : "approved";
     setSamplesText(JSON.stringify([
       { prompt: copy.samplePrompt, output, reference: output },
       { prompt: copy.samplePrompt, output: "denied", reference: output },
     ], null, 2));
+  }
+
+  async function loadHeldOut() {
+    if (locked || !bundleId.trim()) return;
+    recordEdit();
+    const revision = outputRevision.current;
+    setLoadingHeldOut(true);
+    try {
+      const { bundle, held_out_samples } = await desktopIpc.studioBundlesGet({
+        bundleId: bundleId.trim(), includeHeldOutSamples: true,
+      });
+      if (!mounted.current || revision !== outputRevision.current) return;
+      if (!held_out_samples?.length) {
+        setError({ key: "noHeldOut" });
+        return;
+      }
+      const mediaPrompt = bundle.modality === "audio_stt" ? copy.audioPrompt : copy.imagePrompt;
+      setSamplesText(JSON.stringify(held_out_samples.map(({ sample_id, prompt, reference }) => ({
+        sample_id, prompt: prompt || mediaPrompt, reference,
+      })), null, 2));
+      setLoadedHeldOut(true);
+    } catch (error) {
+      if (mounted.current && revision === outputRevision.current) {
+        setError({ key: "heldOutError", detail: diagnosticDetail(error) });
+      }
+    } finally {
+      if (mounted.current) setLoadingHeldOut(false);
+    }
   }
 
   function prepareEvaluation() {
@@ -414,9 +469,27 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
         {hasTarget(rule.kind) && <label className="studio-field">{copy.target}
           <input value={rule.target} disabled={locked} onChange={(event) => updateRule(rule.key, { target: event.currentTarget.value })} />
         </label>}
-        {hasThreshold(rule.kind) && <label className="studio-field">{copy.threshold}
-          <input type="number" min="0" step="any" value={rule.threshold} disabled={locked}
+        {hasThreshold(rule.kind) && <label className="studio-field">{isSpeechRule(rule.kind) ? copy.speechThreshold : copy.threshold}
+          <input type="number" min="0" max={isSpeechRule(rule.kind) ? 2 : undefined} step="any" value={rule.threshold} disabled={locked}
             onChange={(event) => updateRule(rule.key, { threshold: event.currentTarget.value })} />
+        </label>}
+        {rule.kind === "word_count" && <>
+          <label className="studio-field">{copy.minWords}
+            <input type="number" min="0" max="65536" step="1" value={rule.min_words} disabled={locked}
+              onChange={(event) => updateRule(rule.key, { min_words: event.currentTarget.value })} />
+          </label>
+          <label className="studio-field">{copy.maxWords}
+            <input type="number" min="0" max="65536" step="1" value={rule.max_words} disabled={locked}
+              onChange={(event) => updateRule(rule.key, { max_words: event.currentTarget.value })} />
+          </label>
+        </>}
+        {isSpeechRule(rule.kind) && <label className="studio-field">{copy.normalizationProfile}
+          <select value={rule.normalization_profile} disabled={locked}
+            onChange={(event) => updateRule(rule.key, {
+              normalization_profile: event.currentTarget.value as RuleDraft["normalization_profile"],
+            })}>
+            {normalizationProfiles.map((profile) => <option key={profile} value={profile}>{profile}</option>)}
+          </select>
         </label>}
         {hasTarget(rule.kind) && <label className="studio-checkbox">
           <input type="checkbox" checked={rule.case_sensitive} disabled={locked}
@@ -465,8 +538,14 @@ function RubricEval({ runs, busy, copy, language, onComplete, clearNonce }: RunC
       <textarea rows={6} value={samplesText} disabled={locked} onChange={(event) => setSamplesText(event.currentTarget.value)} />
     </label>
     <p className="d5-subcopy">{copy.samplesHint}</p>
+    {loadedHeldOut && <p role="status" className="d5-subcopy">{copy.heldOutOutputHint}</p>}
+    <label className="studio-field">{copy.bundleId}
+      <input value={bundleId} maxLength={128} disabled={locked} onChange={(event) => setBundleId(event.currentTarget.value)} />
+    </label>
     <div className="action-buttons">
       <button type="button" className="secondary-action" disabled={locked} onClick={loadSampleTemplate}>{copy.loadTemplate}</button>
+      <button type="button" className="secondary-action" disabled={locked || !bundleId.trim()}
+        onClick={() => void loadHeldOut()}>{loadingHeldOut ? copy.loadingHeldOut : copy.loadHeldOut}</button>
     </div>
     <ConfirmActionButton
       identity={`${editRevision}:${busy}`}

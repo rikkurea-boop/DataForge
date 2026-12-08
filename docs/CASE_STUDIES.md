@@ -1,0 +1,17 @@
+# Forge Impact case studies
+
+A paired evaluation scores the same examples before and after a model change. Forge Impact records what happened to each example, then applies a release gate to the comparison. These three case studies use synthetic weights and prewritten scores to demonstrate the workflow. They require Python 3.11 or later and run without a GPU, model download, or evaluation harness.
+
+| Case | What happens | Gate result |
+| --- | --- | --- |
+| [Unsloth regression check](../examples/case_studies/01_unsloth_regression_check/run_case_study.py) | The candidate passes 19 of 24 examples, up from 16. Two examples that previously passed now fail. The 8.3% paired regression rate exceeds the 2% limit. | `FAIL` (exit `1`) |
+| [Vietnamese adapter retention](../examples/case_studies/02_vietnamese_adapter_retention/run_case_study.py) | A LoRA scale sweep changes the active adapter setting. The old evaluation becomes `STALE`. A new evaluation at scale 0.75 passes with zero paired regressions. | `INCONCLUSIVE` (exit `2`), then `PASS` (exit `0`) |
+| [GGUF release artifact gate](../examples/case_studies/03_gguf_release_artifact_gate/run_case_study.py) | The adapter and GGUF file have different SHA-256 digests. The adapter scores fail the GGUF release gate. Scores associated with the GGUF digest pass it. | `FAIL` (exit `1`), then `PASS` (exit `0`) |
+
+For a release check, import the baseline, candidate, and exact file you plan to ship. Evaluate on the same held-out samples, which are examples set aside from training. Supply training digests when ingesting external scores so Forge Impact can check for overlap. Run `dforge impact compare`, then `dforge impact gate` and `dforge impact report`. Pass `--release-artifact-id` to `compare` to retain that release target for later gate and report commands.
+
+External reports are recorded as `REPORT_ONLY_UNVERIFIED`. The examples explicitly pass `--allow-report-only` to demonstrate gating with fixture scores. A matching artifact digest confirms the evaluation record refers to those registered bytes. For external scores, the caller supplies the association between the scores and the artifact.
+
+Each report includes artifact identity, provenance, the paired outcomes, and two ways to judge uncertainty. McNemar's p-value summarizes the imbalance between examples that improved and examples that regressed. The bootstrap confidence interval estimates a range for the change in pass rate by resampling whole pairs.
+
+[Run the case studies and find their output files](../examples/case_studies/README.md).

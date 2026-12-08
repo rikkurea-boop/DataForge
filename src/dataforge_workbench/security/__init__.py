@@ -8,6 +8,7 @@ from .sandbox import (
     build_macos_seatbelt_profile,
     prepare_sandboxed_command,
     sanitized_subprocess_env,
+    spawn_sandboxed_process,
 )
 from .secrets import (
     DEFAULT_KEYCHAIN_SERVICE,
@@ -81,6 +82,7 @@ __all__ = [
     "scan_model_artifact",
     "scan_pickle_bytes",
     "secure_wipe_file",
+    "spawn_sandboxed_process",
     "ssh_key_slot",
     "validate_hf_revision",
     "validate_secret_slot",

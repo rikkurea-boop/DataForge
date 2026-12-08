@@ -367,7 +367,7 @@ def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_pat
     app.mkdir(parents=True)
     dmg_root.mkdir(parents=True)
     (app / "Contents").mkdir()
-    stale_rw = dmg_root / "rw.999.DataForge_0.6.1_aarch64.dmg"
+    stale_rw = dmg_root / "rw.999.DataForge_0.7.0_aarch64.dmg"
     stale_rw.write_bytes(b"stale")
 
     commands = []
@@ -396,7 +396,7 @@ def test_run_tauri_build_retries_macos_dmg_after_staged_app(monkeypatch, tmp_pat
             assert not app.exists()
             assert not stale_rw.exists()
             app.mkdir(parents=True)
-            (dmg_root / "DataForge_0.6.1_aarch64.dmg").write_bytes(b"dmg")
+            (dmg_root / "DataForge_0.7.0_aarch64.dmg").write_bytes(b"dmg")
             return SimpleNamespace(returncode=0)
         raise AssertionError(f"Unexpected command: {command}")
 

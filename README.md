@@ -61,15 +61,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v0.6.1`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.6.1) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v0.7.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v0.7.0) (or built locally from source):
 
 | Platform | Architecture | Installer / Direct Download | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.6.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_0.6.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_x64-setup.exe) · [`DataForge_0.6.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_0.6.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_amd64.deb) · [`DataForge_0.6.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/DataForge_0.6.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.6.1_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_0.7.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_0.7.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_x64-setup.exe) · [`DataForge_0.7.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_0.7.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_amd64.deb) · [`DataForge_0.7.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/DataForge_0.7.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_0.7.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.6.1/SHA256SUMS.txt). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v0.7.0/SHA256SUMS.txt). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 

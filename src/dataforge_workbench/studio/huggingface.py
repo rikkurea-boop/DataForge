@@ -8,7 +8,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +25,7 @@ from dataforge_workbench.security.paths import (
     contained_destination,
     destination_key,
     external_relative_path,
+    is_link_metadata,
     snapshot_artifact,
 )
 from dataforge_workbench.security.secrets import redact_secret_text
@@ -32,6 +35,14 @@ from dataforge_workbench.security.supply_chain import (
     validate_hf_revision,
 )
 from dataforge_workbench.state import LocalFileLock
+from dataforge_workbench.studio.hf_catalog import (
+    gguf_shard_group,
+    hf_file_size,
+    list_downloads,
+    parse_gguf_quant,
+    recommend_gguf_quant,
+    record_download_state,
+)
 from dataforge_workbench.studio.models import StudioError, utc_now_iso
 
 HF_HUB_BASE_URL = "https://huggingface.co"
@@ -177,6 +188,8 @@ def classify_hf_repo_file(rfilename: str, *, kind: str = "model") -> tuple[bool,
     if kind == "model":
         if lower_name.endswith((".safetensors", ".safetensors.index.json")):
             return True, "safetensors"
+        if lower_name.endswith(".gguf"):
+            return True, "gguf"
         if name in HF_SAFE_MODEL_EXACT_FILES or lower_name.startswith("license"):
             return True, "safe_config"
         return False, "unsupported_file"
@@ -447,7 +460,7 @@ class HuggingFaceHubClient:
         return f"HuggingFaceHubClient(base_url={self.base_url!r}, authenticated={bool(self._token)})"
 
     def _auth_headers(self, url: str) -> dict[str, str]:
-        headers = {"User-Agent": "DataForge-Studio/0.6.1", "Accept": "application/json"}
+        headers = {"User-Agent": "DataForge-Studio/0.7.0", "Accept": "application/json"}
         if self._token and _origin(url) in self._auth_origins:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
@@ -462,7 +475,7 @@ class HuggingFaceHubClient:
         include_auth: bool = True,
     ) -> Any:
         _validate_https_url(url)
-        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.6.1"}
+        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.7.0"}
         if headers:
             merged.update(headers)
         req = urllib.request.Request(url, data=data, headers=merged, method=method)
@@ -492,6 +505,7 @@ class HuggingFaceHubClient:
         content_type: str = "application/json",
         allow_conflict: bool = False,
         include_auth: bool = True,
+        response_links: list[str] | None = None,
     ) -> Any:
         url = (
             path_or_url
@@ -514,6 +528,8 @@ class HuggingFaceHubClient:
                 headers=headers,
                 include_auth=include_auth,
             ) as resp:
+                if response_links is not None:
+                    response_links.append((getattr(resp, "headers", None) or {}).get("Link", ""))
                 raw = resp.read(HF_MAX_JSON_BYTES + 1)
                 if len(raw) > HF_MAX_JSON_BYTES:
                     raise StudioError("DF618", "Hugging Face response exceeds byte limit")
@@ -589,6 +605,7 @@ class HuggingFaceHubClient:
                 continue
             siblings_raw = entry.get("siblings") if isinstance(entry.get("siblings"), list) else []
             safetensors_files: list[str] = []
+            gguf_files: list[dict[str, Any]] = []
             unsafe_weight_files: list[str] = []
             total_safetensors_bytes = 0
             for sib in siblings_raw:
@@ -600,15 +617,40 @@ class HuggingFaceHubClient:
                 lower_rf = rf.lower()
                 if lower_rf.endswith(".safetensors"):
                     safetensors_files.append(rf)
-                    size_val = sib.get("size")
-                    if isinstance(size_val, int) and size_val > 0:
-                        total_safetensors_bytes += size_val
+                    total_safetensors_bytes += hf_file_size(sib)
+                elif lower_rf.endswith(".gguf") and kind == "model":
+                    try:
+                        if classify_hf_repo_file(rf) != (True, "gguf"):
+                            continue
+                    except StudioError:
+                        continue
+                    gguf_files.append({"path": rf, "size": hf_file_size(sib), **parse_gguf_quant(rf)})
                 elif any(lower_rf.endswith(ext) for ext in UNSAFE_WEIGHT_EXTENSIONS):
                     unsafe_weight_files.append(rf)
 
             raw_sha = str(entry.get("sha") or "").strip()
             pinned_sha = raw_sha if re.fullmatch(r"^[0-9a-f]{40}$", raw_sha) else ""
-            tags = [str(t) for t in entry.get("tags", []) if isinstance(t, str)][:12]
+            raw_tags = entry.get("tags")
+            all_tags = [tag for tag in raw_tags if isinstance(tag, str)] if isinstance(raw_tags, list) else []
+            tags = all_tags[:12]
+            for language_tag in ("vi", "language:vi", "vietnamese"):
+                if language_tag in all_tags and language_tag not in tags:
+                    tags = [*tags[:11], language_tag]
+                    break
+            pipeline_tag = str(entry.get("pipeline_tag") or "")
+            model_hints = " ".join((repo_id, pipeline_tag, *all_tags)).lower()
+            if "whisper" in model_hints or pipeline_tag == "automatic-speech-recognition":
+                family = "whisper_asr"
+            elif pipeline_tag in {"image-text-to-text", "image-to-text", "visual-question-answering", "video-text-to-text"} or any(
+                tag.lower() in {"vlm", "vision-language", "multimodal"} for tag in all_tags
+            ):
+                family = "vlm"
+            else:
+                family = "text_llm"
+            parameter_hint = re.search(r"(?<![a-z0-9.])(\d+(?:\.\d+)?[bm])(?![a-z0-9])", model_hints)
+            recommend_gguf_quant(gguf_files)
+            total_gguf_bytes = sum(item["size"] for item in gguf_files)
+            gguf_files.sort(key=lambda item: not item["recommended"])
             license_val = ""
             card_data = entry.get("cardData") if isinstance(entry.get("cardData"), Mapping) else {}
             if card_data.get("license"):
@@ -628,13 +670,21 @@ class HuggingFaceHubClient:
                     "likes": int(entry.get("likes") or 0),
                     "private": bool(entry.get("private", False)),
                     "gated": bool(entry.get("gated", False)),
-                    "pipeline_tag": str(entry.get("pipeline_tag") or ""),
+                    "pipeline_tag": pipeline_tag,
                     "license": license_val,
                     "tags": tags,
                     "has_safetensors": bool(safetensors_files) or ("safetensors" in tags),
                     "safetensors_files": safetensors_files[:24],
                     "unsafe_weight_files": unsafe_weight_files[:12],
                     "total_safetensors_bytes": total_safetensors_bytes,
+                    "has_gguf": bool(gguf_files) or (kind == "model" and "gguf" in all_tags),
+                    "gguf_files": [
+                        {key: item[key] for key in ("path", "size", "quant", "recommended")}
+                        for item in gguf_files[:32]
+                    ],
+                    "total_gguf_bytes": total_gguf_bytes,
+                    "model_family_hint": family,
+                    "parameter_count_hint": parameter_hint[1].upper() if parameter_hint else "",
                 }
             )
 
@@ -654,10 +704,28 @@ class HuggingFaceHubClient:
             raise StudioError("DF618", "kind must be 'model' or 'dataset'")
         encoded_repo = "/".join(urllib.parse.quote(seg, safe="") for seg in clean_repo.split("/"))
         prefix = "models" if kind == "model" else "datasets"
-        payload = self._request_json(f"/api/{prefix}/{encoded_repo}/tree/{pinned_rev}?recursive=true")
-        if not isinstance(payload, list):
-            raise StudioError("DF099", "Unexpected repository tree response from Hugging Face Hub")
-        return [dict(item) for item in payload if isinstance(item, Mapping)]
+        tree_path = f"/api/{prefix}/{encoded_repo}/tree/{pinned_rev}"
+        url = f"{self.base_url}{tree_path}?recursive=true"
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        while url:
+            if url in seen or len(seen) >= 32:
+                raise StudioError("DF618", "Hugging Face repository exceeds tree page limit")
+            seen.add(url)
+            links: list[str] = []
+            payload = self._request_json(url, response_links=links)
+            if not isinstance(payload, list):
+                raise StudioError("DF099", "Unexpected repository tree response from Hugging Face Hub")
+            entries.extend(dict(item) for item in payload if isinstance(item, Mapping))
+            if len(entries) > HF_MAX_REPOSITORY_FILES:
+                raise StudioError("DF618", "Hugging Face repository exceeds file limit")
+            next_page = re.search(r'<([^>]+)>;\s*rel="next"', links[0]) if links else None
+            if not next_page:
+                break
+            url = urllib.parse.urljoin(url, next_page[1])
+            if _origin(url) != _origin(self.base_url) or urllib.parse.urlparse(url).path != tree_path:
+                raise StudioError("DF618", "Unsafe Hugging Face repository tree pagination URL")
+        return entries
 
     def _download_one_file(
         self,
@@ -669,6 +737,9 @@ class HuggingFaceHubClient:
         dest_path: Path,
         expected_lfs_oid: str | None = None,
         max_bytes: int = HF_MAX_FILE_BYTES,
+        resume: bool = False,
+        on_progress: Callable[[int, int | None], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         if expected_lfs_oid is not None and not _SHA256_HEX_RE.fullmatch(expected_lfs_oid):
             raise StudioError("DF618", "Invalid Hugging Face LFS SHA-256")
@@ -677,36 +748,85 @@ class HuggingFaceHubClient:
         prefix = "" if kind == "model" else "/datasets"
         url = f"{self.base_url}{prefix}/{encoded_repo}/resolve/{revision}/{encoded_file}"
 
+        def check_cancelled() -> None:
+            if cancel_check and cancel_check():
+                raise StudioError("DF618", "Hugging Face download cancelled")
+
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dest_path.with_name(f".{dest_path.name}.part")
         digest = hashlib.sha256()
-        total_bytes = 0
-        created = False
-        try:
-            with self._open_request(url, method="GET", include_auth=True) as resp, tmp_path.open("xb") as out_fh:
-                created = True
-                while True:
-                    chunk = resp.read(HF_DOWNLOAD_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > max_bytes:
-                        raise StudioError("DF618", "Hugging Face download exceeds byte limit")
-                    out_fh.write(chunk)
-                    digest.update(chunk)
-            actual_sha256 = digest.hexdigest()
-            if (
-                expected_lfs_oid
-                and _SHA256_HEX_RE.fullmatch(expected_lfs_oid)
-                and actual_sha256 != expected_lfs_oid
+        metadata = None
+        if resume:
+            try:
+                metadata = tmp_path.lstat()
+            except FileNotFoundError:
+                metadata = None
+            if metadata is not None and (
+                is_link_metadata(metadata) or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
             ):
+                raise StudioError("DF618", "Unsafe Hugging Face partial download file")
+        owned_tmp = False
+        try:
+            check_cancelled()
+            offset = metadata.st_size if resume and metadata and 0 < metadata.st_size < max_bytes else 0
+            headers = {"Range": f"bytes={offset}-"} if offset else None
+            try:
+                response = self._open_request(url, method="GET", headers=headers)
+            except StudioError as exc:
+                if not offset or "HTTP 416" not in exc.message:
+                    raise
+                offset = 0
+                response = self._open_request(url, method="GET")
+            with response as resp:
+                response_headers = getattr(resp, "headers", None) or {}
+                total_bytes = offset if resume and getattr(resp, "status", 200) == 206 else 0
+                resumed = total_bytes > 0
+                content_range = response_headers.get("Content-Range")
+                content_length = response_headers.get("Content-Length")
+                expected_total = total_bytes + int(content_length) if content_length and content_length.isdecimal() else None
+                if content_range:
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+                    if not match or int(match[1]) != total_bytes or int(match[2]) + 1 != int(match[3]):
+                        raise StudioError("DF618", "Invalid Hugging Face download range")
+                    expected_total = int(match[3])
+                if expected_total is not None and expected_total > max_bytes:
+                    raise StudioError("DF618", "Hugging Face download exceeds byte limit")
+                mode = "ab" if resumed else ("wb" if resume else "xb")
+                with tmp_path.open(mode) as out_fh:
+                    owned_tmp = True
+                    if on_progress:
+                        on_progress(total_bytes, expected_total)
+                    while True:
+                        check_cancelled()
+                        chunk = resp.read(HF_DOWNLOAD_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise StudioError("DF618", "Hugging Face download exceeds byte limit")
+                        out_fh.write(chunk)
+                        if not resumed:
+                            digest.update(chunk)
+                        if on_progress:
+                            on_progress(total_bytes, expected_total)
+                if expected_total is not None and total_bytes != expected_total:
+                    raise StudioError("DF618", "Incomplete Hugging Face download")
+            if resumed:
+                with tmp_path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(HF_DOWNLOAD_CHUNK_BYTES), b""):
+                        check_cancelled()
+                        digest.update(chunk)
+            actual_sha256 = digest.hexdigest()
+            if expected_lfs_oid and actual_sha256 != expected_lfs_oid:
                 raise StudioError(
                     "DF618",
                     f"LFS SHA-256 mismatch for {rfilename}: expected {expected_lfs_oid}, got {actual_sha256}",
                 )
+            check_cancelled()
             os.replace(tmp_path, dest_path)
+            owned_tmp = False
         finally:
-            if created and tmp_path.exists():
+            if owned_tmp or (resume and metadata is not None):
                 tmp_path.unlink(missing_ok=True)
 
         return {"path": rfilename, "size": total_bytes, "sha256": actual_sha256}
@@ -732,16 +852,30 @@ class HuggingFaceHubClient:
         if len(tree_entries) > HF_MAX_REPOSITORY_FILES:
             raise StudioError("DF618", "Hugging Face repository exceeds file limit")
 
-        chosen: list[tuple[str, str, str | None]] = []
+        tree_files = [
+            (str(entry.get("path") or entry.get("rfilename") or "").strip(), entry)
+            for entry in tree_entries if str(entry.get("type") or "file") == "file"
+        ]
+        selected_groups = {group for rf in selected_set if (group := gguf_shard_group(rf))}
+        groups: dict[tuple[str, int], set[str]] = {}
+        for rf, _ in tree_files:
+            if (group := gguf_shard_group(rf)) in selected_groups:
+                groups.setdefault(group, set()).add(rf)
+        for group in selected_groups:
+            prefix, count = group
+            shard_paths = {path.casefold() for path in groups.get(group, ())}
+            if count == 0 or len(shard_paths) != count or any(
+                f"{prefix}-{index:05}-of-{count:05}.gguf".casefold() not in shard_paths
+                for index in range(1, count + 1)
+            ):
+                raise StudioError("DF618", "Incomplete Hugging Face GGUF shard group")
+            selected_set.update(groups[group])
+
+        chosen: list[tuple[str, str, str | None, int]] = []
         skipped: list[dict[str, str]] = []
         destinations = set()
-        for entry in tree_entries:
-            if str(entry.get("type") or "file") != "file":
-                continue
-            rf = str(entry.get("path") or entry.get("rfilename") or "").strip()
-            if not rf:
-                continue
-            if selected_set and rf not in selected_set:
+        for rf, entry in tree_files:
+            if not rf or (selected_set and rf not in selected_set):
                 continue
             allowed, reason = classify_hf_repo_file(rf, kind=kind)
             if not allowed:
@@ -753,28 +887,77 @@ class HuggingFaceHubClient:
             destinations.add(key)
             lfs = entry.get("lfs") if isinstance(entry.get("lfs"), Mapping) else {}
             lfs_oid = str(lfs.get("oid") or "").strip().lower() or None
-            chosen.append((rf, reason, lfs_oid))
+            chosen.append((rf, reason, lfs_oid, hf_file_size(entry)))
 
-        if kind == "model" and not any(reason == "safetensors" for _, reason, _ in chosen):
+        if kind == "model" and not any(reason in {"safetensors", "gguf"} for _, reason, _, _ in chosen):
             raise StudioError(
                 "DF618",
-                "Repository contains no .safetensors weights at this revision; unsafe pickle/.bin weights are blocked.",
+                "Repository contains no .safetensors weights (or .gguf weights) at this revision; "
+                "unsafe pickle/.bin weights are blocked.",
             )
         if not chosen:
             raise StudioError("DF618", "No safe files matched selection at the pinned revision")
 
-        kind_dir = Path(dest_root) / ("models" if kind == "model" else "datasets")
-        staging_parent = Path(dest_root) / ".staging"
-        staging_parent.mkdir(parents=True, exist_ok=True)
         slug = clean_repo.replace("/", "--")
-        staging_dir = Path(tempfile.mkdtemp(prefix=f"{slug}--{pinned_rev[:12]}--", dir=staging_parent))
-        final_dir = kind_dir / f"{slug}--{pinned_rev[:12]}"
+        key = json.dumps([kind, clean_repo, pinned_rev, sorted(rf for rf, _, _, _ in chosen) if selected_set else []])
+        download_id = hashlib.sha256(key.encode()).hexdigest()
+        kind_dir = Path(dest_root) / ("models" if kind == "model" else "datasets")
+        suffix = f"--{download_id[:16]}" if selected_set else ""
+        final_dir = kind_dir / f"{slug}--{pinned_rev[:12]}{suffix}"
+        return self._pull_files(
+            Path(dest_root), final_dir, clean_repo, pinned_rev, kind, download_id, chosen, skipped,
+        )
+
+    def _pull_files(
+        self, dest_root: Path, final_dir: Path, clean_repo: str, pinned_rev: str,
+        kind: str, download_id: str, chosen: list[tuple[str, str, str | None, int]],
+        skipped: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        staging_parent = dest_root / ".staging"
+        staging_parent.mkdir(parents=True, exist_ok=True)
+        if is_link_metadata(staging_parent.lstat()):
+            raise StudioError("DF618", "Unsafe Hugging Face staging directory")
+        staging_dir = Path(tempfile.mkdtemp(prefix=f"{download_id[:16]}--", dir=staging_parent))
+        if is_link_metadata(staging_dir.lstat()):
+            raise StudioError("DF618", "Unsafe Hugging Face staging directory")
+        expected_total = (
+            sum(size for _, _, _, size in chosen) if all(size for _, _, _, size in chosen) else None
+        )
+        record_download_state(
+            dest_root, download_id, status="downloading", restart=True, repo_id=clean_repo,
+            revision=pinned_rev, kind=kind, file=chosen[0][0], downloaded_bytes=0, total_bytes=expected_total,
+        )
+        last_check = last_progress = 0.0
+        cancelled = False
+
+        def cancel_check() -> bool:
+            nonlocal last_check, cancelled
+            now = time.monotonic()
+            if now - last_check >= 0.25:
+                last_check = now
+                cancelled = any(
+                    row["download_id"] == download_id and row["status"] == "cancelled"
+                    for row in list_downloads(dest_root)
+                )
+            return cancelled
+
+        def on_progress(size: int, total: int | None) -> None:
+            nonlocal last_progress, cancelled
+            now = time.monotonic()
+            if now - last_progress >= 0.5:
+                last_progress = now
+                row = record_download_state(
+                    dest_root, download_id, status="downloading", file=rf,
+                    downloaded_bytes=HF_MAX_REPOSITORY_BYTES - remaining_bytes + size,
+                    total_bytes=total if len(chosen) == 1 and total is not None else expected_total,
+                )
+                cancelled = row["status"] == "cancelled"
 
         downloaded_files: list[dict[str, Any]] = []
         security_report: dict[str, Any] = {"passed": True, "blocked": False, "findings": [], "scanned_files": 0}
         try:
             remaining_bytes = HF_MAX_REPOSITORY_BYTES
-            for rf, _, lfs_oid in chosen:
+            for rf, reason, lfs_oid, _ in chosen:
                 rel_posix = _validate_rfilename(rf)
                 dest_file = contained_destination(staging_dir, rel_posix.as_posix())
                 info = self._download_one_file(
@@ -784,8 +967,18 @@ class HuggingFaceHubClient:
                     rfilename=rel_posix.as_posix(),
                     dest_path=dest_file,
                     expected_lfs_oid=lfs_oid,
-                    max_bytes=min(remaining_bytes, HF_MAX_FILE_BYTES if kind == "dataset" or rf.lower().endswith(".safetensors") else HF_MAX_METADATA_BYTES),
+                    max_bytes=min(
+                        remaining_bytes,
+                        HF_MAX_FILE_BYTES if kind == "dataset" or reason == "gguf" or rf.lower().endswith(".safetensors")
+                        else HF_MAX_METADATA_BYTES,
+                    ),
+                    on_progress=on_progress,
+                    cancel_check=cancel_check,
                 )
+                if reason == "gguf":
+                    with dest_file.open("rb") as stream:
+                        if stream.read(4) != b"GGUF":
+                            raise StudioError("DF618", "Invalid Hugging Face GGUF magic")
                 remaining_bytes -= info["size"]
                 downloaded_files.append(info)
 
@@ -814,9 +1007,14 @@ class HuggingFaceHubClient:
             (staging_dir / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
             )
-            kind_dir.mkdir(parents=True, exist_ok=True)
+            final_dir.parent.mkdir(parents=True, exist_ok=True)
             lock_id = hashlib.sha256(str(final_dir.resolve()).encode()).hexdigest()
             with LocalFileLock(Path(dest_root) / ".locks" / f"pull-{lock_id}.lock", timeout=120):
+                row = record_download_state(
+                    dest_root, download_id, status="finalizing", downloaded_bytes=total_bytes, total_bytes=total_bytes,
+                )
+                if row["status"] == "cancelled":
+                    raise StudioError("DF618", "Hugging Face download cancelled")
                 backup_dir = staging_dir.with_name(staging_dir.name + ".previous")
                 if final_dir.exists():
                     os.replace(final_dir, backup_dir)
@@ -827,9 +1025,17 @@ class HuggingFaceHubClient:
                         os.replace(backup_dir, final_dir)
                     raise
                 shutil.rmtree(backup_dir, ignore_errors=True)
-        except Exception:
+        except Exception as exc:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            row = record_download_state(dest_root, download_id, status="failed")
+            if row["status"] == "cancelled":
+                raise StudioError("DF618", "Hugging Face download cancelled") from exc
+            raise
+        except BaseException:
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise
+
+        record_download_state(dest_root, download_id, status="completed")
 
         manifest_path = final_dir / "manifest.json"
         manifest["manifest_path"] = str(manifest_path)

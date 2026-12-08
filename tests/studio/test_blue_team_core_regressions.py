@@ -18,7 +18,10 @@ from dataforge_workbench.artifacts.local import LocalArtifactStore
 from dataforge_workbench.security import paths, sandbox, secrets, supply_chain
 from dataforge_workbench.studio import local
 from dataforge_workbench.studio.compute import ColabComputeBackend, ComputeLaunchRequest
-from dataforge_workbench.studio.huggingface import HuggingFaceHubClient, _StripAuthRedirectHandler
+from dataforge_workbench.studio.huggingface import (
+    HuggingFaceHubClient,
+    _StripAuthRedirectHandler,
+)
 from dataforge_workbench.studio.models import ColabConfig, StudioError
 from dataforge_workbench.studio.service import StudioService
 from dataforge_workbench.studio.ssh import _safe_remote_rel_path
@@ -44,8 +47,7 @@ def test_ssh_upload_names_reject_windows_drives(name):
 
 def test_local_requires_kernel_filesystem_sandbox_by_default(tmp_path, monkeypatch):
     monkeypatch.delenv("DATAFORGE_SANDBOX_MODE", raising=False)
-    if os.name != "nt":
-        monkeypatch.setattr(sandbox.sys, "platform", "unsupported")
+    monkeypatch.setattr(sandbox.sys, "platform", "unsupported")
     monkeypatch.setattr(local, "_collect_local_cache_dirs", lambda: (tmp_path / "cache",) * 4)
     with pytest.raises(RuntimeError, match="sandbox is unavailable"):
         local.run_local_script(script="raise AssertionError('executed')", uploads=[], work_dir=tmp_path / "run", python_executable=sys.executable)
@@ -417,6 +419,7 @@ def test_hf_duplicate_normalized_destinations_fail_before_network(names):
 
 def test_plugin_archive_rejects_normalized_destination_collision(tmp_path):
     import tarfile
+
     from dataforge_workbench.plugins.installer import _extract_archive
     from dataforge_workbench.plugins.models import PluginError
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.metadata
+import importlib.util
 import json
 import shutil
 import tempfile
@@ -13,8 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from dataforge_workbench.security.paths import external_relative_path, open_artifact_file
-from dataforge_workbench.security.supply_chain import safe_zip_members, validate_hf_revision
+from dataforge_workbench.security.paths import (
+    external_relative_path,
+    open_artifact_file,
+)
+from dataforge_workbench.security.supply_chain import safe_zip_members
 
 from .bundles import (
     DEFAULT_WHISPER_MAX_DURATION_MS,
@@ -38,6 +43,43 @@ from .training_config import ProTrainingConfig, parse_pro_training_config
 
 if TYPE_CHECKING:
     from .service import StudioService
+
+
+def bundles_get(
+    service: StudioService,
+    *,
+    bundle_id: str,
+    verify: bool = False,
+    preview_asset_digest: str | None = None,
+    preview_max_bytes: int = 262_144,
+    include_waveform: bool = False,
+    waveform_bins: int = 128,
+    include_held_out_samples: bool = False,
+) -> dict[str, Any]:
+    """Add opt-in media and held-out previews to the bundle response."""
+    from .media_preview import (
+        build_audio_waveform_preview,
+        build_vqa_asset_preview,
+        extract_held_out_samples,
+    )
+
+    if preview_asset_digest is None and not include_held_out_samples:
+        return service.bundles_get(bundle_id=bundle_id, verify=verify)
+    with MultimodalBundleStore.for_workspace(service.workspace) as store:
+        manifest = store.load_bundle(bundle_id)
+        payload: dict[str, Any] = {"bundle": manifest.to_dict()}
+        if verify:
+            payload["verification"] = store.verify_bundle(bundle_id)
+        if preview_asset_digest is not None:
+            digest = preview_asset_digest.lower()
+            if not any(asset.asset_digest == digest for asset in manifest.assets):
+                raise StudioError("DF102", "Preview asset does not belong to the selected bundle")
+            payload["asset_preview"] = build_vqa_asset_preview(store, digest, max_bytes=preview_max_bytes)
+            if include_waveform:
+                payload["waveform_preview"] = build_audio_waveform_preview(store, digest, bins=waveform_bins)
+        if include_held_out_samples:
+            payload["held_out_samples"] = extract_held_out_samples(store, manifest)
+    return payload
 
 
 _RECIPE_ENTRY_POINT = '\nif __name__ == "__main__":\n    main()'
@@ -157,6 +199,22 @@ def _verify_downloaded_adapter(
     return {**downloaded, "adapter_dir": str(installed)}, verified
 
 
+def _probe_installed_training_packages() -> dict[str, str | None]:
+    packages: dict[str, str | None] = {}
+    for name in ("torch", "transformers", "peft", "trl", "accelerate", "bitsandbytes", "unsloth", "faster_whisper"):
+        packages[name] = None
+        spec = None
+        with contextlib.suppress(Exception):
+            spec = importlib.util.find_spec(name)
+        if spec is None:
+            continue
+        # Importable modules can lack distribution metadata.
+        packages[name] = "present"
+        with contextlib.suppress(Exception):
+            packages[name] = importlib.metadata.version(name)
+    return packages
+
+
 def vlm_finetune_launch_pro(
     service: StudioService,
     *,
@@ -173,6 +231,7 @@ def vlm_finetune_launch_pro(
     max_pixels: int = 1024 * 28 * 28,
     load_in_4bit: bool = False,
     model_revision: str = "",
+    require_pinned_revision: bool = False,
     execution_mode: ExecutionMode | None = None,
     runtime_spec: str | None = None,
     allow_unsloth_lgpl: bool = False,
@@ -205,6 +264,7 @@ def vlm_finetune_launch_pro(
             "max_pixels": max_pixels,
             "load_in_4bit": bool(load_in_4bit),
             "model_revision": model_revision,
+            "require_pinned_revision": require_pinned_revision,
             "pro_config": parse_pro_training_config(pro_config),
         },
     )
@@ -226,6 +286,7 @@ def whisper_finetune_launch(
     max_duration_ms: int = DEFAULT_WHISPER_MAX_DURATION_MS,
     load_in_4bit: bool = False,
     model_revision: str = "",
+    require_pinned_revision: bool = False,
     execution_mode: ExecutionMode | None = None,
     runtime_spec: str | None = None,
     async_mode: bool = True,
@@ -256,6 +317,7 @@ def whisper_finetune_launch(
             "max_duration_ms": max_duration_ms,
             "load_in_4bit": load_in_4bit,
             "model_revision": model_revision,
+            "require_pinned_revision": require_pinned_revision,
             "pro_config": parse_pro_training_config(pro_config),
         },
     )
@@ -313,6 +375,7 @@ def _launch_multimodal_training(
     capabilities = RecipeCapabilities(
         execution_mode=resolved_mode,
         allow_unsloth_lgpl=allow_unsloth_lgpl is True,
+        packages=_probe_installed_training_packages() if is_local_mode else {},
         allow_network=modality == "audio_stt" and resolved_mode in {"colab_api", "notebook_fallback"},
     )
     now = utc_now_iso()
@@ -322,7 +385,6 @@ def _launch_multimodal_training(
     download_dir = service.studio_dir / "adapters" / run_id
     base_options = {
         **options,
-        "model_revision": validate_hf_revision(options["model_revision"], required=False) or "",
         "output_name": options["output_name"] or run_id,
     }
 
@@ -354,7 +416,7 @@ def _launch_multimodal_training(
     summary_keys = (
         "epochs", "lora_r", "lora_alpha", "learning_rate", "batch_size", "max_seq_length",
         "min_pixels", "max_pixels", "load_in_4bit", "load_in_8bit", "language", "max_duration_ms",
-        "pro_config",
+        "pro_config", "model_revision", "revision_pinned", "pinning_policy",
     )
     base_cfg_summary = {
         **{key: job_plan.options[key] for key in summary_keys if key in job_plan.options},

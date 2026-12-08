@@ -9,7 +9,11 @@ import pytest
 
 from dataforge_workbench.desktop.__main__ import serve
 from dataforge_workbench.desktop.errors import ProtocolFault
-from dataforge_workbench.desktop.protocol import PROTOCOL_VERSION, encode_frame, read_frame
+from dataforge_workbench.desktop.protocol import (
+    PROTOCOL_VERSION,
+    encode_frame,
+    read_frame,
+)
 
 _ID = "a6e5b9b6-4df6-47c5-92ec-0ab1e18b795d"
 
@@ -293,13 +297,16 @@ def test_unsupported_url_is_a_valid_diagnostic_and_sidecar_remains_healthy(
     assert serve(incoming, output) == 0
     output.seek(0)
     assert json.loads(read_frame(output))["type"] == "ready"
-    error = json.loads(read_frame(output))
-    assert error["id"] == _ID
+    responses = {
+        msg["id"]: msg
+        for msg in (json.loads(read_frame(output)), json.loads(read_frame(output)))
+    }
+    error = responses[_ID]
     assert error["diagnostics"] == [
         {"code": "DF911", "severity": "ERROR", "summary": "PLUGIN_URL_UNSUPPORTED"}
     ]
-    assert json.loads(read_frame(output))["result"] == {
-        "state": "healthy", "dataforge_version": "0.6.1"
+    assert responses["b0e5b9b6-4df6-47c5-92ec-0ab1e18b795d"]["result"] == {
+        "state": "healthy", "dataforge_version": "0.7.0"
     }
     assert json.loads(read_frame(output))["result"] == {"state": "stopping"}
 

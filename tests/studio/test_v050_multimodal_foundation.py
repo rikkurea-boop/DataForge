@@ -84,6 +84,7 @@ def test_studio_migration_isolation_and_checksum_fail_closed(tmp_path: Path) -> 
         assert [(r["version"], r["name"]) for r in rows] == [
             (1, "0001_multimodal_bundles"),
             (2, "0002_bundle_2pc_state"),
+            (3, "0003_multimodal_lineage"),
         ]
 
     # Tampered migration checksum fails closed.
@@ -542,7 +543,8 @@ def test_resumable_multimb_transport_crash_recovery_cancel_and_ssh_sink(tmp_path
         dropped_once = {"flag": False}
 
         def _drop_once_ssh_run(cmd, *, input=b"", capture_output=True, env=None, timeout=120, check=False):
-            import json, shlex
+            import json
+            import shlex
             first_nl = input.find(b"\n")
             header = json.loads(input[:first_nl].decode("utf-8"))
             body = input[first_nl + 1:]

@@ -7,7 +7,7 @@
   "ready": {
     "protocol": "dataforge.desktop.v1",
     "type": "ready",
-    "dataforge_version": "0.6.1"
+    "dataforge_version": "0.7.0"
   },
   "request": {
     "protocol": "dataforge.desktop.v1",
@@ -23,7 +23,7 @@
     "ok": true,
     "result": {
       "state": "healthy",
-      "dataforge_version": "0.6.1"
+      "dataforge_version": "0.7.0"
     },
     "diagnostics": []
   },

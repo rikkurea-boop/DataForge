@@ -15,6 +15,7 @@ from dataforge_workbench.security.sandbox import (
     SandboxPolicy,
     prepare_sandboxed_command,
     sanitized_subprocess_env,
+    spawn_sandboxed_process,
 )
 
 from .models import PLUGIN_API_VERSION, PLUGIN_PROTOCOL, PluginError
@@ -840,14 +841,15 @@ class PluginHost:
         launch_argv = command
         cleanup_fn = None
         preexec_fn = None
+        launch_obj = None
         if sandbox_policy is not None:
             try:
-                launch = prepare_sandboxed_command(command, sandbox_policy)
+                launch_obj = prepare_sandboxed_command(command, sandbox_policy)
             except (OSError, RuntimeError):
                 raise PluginError("process_start_failed") from None
-            launch_argv = launch.argv
-            cleanup_fn = launch.cleanup
-            preexec_fn = launch.preexec_fn
+            launch_argv = launch_obj.argv
+            cleanup_fn = getattr(launch_obj, "cleanup", None)
+            preexec_fn = getattr(launch_obj, "preexec_fn", None)
         popen_kwargs: dict[str, object] = {
             "stdin": subprocess.PIPE,
             "stdout": subprocess.PIPE,
@@ -862,12 +864,15 @@ class PluginHost:
         if os.name == "nt":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            process = subprocess.Popen(launch_argv, **popen_kwargs)  # type: ignore[arg-type]
+            if launch_obj is not None and getattr(launch_obj, "launcher", None) is not None:
+                process = spawn_sandboxed_process(launch_obj, **popen_kwargs)
+            else:
+                process = subprocess.Popen(launch_argv, **popen_kwargs)  # type: ignore[arg-type]
             process._dataforge_new_session = os.name == "posix"  # type: ignore[attr-defined]
             if cleanup_fn is not None:
                 process._dataforge_sandbox_cleanup = cleanup_fn  # type: ignore[attr-defined]
             return process
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             if cleanup_fn is not None:
                 cleanup_fn()
             raise PluginError("process_start_failed") from None

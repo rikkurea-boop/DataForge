@@ -13,9 +13,10 @@ import struct
 import sys
 import time
 import wave
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import combinations, product
 from pathlib import Path
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, Self
@@ -32,6 +33,7 @@ from dataforge_workbench.security.paths import (
 )
 from dataforge_workbench.state.repository import SQLiteStateRepository, canonical_json
 
+from . import bundle_dedup
 from .models import StudioError, _workspace_dir, require_text, utc_now_iso
 
 BUNDLE_SCHEMA_VERSION = "dataforge.multimodal.bundle.v1"
@@ -41,6 +43,8 @@ BundleModality = Literal["text", "vlm", "audio_stt"]
 BundleSplit = Literal["train", "val", "test"]
 AudioSttSplit = Literal["train", "eval", "val", "test"]
 ContentPartType = Literal["text", "image", "audio"]
+_AudioSegment = tuple[str | None, int | None, int | None]
+_Lineage = tuple[frozenset[str], frozenset[str]]
 
 VALID_BUNDLE_MODALITIES: frozenset[str] = frozenset({"text", "vlm", "audio_stt"})
 VALID_BUNDLE_SPLITS: tuple[str, ...] = ("train", "val", "test")
@@ -81,6 +85,12 @@ def _validate_digest(digest: str, field_name: str = "asset_digest") -> str:
     except ValueError:
         raise StudioError("DF618", f"{field_name} contains non-hexadecimal characters") from None
     return f"sha256:{hex_part.lower()}"
+
+
+def _digest_tuple(values: Sequence[str], field_name: str) -> tuple[str, ...]:
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes, bytearray)):
+        raise StudioError("DF618", f"{field_name} must be a sequence of digests")
+    return tuple(dict.fromkeys(_validate_digest(value, field_name) for value in values))
 
 
 def _stream_hash_and_size(stream: BinaryIO) -> tuple[str, int]:
@@ -242,6 +252,80 @@ class DecodeBudget:
                     )
 
 
+def _fingerprint_asset(
+    stream: BinaryIO, media_type: str, budget: DecodeBudget,
+) -> tuple[str | None, str | None, str | None]:
+    if media_type.startswith("image/"):
+        image = bundle_dedup.image_dhash(stream, max_pixels=budget.max_image_pixels, max_bytes=budget.max_asset_bytes)
+        return image, None, None
+    if media_type.startswith("audio/"):
+        audio = bundle_dedup.wav_fingerprint(
+            stream, max_duration_ms=budget.max_audio_duration_ms, max_bytes=budget.max_asset_bytes,
+        )
+        return None, audio, None
+    if media_type.startswith("text/"):
+        limit = min(bundle_dedup.MAX_TEXT_SIZE, budget.max_asset_bytes)
+        data = stream.read(limit + 1)
+        if len(data) <= limit:
+            try:
+                shingles = bundle_dedup.text_shingles(data.decode("utf-8-sig"))
+            except UnicodeDecodeError:
+                return None, None, None
+            return None, None, canonical_json(sorted(shingles)) if shingles else None
+    return None, None, None
+
+
+def _audio_segment(source_digest: str | None, start: int | None, end: int | None) -> _AudioSegment:
+    if source_digest is not None:
+        source_digest = _validate_digest(source_digest, "source_media_digest")
+    if start is not None or end is not None:
+        if source_digest is None:
+            raise StudioError("DF618", "Audio segment bounds require source_media_digest")
+        start = _non_negative_int(start, "segment_start_ms")
+        end = _non_negative_int(end, "segment_end_ms")
+        if end <= start or end > 2**63 - 1:
+            raise StudioError("DF618", "segment_end_ms must be greater than segment_start_ms and fit in SQLite")
+    return source_digest, start, end
+
+
+def _legacy_audio_segment(metadata: Mapping[str, Any]) -> _AudioSegment:
+    try:
+        return _audio_segment(
+            metadata.get("source_media_digest"), metadata.get("segment_start_ms"), metadata.get("segment_end_ms"),
+        )
+    except StudioError:
+        # Legacy versions accepted incomplete free-form metadata.
+        return None, None, None
+
+
+@dataclass(frozen=True)
+class _AssetSignals:
+    roots: frozenset[str]
+    image: str | None
+    audio: str | None
+    shingles: frozenset[int]
+    segment: _AudioSegment
+
+
+def _sample_shingles(sample: Mapping[str, Any]) -> frozenset[int]:
+    parts: list[str] = []
+    length = 0
+    for message in (*sample["messages"], {"content": sample.get("target")}):
+        content = message["content"]
+        if isinstance(content, str):
+            texts = (content,)
+        elif isinstance(content, list):
+            texts = (part["text"] for part in content if part["type"] == "text")
+        else:
+            continue
+        for item in texts:
+            length += len(item) + 1
+            if length > bundle_dedup.MAX_TEXT_SIZE:
+                return frozenset()
+            parts.append(item)
+    return bundle_dedup.text_shingles(" ".join(parts))
+
+
 @dataclass(frozen=True)
 class MultimodalAssetRecord:
     """Tracked media asset stored in LocalArtifactStore and indexed in SQLite."""
@@ -255,6 +339,7 @@ class MultimodalAssetRecord:
     parent_digest: str | None = None
     transform_fingerprint: str = ""
     created_at: str = ""
+    parent_digests: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "asset_digest", _validate_digest(self.asset_digest))
@@ -263,11 +348,14 @@ class MultimodalAssetRecord:
         _non_negative_int(self.byte_size, "byte_size")
         object.__setattr__(self, "metadata", dict(self.metadata))
         object.__setattr__(self, "rights", dict(self.rights))
+        parents = _digest_tuple(self.parent_digests, "parent_digests")
         if self.parent_digest is not None:
             parent = _validate_digest(self.parent_digest, "parent_digest")
-            if parent == self.asset_digest:
-                raise StudioError("DF618", "parent_digest cannot reference the asset itself")
-            object.__setattr__(self, "parent_digest", parent)
+            parents = (parent, *(item for item in parents if item != parent))
+        if self.asset_digest in parents:
+            raise StudioError("DF618", "parent_digest cannot reference the asset itself")
+        object.__setattr__(self, "parent_digest", parents[0] if parents else None)
+        object.__setattr__(self, "parent_digests", parents)
         object.__setattr__(self, "transform_fingerprint", str(self.transform_fingerprint or "").strip())
         object.__setattr__(self, "created_at", str(self.created_at or utc_now_iso()))
 
@@ -280,6 +368,7 @@ class MultimodalAssetRecord:
             "metadata": dict(self.metadata),
             "rights": dict(self.rights),
             "parent_digest": self.parent_digest,
+            "parent_digests": list(self.parent_digests),
             "transform_fingerprint": self.transform_fingerprint,
             "created_at": self.created_at,
         }
@@ -296,6 +385,7 @@ class MultimodalAssetRecord:
             parent_digest=raw.get("parent_digest"),
             transform_fingerprint=str(raw.get("transform_fingerprint") or ""),
             created_at=str(raw.get("created_at") or ""),
+            parent_digests=_digest_tuple(raw.get("parent_digests", ()), "parent_digests"),
         )
 
 
@@ -582,6 +672,8 @@ class MultimodalBundleManifest:
     total_asset_bytes: int
     created_at: str
     digest_version: int = 1
+    lineage_roots: tuple[str, ...] = ()
+    unverified_lineage_roots: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -596,6 +688,8 @@ class MultimodalBundleManifest:
             "split_counts": dict(self.split_counts),
             "total_asset_bytes": self.total_asset_bytes,
             "created_at": self.created_at,
+            "lineage_roots": list(self.lineage_roots),
+            "unverified_lineage_roots": list(self.unverified_lineage_roots),
         }
 
     @classmethod
@@ -627,6 +721,10 @@ class MultimodalBundleManifest:
         )
         if bundle_digest != expected_digest:
             raise StudioError("DF618", "Bundle manifest digest verification failed")
+        lineage_roots = _digest_tuple(raw.get("lineage_roots", ()), "lineage_roots")
+        unverified_roots = _digest_tuple(raw.get("unverified_lineage_roots", ()), "unverified_lineage_roots")
+        if set(lineage_roots).intersection(unverified_roots):
+            raise StudioError("DF618", "Bundle lineage roots have conflicting verification status")
         return cls(
             bundle_id=require_text(raw.get("bundle_id"), "bundle_id", max_chars=128),
             schema_version=schema_version,
@@ -639,6 +737,8 @@ class MultimodalBundleManifest:
             total_asset_bytes=total_asset_bytes,
             created_at=require_text(raw.get("created_at"), "created_at", max_chars=64),
             digest_version=digest_version,
+            lineage_roots=lineage_roots,
+            unverified_lineage_roots=unverified_roots,
         )
 
 
@@ -1352,6 +1452,9 @@ class MultimodalBundleStore:
         ).fetchone()
         if row is None:
             return None
+        return self._asset_from_row(row)
+
+    def _asset_from_row(self, row: sqlite3.Row) -> MultimodalAssetRecord:
         return MultimodalAssetRecord(
             asset_digest=row["asset_digest"],
             artifact_id=row["artifact_id"],
@@ -1362,19 +1465,85 @@ class MultimodalBundleStore:
             parent_digest=row["parent_digest"],
             transform_fingerprint=row["transform_fingerprint"],
             created_at=row["created_at"],
+            parent_digests=self._edge_parents(row["asset_digest"]),
         )
 
+    def _edge_parents(self, digest: str) -> tuple[str, ...]:
+        return tuple(
+            row["parent_digest"]
+            for row in self.state_repo._connection.execute(
+                "SELECT parent_digest FROM asset_lineage_edges WHERE child_digest = ? ORDER BY parent_digest",
+                (digest,),
+            )
+        )
+
+    def _lineage_node(self, digest: str) -> tuple[bool, tuple[str, ...]]:
+        row = self.state_repo._connection.execute(
+            "SELECT parent_digest FROM multimodal_assets WHERE asset_digest = ?", (digest,),
+        ).fetchone()
+        parents = self._edge_parents(digest)
+        if row is not None and (legacy := row["parent_digest"]) is not None:
+            parents = (legacy, *(parent for parent in parents if parent != legacy))
+        return row is not None, parents
+
+    def _resolve_lineage(self, digest: str, cache: dict[str, _Lineage]) -> _Lineage:
+        active: set[str] = set()
+        stack: list[tuple[str, tuple[str, ...] | None]] = [(digest, None)]
+        while stack:
+            node, parents = stack.pop()
+            if node in cache:
+                continue
+            if parents is not None:
+                cache[node] = (
+                    frozenset().union(*(cache[parent][0] for parent in parents)),
+                    frozenset().union(*(cache[parent][1] for parent in parents)),
+                )
+                active.remove(node)
+                continue
+            if node in active:
+                raise StudioError("DF618", f"Cycle detected in asset lineage at {node}")
+            registered, parents = self._lineage_node(node)
+            if not parents:
+                root: frozenset[str] = frozenset({node})
+                cache[node] = (root, frozenset()) if registered else (frozenset(), root)
+                continue
+            active.add(node)
+            stack.append((node, parents))
+            stack.extend((parent, None) for parent in reversed(parents))
+        return cache[digest]
+
+    def resolve_transitive_lineage(self, asset_digest: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return sorted registered and unregistered terminal ancestors, separately."""
+        roots, unverified = self._resolve_lineage(_validate_digest(asset_digest), {})
+        return tuple(sorted(roots)), tuple(sorted(unverified))
+
     def resolve_root_lineage(self, asset_digest: str) -> str:
+        """Follow the primary parent for callers that expect a single root."""
         current = _validate_digest(asset_digest)
-        visited: set[str] = set()
-        while True:
-            if current in visited:
-                raise StudioError("DF618", f"Cycle detected in parent_digest lineage at {current}")
-            visited.add(current)
-            rec = self.get_asset(current)
-            if rec is None or rec.parent_digest is None:
-                return current
-            current = rec.parent_digest
+        self._resolve_lineage(current, {})
+        _, parents = self._lineage_node(current)
+        while parents:
+            current = parents[0]
+            _, parents = self._lineage_node(current)
+        return current
+
+    def _bundle_lineage(self, digest_splits: Mapping[str, set[str]]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        cache: dict[str, _Lineage] = {}
+        root_splits: dict[str, set[str]] = defaultdict(set)
+        all_roots: set[str] = set()
+        all_unverified: set[str] = set()
+        for digest, splits in digest_splits.items():
+            roots, unverified = self._resolve_lineage(digest, cache)
+            all_roots.update(roots)
+            all_unverified.update(unverified)
+            for root in sorted(roots | unverified):
+                root_splits[root].update(splits)
+                if len(root_splits[root]) > 1:
+                    raise StudioError(
+                        "DF618",
+                        f"Split leakage detected across derivative lineage root {root}: {sorted(root_splits[root])}",
+                    )
+        return tuple(sorted(all_roots)), tuple(sorted(all_unverified))
 
     def register_asset(
         self,
@@ -1384,14 +1553,23 @@ class MultimodalBundleStore:
         metadata: Mapping[str, Any] | None = None,
         rights: Mapping[str, Any] | None = None,
         parent_digest: str | None = None,
+        parent_digests: Sequence[str] = (),
         transform_fingerprint: str = "",
         budget: DecodeBudget | None = None,
+        source_media_digest: str | None = None,
+        segment_start_ms: int | None = None,
+        segment_end_ms: int | None = None,
     ) -> MultimodalAssetRecord:
         active_budget = budget or DecodeBudget()
         clean_media_type = require_text(media_type, "media_type", max_chars=128).lower()
         meta_dict = dict(metadata or {})
         rights_dict = dict(rights or {})
-        norm_parent = _validate_digest(parent_digest, "parent_digest") if parent_digest is not None else None
+        parents = _digest_tuple(parent_digests, "parent_digests")
+        segment = _audio_segment(
+            source_media_digest if source_media_digest is not None else meta_dict.get("source_media_digest"),
+            segment_start_ms if segment_start_ms is not None else meta_dict.get("segment_start_ms"),
+            segment_end_ms if segment_end_ms is not None else meta_dict.get("segment_end_ms"),
+        ) if clean_media_type.startswith("audio/") else (None, None, None)
 
         src = Path(source_path)
         try:
@@ -1404,8 +1582,6 @@ class MultimodalBundleStore:
         temp = self.artifact_store.put_temp()
         try:
             with source_handle:
-                sniffed_dims = _sniff_image_dimensions(source_handle) if clean_media_type.startswith("image/") else None
-                sniffed_wav_ms = _sniff_wav_duration_ms(source_handle) if clean_media_type.startswith("audio/") else None
                 hasher = hashlib.sha256()
                 total_bytes = 0
                 while chunk := source_handle.read(_STREAM_CHUNK_BYTES):
@@ -1418,73 +1594,122 @@ class MultimodalBundleStore:
                     hasher.update(chunk)
                     temp.write(chunk)
             temp.close()
-            active_budget.validate_asset_metadata(
+            digest_hex = hasher.hexdigest()
+            record = MultimodalAssetRecord(
+                asset_digest=f"sha256:{digest_hex}",
+                artifact_id=f"mm-asset:{digest_hex}",
                 media_type=clean_media_type,
                 byte_size=total_bytes,
                 metadata=meta_dict,
-                sniffed_image_dims=sniffed_dims,
-                sniffed_audio_ms=sniffed_wav_ms,
+                rights=rights_dict,
+                parent_digest=parent_digest,
+                transform_fingerprint=transform_fingerprint,
+                parent_digests=parents,
             )
-            digest_hex = hasher.hexdigest()
-            asset_digest = f"sha256:{digest_hex}"
-            if norm_parent == asset_digest:
-                raise StudioError("DF618", "parent_digest cannot reference the asset itself")
-            artifact_id = f"mm-asset:{digest_hex}"
-            ref = self.artifact_store.publish_atomic(temp, artifact_id=artifact_id)
+            fingerprints = (None, None, None)
+            with temp.open_for_read() as stream:
+                sniffed_dims = _sniff_image_dimensions(stream) if clean_media_type.startswith("image/") else None
+                sniffed_wav_ms = _sniff_wav_duration_ms(stream) if clean_media_type.startswith("audio/") else None
+                active_budget.validate_asset_metadata(
+                    media_type=clean_media_type,
+                    byte_size=total_bytes,
+                    metadata=meta_dict,
+                    sniffed_image_dims=sniffed_dims,
+                    sniffed_audio_ms=sniffed_wav_ms,
+                )
+                if self._fingerprint_row(record.asset_digest) is None:
+                    fingerprints = _fingerprint_asset(stream, record.media_type, active_budget)
+
+            with self.state_repo.transaction() as conn:
+                existing = conn.execute(
+                    "SELECT * FROM multimodal_assets WHERE asset_digest = ?", (record.asset_digest,),
+                ).fetchone()
+                if existing is None:
+                    conn.execute(
+                        """
+                        INSERT INTO multimodal_assets (
+                            asset_digest, artifact_id, media_type, byte_size, metadata_json, rights_json,
+                            parent_digest, transform_fingerprint, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            record.asset_digest, record.artifact_id, record.media_type, record.byte_size,
+                            canonical_json(record.metadata), canonical_json(record.rights),
+                            record.parent_digest, record.transform_fingerprint, record.created_at,
+                        ),
+                    )
+                elif existing["byte_size"] != record.byte_size or existing["artifact_id"] != record.artifact_id:
+                    raise StudioError("DF618", f"Asset digest collision with mismatched metadata: {record.asset_digest}")
+                elif existing["parent_digest"] is None and record.parent_digest is not None:
+                    conn.execute(
+                        "UPDATE multimodal_assets SET parent_digest = ? WHERE asset_digest = ?",
+                        (record.parent_digest, record.asset_digest),
+                    )
+
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO asset_lineage_edges (child_digest, parent_digest, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    ((record.asset_digest, parent, record.created_at) for parent in record.parent_digests),
+                )
+                _, unverified = self._resolve_lineage(record.asset_digest, {})
+                conn.executemany(
+                    "INSERT OR IGNORE INTO asset_fingerprints (asset_digest, lineage_unverified_root) VALUES (?, 1)",
+                    ((root,) for root in unverified),
+                )
+                if existing is None or existing["media_type"] == record.media_type:
+                    self._save_fingerprints(conn, record.asset_digest, fingerprints, segment, existing)
+                self.artifact_store.publish_atomic(temp, artifact_id=record.artifact_id)
+                stored = self.get_asset(record.asset_digest)
+                assert stored is not None
+                return stored
         finally:
             temp.discard()
 
-        created_at = utc_now_iso()
-        record = MultimodalAssetRecord(
-            asset_digest=ref.content_hash,
-            artifact_id=ref.artifact_id,
-            media_type=clean_media_type,
-            byte_size=total_bytes,
-            metadata=meta_dict,
-            rights=rights_dict,
-            parent_digest=norm_parent,
-            transform_fingerprint=transform_fingerprint,
-            created_at=created_at,
+    def _fingerprint_row(self, digest: str) -> sqlite3.Row | None:
+        return self.state_repo._connection.execute(
+            "SELECT * FROM asset_fingerprints WHERE asset_digest = ? AND lineage_unverified_root = 0",
+            (digest,),
+        ).fetchone()
+
+    def _save_fingerprints(
+        self, conn: sqlite3.Connection, digest: str, fingerprints: tuple[str | None, str | None, str | None],
+        segment: _AudioSegment, existing: sqlite3.Row | None,
+    ) -> None:
+        previous = self._fingerprint_row(digest)
+        if previous is not None:
+            previous_segment = (previous["source_media_digest"], previous["segment_start_ms"], previous["segment_end_ms"])
+        elif existing is not None and existing["media_type"].startswith("audio/"):
+            previous_segment = _legacy_audio_segment(json.loads(existing["metadata_json"]))
+        else:
+            previous_segment = (None, None, None)
+        old_source, old_start, old_end = previous_segment
+        source, start, end = segment
+        if any(old is not None and new is not None and old != new for old, new in zip(previous_segment, segment)):
+            raise StudioError("DF618", f"Conflicting audio segment provenance for asset {digest}")
+        segment = (
+            old_source if old_source is not None else source,
+            old_start if old_start is not None else start,
+            old_end if old_end is not None else end,
         )
-        with self.state_repo.transaction() as conn:
-            existing = conn.execute(
-                "SELECT * FROM multimodal_assets WHERE asset_digest = ?",
-                (record.asset_digest,),
-            ).fetchone()
-            if existing is not None:
-                if int(existing["byte_size"]) != record.byte_size or existing["artifact_id"] != record.artifact_id:
-                    raise StudioError("DF618", f"Asset digest collision with mismatched metadata: {record.asset_digest}")
-                return MultimodalAssetRecord(
-                    asset_digest=existing["asset_digest"],
-                    artifact_id=existing["artifact_id"],
-                    media_type=existing["media_type"],
-                    byte_size=int(existing["byte_size"]),
-                    metadata=json.loads(existing["metadata_json"]),
-                    rights=json.loads(existing["rights_json"]),
-                    parent_digest=existing["parent_digest"],
-                    transform_fingerprint=existing["transform_fingerprint"],
-                    created_at=existing["created_at"],
-                )
-            conn.execute(
-                """
-                INSERT INTO multimodal_assets (
-                    asset_digest, artifact_id, media_type, byte_size,
-                    metadata_json, rights_json, parent_digest, transform_fingerprint, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.asset_digest,
-                    record.artifact_id,
-                    record.media_type,
-                    record.byte_size,
-                    canonical_json(record.metadata),
-                    canonical_json(record.rights),
-                    record.parent_digest,
-                    record.transform_fingerprint,
-                    record.created_at,
-                ),
-            )
-        return record
+        conn.execute(
+            """
+            INSERT INTO asset_fingerprints (
+                asset_digest, perceptual_hash, audio_fingerprint, text_shingle_sig,
+                source_media_digest, segment_start_ms, segment_end_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (asset_digest) DO UPDATE SET
+                perceptual_hash = COALESCE(asset_fingerprints.perceptual_hash, excluded.perceptual_hash),
+                audio_fingerprint = COALESCE(asset_fingerprints.audio_fingerprint, excluded.audio_fingerprint),
+                text_shingle_sig = COALESCE(asset_fingerprints.text_shingle_sig, excluded.text_shingle_sig),
+                source_media_digest = excluded.source_media_digest,
+                segment_start_ms = excluded.segment_start_ms,
+                segment_end_ms = excluded.segment_end_ms,
+                lineage_unverified_root = 0
+            """,
+            (digest, *fingerprints, *segment),
+        )
 
     def build_bundle(
         self,
@@ -1504,11 +1729,9 @@ class MultimodalBundleStore:
         seen_samples: set[str] = set()
         group_splits: dict[str, set[str]] = {}
         digest_splits: dict[str, set[str]] = {}
-        root_splits: dict[str, set[str]] = {}
         split_counts: dict[str, int] = {split: 0 for split in VALID_BUNDLE_SPLITS}
 
         asset_cache: dict[str, MultimodalAssetRecord] = {}
-        lineage_root_cache: dict[str, str] = {}
         bundle_assets_by_key: dict[str, BundleAssetEntry] = {}
         unique_asset_bytes: dict[str, int] = {}
 
@@ -1542,7 +1765,6 @@ class MultimodalBundleStore:
                         metadata=asset_rec.metadata,
                     )
                     asset_cache[asset_digest] = asset_rec
-                    lineage_root_cache[asset_digest] = self.resolve_root_lineage(asset_digest)
                     unique_asset_bytes[asset_digest] = asset_rec.byte_size
 
                 d_splits = digest_splits.setdefault(asset_digest, set())
@@ -1551,15 +1773,6 @@ class MultimodalBundleStore:
                     raise StudioError(
                         "DF618",
                         f"Split leakage detected for asset_digest {asset_digest}: {sorted(d_splits)}",
-                    )
-
-                root_digest = lineage_root_cache[asset_digest]
-                r_splits = root_splits.setdefault(root_digest, set())
-                r_splits.add(sample.split)
-                if len(r_splits) > 1:
-                    raise StudioError(
-                        "DF618",
-                        f"Split leakage detected across derivative lineage root {root_digest}: {sorted(r_splits)}",
                     )
 
                 key = destination_key(rel_path)
@@ -1581,6 +1794,10 @@ class MultimodalBundleStore:
                         split_group=sample.split_group,
                         parent_digest=asset_rec.parent_digest,
                     )
+
+        with self.state_repo.transaction("DEFERRED") as conn:
+            lineage_data_version = conn.execute("PRAGMA data_version").fetchone()[0]
+            lineage_roots, unverified_lineage_roots = self._bundle_lineage(digest_splits)
 
         total_asset_bytes = sum(unique_asset_bytes.values())
         if total_asset_bytes > active_budget.max_bundle_bytes:
@@ -1673,6 +1890,8 @@ class MultimodalBundleStore:
             total_asset_bytes=total_asset_bytes,
             created_at=created_at,
             digest_version=digest_version,
+            lineage_roots=lineage_roots,
+            unverified_lineage_roots=unverified_lineage_roots,
         )
 
         # Idempotent return when exact same bundle content was already published.
@@ -1729,6 +1948,8 @@ class MultimodalBundleStore:
             # in a single SQLite transaction.
             committed_at = utc_now_iso()
             with self.state_repo.transaction() as conn:
+                if conn.execute("PRAGMA data_version").fetchone()[0] != lineage_data_version:
+                    self._bundle_lineage(digest_splits)
                 conn.execute(
                     """
                     INSERT INTO multimodal_bundles (
@@ -1867,6 +2088,121 @@ class MultimodalBundleStore:
                     if line:
                         yield json.loads(line.decode("utf-8"))
 
+    def _audit_asset_signals(self, digest: str, roots: frozenset[str]) -> _AssetSignals:
+        row = self._fingerprint_row(digest)
+        if row is not None:
+            image, audio, text_sig = row["perceptual_hash"], row["audio_fingerprint"], row["text_shingle_sig"]
+            segment = (row["source_media_digest"], row["segment_start_ms"], row["segment_end_ms"])
+        else:
+            # Pre-migration assets have no cached fingerprints. Read them with the same budgets.
+            asset = self.get_asset(digest)
+            if asset is None:
+                raise StudioError("DF618", f"Unregistered asset referenced by bundle: {digest}")
+            try:
+                with self.artifact_store.open(ArtifactRef(asset.artifact_id, digest)) as stream:
+                    image, audio, text_sig = _fingerprint_asset(stream, asset.media_type, DecodeBudget())
+            except (OSError, ValueError) as exc:
+                raise StudioError("DF618", f"Missing or unreadable bundle asset {digest}") from exc
+            segment = (None, None, None)
+            if asset.media_type.startswith("audio/"):
+                segment = _legacy_audio_segment(asset.metadata)
+        return _AssetSignals(roots, image, audio, frozenset(json.loads(text_sig)) if text_sig else frozenset(), segment)
+
+    def audit_split_leakage(
+        self,
+        bundle_id: str,
+        *,
+        cross_bundle_ids: Sequence[str] | None = None,
+        fail_on_leakage: bool = False,
+    ) -> dict[str, Any]:
+        """Audit all differing splits in the selected bundle set, using current lineage."""
+        primary = require_text(bundle_id, "bundle_id", max_chars=128)
+        if cross_bundle_ids is None:
+            cross_bundle_ids = ()
+        if not isinstance(cross_bundle_ids, Sequence) or isinstance(cross_bundle_ids, (str, bytes, bytearray)):
+            raise StudioError("DF618", "cross_bundle_ids must be a sequence of bundle IDs")
+        peers = {require_text(item, "cross_bundle_ids", max_chars=128) for item in cross_bundle_ids}
+        assets_by_split: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        text_by_split: dict[str, list[tuple[dict[str, str], frozenset[int], str]]] = defaultdict(list)
+        lineage_cache: dict[str, _Lineage] = {}
+        signals: dict[str, _AssetSignals] = {}
+        unverified_roots: set[str] = set()
+
+        with self.state_repo.transaction("DEFERRED") as conn:
+            if "*" in peers:
+                peers.remove("*")
+                peers.update(row["bundle_id"] for row in conn.execute("SELECT bundle_id FROM multimodal_bundles"))
+            bundle_ids = [primary, *sorted(peers - {primary})]
+            for selected in bundle_ids:
+                manifest = self.load_bundle(selected)
+                for asset in sorted({(entry.asset_digest, entry.split) for entry in manifest.assets}):
+                    digest, split = asset
+                    if digest not in signals:
+                        roots, unverified = self._resolve_lineage(digest, lineage_cache)
+                        unverified_roots.update(unverified)
+                        signals[digest] = self._audit_asset_signals(digest, roots | unverified)
+                    assets_by_split[split].append((selected, digest))
+                    if shingles := signals[digest].shingles:
+                        text_by_split[split].append((
+                            {"bundle_id": selected, "split": split, "asset_digest": digest},
+                            shingles, bundle_dedup.text_simhash(shingles),
+                        ))
+                for sample in self.iter_bundle_samples(selected):
+                    if shingles := _sample_shingles(sample):
+                        split = sample["split"]
+                        text_by_split[split].append((
+                            {"bundle_id": selected, "split": split, "sample_id": sample["sample_id"]},
+                            shingles, bundle_dedup.text_simhash(shingles),
+                        ))
+
+        findings: list[dict[str, Any]] = []
+        for left_split, right_split in combinations(VALID_BUNDLE_SPLITS, 2):
+            for (left_id, left_digest), (right_id, right_digest) in product(
+                assets_by_split[left_split], assets_by_split[right_split],
+            ):
+                left, right = signals[left_digest], signals[right_digest]
+                pair = {
+                    "left": {"bundle_id": left_id, "split": left_split, "asset_digest": left_digest},
+                    "right": {"bundle_id": right_id, "split": right_split, "asset_digest": right_digest},
+                }
+                if left_digest == right_digest:
+                    findings.append({"type": "exact_digest", **pair, "asset_digest": left_digest})
+                    continue
+                if shared := left.roots & right.roots:
+                    findings.append({
+                        "type": "shared_lineage_root", **pair,
+                        "lineage_roots": sorted(shared - unverified_roots),
+                        "unverified_lineage_roots": sorted(shared & unverified_roots),
+                    })
+                if left.image and right.image and bundle_dedup.fingerprints_match(left.image, right.image):
+                    findings.append({"type": "perceptual_near_duplicate", **pair})
+                if left.audio and right.audio:
+                    distance = bundle_dedup.hamming_distance(left.audio, right.audio)
+                    if distance <= bundle_dedup.NEAR_DUPLICATE_BITS:
+                        findings.append({"type": "audio_near_duplicate", **pair, "hamming_distance": distance})
+                if bundle_dedup.temporal_overlap(*left.segment, *right.segment):
+                    findings.append({
+                        "type": "temporal_overlap", **pair, "source_media_digest": left.segment[0],
+                        "left_interval_ms": list(left.segment[1:]), "right_interval_ms": list(right.segment[1:]),
+                    })
+            for (left, left_shingles, left_simhash), (right, right_shingles, right_simhash) in product(
+                text_by_split[left_split], text_by_split[right_split],
+            ):
+                similarity = bundle_dedup.jaccard_similarity(left_shingles, right_shingles)
+                if similarity >= bundle_dedup.TEXT_JACCARD_THRESHOLD:
+                    findings.append({
+                        "type": "text_near_duplicate", "left": left, "right": right, "jaccard_similarity": similarity,
+                        "hamming_distance": bundle_dedup.hamming_distance(left_simhash, right_simhash),
+                    })
+
+        report = {
+            "bundle_id": primary, "bundle_ids": bundle_ids, "clean": not findings, "findings": findings,
+            "unverified_lineage_roots": sorted(unverified_roots),
+        }
+        if findings and fail_on_leakage:
+            raise StudioError("DF618", f"Split leakage detected in bundle audit for {primary}: {len(findings)} findings")
+        return report
+
     def list_bundles(
         self,
         *,
@@ -1942,20 +2278,7 @@ class MultimodalBundleStore:
         query += " ORDER BY created_at DESC, asset_digest DESC LIMIT ?"
         params.append(limit)
         rows = self.state_repo._connection.execute(query, params).fetchall()
-        return [
-            MultimodalAssetRecord(
-                asset_digest=row["asset_digest"],
-                artifact_id=row["artifact_id"],
-                media_type=row["media_type"],
-                byte_size=int(row["byte_size"]),
-                metadata=json.loads(row["metadata_json"]),
-                rights=json.loads(row["rights_json"]),
-                parent_digest=row["parent_digest"],
-                transform_fingerprint=row["transform_fingerprint"],
-                created_at=row["created_at"],
-            ).to_dict()
-            for row in rows
-        ]
+        return [self._asset_from_row(row).to_dict() for row in rows]
 
     def materialize_readonly_view(self, bundle_id: str, destination_dir: str | Path) -> Path:
         """Expose an isolated, digest-verified read-only directory copy of a bundle."""

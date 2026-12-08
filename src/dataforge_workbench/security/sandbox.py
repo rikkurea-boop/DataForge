@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -175,12 +176,24 @@ class SandboxPolicy:
 
 @dataclass
 class SandboxedLaunch:
-    """Prepared command arguments, preexec hook, cleanup callback, and telemetry status."""
+    """Prepared command, platform launch hooks, cleanup callback, and telemetry."""
 
     argv: list[str]
     preexec_fn: Callable[[], None] | None = None
     cleanup: Callable[[], None] = field(default=lambda: None)
     status: dict[str, Any] = field(default_factory=dict)
+    launcher: Callable[..., Any] | None = None
+
+
+def spawn_sandboxed_process(launch: SandboxedLaunch, **popen_kwargs: Any) -> Any:
+    """Start a prepared command through its platform-specific launcher."""
+    if launch.launcher is not None:
+        return launch.launcher(**popen_kwargs)
+    return subprocess.Popen(
+        launch.argv,
+        preexec_fn=launch.preexec_fn,  # noqa: PLW1509 - intentional sandbox preexec hook
+        **popen_kwargs,
+    )
 
 
 def _expand_unique_paths(paths: Sequence[Path]) -> tuple[Path, ...]:
@@ -484,6 +497,25 @@ def prepare_sandboxed_command(
             },
         )
 
+    if sys.platform == "win32":
+        from .windows_appcontainer import WindowsSandbox
+
+        sandbox = WindowsSandbox(argv, policy, exe_paths)
+        return SandboxedLaunch(
+            # Windows isolation is applied at process creation, so plain Popen must fail.
+            argv=[],
+            cleanup=sandbox.cleanup,
+            status={
+                "engine": "windows_appcontainer",
+                "enforced": True,
+                "network_isolated": not policy.allow_network,
+                "allow_network": policy.allow_network,
+                "job_object": True,
+                "writable_roots": writable_strs,
+            },
+            launcher=sandbox.launch,
+        )
+
     if sys.platform == "darwin":
         sandbox_exec = "/usr/bin/sandbox-exec"
         if os.path.isfile(sandbox_exec):
@@ -553,17 +585,6 @@ def prepare_sandboxed_command(
     if mode == "enforce" or not policy.allow_network:
         raise RuntimeError(
             "Required OS kernel filesystem/network sandbox is unavailable on this platform"
-        )
-
-    if os.name == "nt":
-        return SandboxedLaunch(
-            argv=argv,
-            status={
-                "engine": "windows_env_isolation",
-                "enforced": False,
-                "allow_network": policy.allow_network,
-                "writable_roots": writable_strs,
-            },
         )
 
     return SandboxedLaunch(

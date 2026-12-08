@@ -23,7 +23,10 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from dataforge_workbench.desktop.data_pages import DatasetReviewService, DesktopDataError
+from dataforge_workbench.desktop.data_pages import (
+    DatasetReviewService,
+    DesktopDataError,
+)
 from dataforge_workbench.security.paths import (
     artifact_tree_entries,
     contained_destination,
@@ -182,6 +185,19 @@ _RUN_SUMMARIES: OrderedDict[str, tuple[tuple[int, ...], str]] = OrderedDict()
 # ASCII payloads cap retained summary data at 8 MiB, excluding small entry overhead.
 _MAX_RUN_SUMMARIES = 128
 _MAX_RUN_SUMMARY_CHARS = 64 * 1024
+
+
+def resolve_model_revision(
+    model_revision: str | None, *, require_pinned_revision: bool = False,
+) -> tuple[str, Literal["strict", "advisory"]]:
+    """Validate an optional immutable revision and record the active pinning policy."""
+    if type(require_pinned_revision) is not bool:
+        raise StudioError("DF618", "require_pinned_revision must be a boolean")
+    strict = require_pinned_revision or os.environ.get("DATAFORGE_REQUIRE_PINNED_REVISION") == "1"
+    revision = model_revision if model_revision is not None else ""
+    if not isinstance(revision, str) or (revision and not re.fullmatch(r"[a-fA-F0-9]{40}", revision)):
+        raise StudioError("DF618", "model_revision must be a 40-character hexadecimal Hugging Face Commit-SHA")
+    return validate_hf_revision(revision.lower(), required=strict) or "", "strict" if strict else "advisory"
 
 
 def _run_list_summary(path: Path) -> dict[str, Any]:
@@ -741,6 +757,21 @@ class StudioService:
     def ssh_probe(self, *, host_id: str = "") -> dict[str, Any]:
         """Probe the configured SSH remote GPU host and Python ML environment."""
         return self._ssh_backend.probe(host_id=host_id)
+
+    def _ssh_job_tag(self, run_id: str) -> str:
+        run = self._load_run(run_id)
+        if run.execution_mode != "ssh_remote":
+            raise StudioError("DF618", "The run did not use SSH remote compute")
+        host = self.get_config().ssh_host
+        if run.runtime_spec not in (f"ssh:{host.host_id}", f"ssh:{host.display_target()}"):
+            raise StudioError("DF618", "The run belongs to a different SSH host configuration")
+        return run.run_id
+
+    def ssh_poll_remote_run(self, *, run_id: str) -> dict[str, Any]:
+        return self._ssh_backend.poll_remote_run(self._ssh_job_tag(run_id))
+
+    def ssh_reattach_remote_run(self, *, run_id: str) -> dict[str, Any]:
+        return self._ssh_backend.reattach_remote_run(self._ssh_job_tag(run_id))
 
     def secrets_status(self, *, slot: str = "") -> dict[str, Any]:
         """Return OS Keychain slot status metadata without exposing secret values."""
@@ -2183,8 +2214,24 @@ class StudioService:
         *,
         bundle_id: str,
         verify: bool = False,
+        preview_asset_digest: str | None = None,
+        preview_max_bytes: int = 262_144,
+        include_waveform: bool = False,
+        waveform_bins: int = 128,
+        include_held_out_samples: bool = False,
     ) -> dict[str, Any]:
-        """Load multimodal bundle manifest metadata, optionally verifying integrity."""
+        """Load multimodal bundle manifest metadata, optionally verifying integrity and previews."""
+        if preview_asset_digest is not None or include_held_out_samples:
+            return service_multimodal.bundles_get(
+                self,
+                bundle_id=bundle_id,
+                verify=verify,
+                preview_asset_digest=preview_asset_digest,
+                preview_max_bytes=preview_max_bytes,
+                include_waveform=include_waveform,
+                waveform_bins=waveform_bins,
+                include_held_out_samples=include_held_out_samples,
+            )
         with MultimodalBundleStore.for_workspace(self.workspace) as store:
             manifest = store.load_bundle(bundle_id)
             verification = store.verify_bundle(bundle_id) if verify else None
@@ -2209,6 +2256,7 @@ class StudioService:
         max_pixels: int = 1024 * 28 * 28,
         load_in_4bit: bool = False,
         model_revision: str = "",
+        require_pinned_revision: bool = False,
         execution_mode: ExecutionMode | None = None,
         runtime_spec: str | None = None,
         allow_unsloth_lgpl: bool = False,
@@ -2230,6 +2278,7 @@ class StudioService:
             max_pixels=max_pixels,
             load_in_4bit=load_in_4bit,
             model_revision=model_revision,
+            require_pinned_revision=require_pinned_revision,
             execution_mode=execution_mode,
             runtime_spec=runtime_spec,
             allow_unsloth_lgpl=allow_unsloth_lgpl,
@@ -2253,6 +2302,7 @@ class StudioService:
         max_duration_ms: int = DEFAULT_WHISPER_MAX_DURATION_MS,
         load_in_4bit: bool = False,
         model_revision: str = "",
+        require_pinned_revision: bool = False,
         execution_mode: ExecutionMode | None = None,
         runtime_spec: str | None = None,
         async_mode: bool = True,
@@ -2273,6 +2323,7 @@ class StudioService:
             max_duration_ms=max_duration_ms,
             load_in_4bit=load_in_4bit,
             model_revision=model_revision,
+            require_pinned_revision=require_pinned_revision,
             execution_mode=execution_mode,
             runtime_spec=runtime_spec,
             async_mode=async_mode,

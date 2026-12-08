@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataforge-workbench"
-version = "0.6.1"
+version = "0.7.0"
 description = "Local-first training data workbench, Local (Apple Silicon MPS / CUDA) & Google Colab GPU LoRA + LISA + Steering Studio, and O(1)-RAM Streaming Weight Surgery"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -49,7 +49,7 @@ dataforge-workbench = "dataforge_workbench.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dataforge_workbench = ["state/migrations/*.sql", "studio/migrations/*.sql", "plugins/builtin/*/*.toml"]
+dataforge_workbench = ["state/migrations/*.sql", "studio/migrations/*.sql", "plugins/builtin/*/*.toml", "impact/migrations/*.sql"]
 
 [project.optional-dependencies]
 docling = ["docling"]

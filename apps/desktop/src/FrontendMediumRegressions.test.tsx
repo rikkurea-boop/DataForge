@@ -113,6 +113,7 @@ describe("frontend medium regressions", () => {
       return baseMock(command);
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "All cells" }));
     expect(await screen.findByText(/Connected: account-a/)).toBeInTheDocument();
     await screen.findByRole("option", { name: "Dataset a (4)" });
     fireEvent.change(screen.getByLabelText("Epochs"), { target: { value: "7" } });
@@ -145,6 +146,7 @@ describe("frontend medium regressions", () => {
       await screen.findByRole("option", { name: `Dataset ${id} (4)` });
     }
     await switchWorkspace("b");
+    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
     expect(await screen.findByText(/Connected: account-b/)).toBeInTheDocument();
     expect(screen.getByLabelText("Epochs")).toHaveValue(1);
     expect(screen.getByLabelText("Hugging Face Token (Keychain only)")).toHaveValue("");

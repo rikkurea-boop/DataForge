@@ -572,7 +572,12 @@
       "method": "studio.bundles.get",
       "mutates": false,
       "optional_keys": [
-        "verify"
+        "include_held_out_samples",
+        "include_waveform",
+        "preview_asset_digest",
+        "preview_max_bytes",
+        "verify",
+        "waveform_bins"
       ],
       "required_keys": [
         "bundle_id",
