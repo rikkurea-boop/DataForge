@@ -15,30 +15,41 @@ import { useI18n } from "./i18n";
 import { pushToast } from "./workbenchBus";
 import {
   formatBytesCompact,
+  formatCompactCount,
   formatHfError as formatError,
   HfHardwareBar,
   HfImpactImportButton,
   HfModelBrowser,
+  ModelAvatar,
   type HfHardware,
 } from "./HfModelBrowser";
 import { hfBrowserStrings } from "./hfBrowserStrings";
 
 const STARTER_FILTERS = ["all", "gguf", "safetensors", "vlm", "whisper_asr", "vietnamese"] as const;
 type StarterFilter = typeof STARTER_FILTERS[number];
-type SearchSort = "downloads" | "likes" | "smallest";
+type SearchSort = "hub" | "downloads" | "likes" | "smallest";
+type ExplorerSubView = "explore" | "library" | "downloads";
+type BrowseMode = "trending" | "search";
+type RepositoryKind = StudioHfSearchItem["kind"] | "lora";
 
 function matchesStarterFilter(item: StudioHfSearchItem, filter: StarterFilter) {
   if (item.kind === "dataset") return true;
   switch (filter) {
-    case "all": return item.has_safetensors || item.has_gguf;
+    case "all": return true;
     case "gguf": return item.has_gguf;
     case "safetensors": return item.has_safetensors;
     case "vlm":
-    case "whisper_asr": return item.model_family_hint === filter && (item.has_safetensors || item.has_gguf);
+    case "whisper_asr": return item.model_family_hint === filter;
     case "vietnamese":
-      return (item.has_safetensors || item.has_gguf)
-        && (item.tags.some((tag) => /^(vi|language:vi|vietnamese)$/i.test(tag)) || /vietnamese/i.test(item.repo_id));
+      return item.tags.some((tag) => /^(vi|language:vi|vietnamese)$/i.test(tag)) || /vietnamese|vistral|vinallama/i.test(item.repo_id);
   }
+}
+
+function isLoraAdapter(item: StudioHfSearchItem) {
+  return item.kind === "model" && (
+    item.tags.some((tag) => /^(lora|peft|base_model:adapter:.*)$/i.test(tag))
+    || item.safetensors_files.some((path) => /(^|\/)adapter_model\.safetensors$/i.test(path))
+  );
 }
 
 function resultSize(item: StudioHfSearchItem, filter: StarterFilter): number {
@@ -64,53 +75,53 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   const { language, t } = useI18n();
   const labels = hfBrowserStrings[language];
   const mounted = useRef(false);
+  const searchRequest = useRef(0);
+  const searchTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const [status, setStatus] = useState<StudioHfStatus | null>(null);
-  const [tokenInput, setTokenInput] = useState("");
+
+  const [subView, setSubView] = useState<ExplorerSubView>("explore");
+  const [libraryFallback, setLibraryFallback] = useState<
+    Pick<StudioHfStatus, "pulled_models" | "pulled_datasets"> | null
+  >(null);
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<"model" | "dataset">("model");
+  const [kind, setKind] = useState<RepositoryKind>("model");
+  const hubKind = kind === "dataset" ? "dataset" : "model";
   const [filter, setFilter] = useState<StarterFilter>("all");
-  const [sort, setSort] = useState<SearchSort>("downloads");
+  const [sort, setSort] = useState<SearchSort>("hub");
   const [hardware, setHardware] = useState<HfHardware>({});
-  const [modelSearchStarted, setModelSearchStarted] = useState(false);
   const [library, setLibrary] = useState<StudioHfDownloadsResult | null>(null);
   const [stagedSizes, setStagedSizes] = useState<Record<string, number>>({});
   const [loadingSizes, setLoadingSizes] = useState(false);
-  const [inspect, setInspect] = useState<StudioHfSearchItem | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [browseMode, setBrowseMode] = useState<BrowseMode>("trending");
+  const [selectedItem, setSelectedItem] = useState<StudioHfSearchItem | null>(null);
   const [pulling, setPulling] = useState(false);
   const [results, setResults] = useState<StudioHfSearchItem[]>([]);
-  const [manualRepoId, setManualRepoId] = useState("");
-  const [manualRevision, setManualRevision] = useState("");
   const [lastPull, setLastPull] = useState<StudioHfPullResult | null>(null);
-  const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const refreshStatus = useCallback(async (verify = false) => {
-    try {
-      const next = await desktopIpc.studioHfStatus(verify);
-      if (!mounted.current) return;
-      if (next && typeof next === "object") {
-        setStatus(next);
-      }
-    } catch {
-      // Ignore silent background status refresh errors when workspace is not initialized.
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!ready) { setTokenInput(""); return; }
-    void refreshStatus(false);
-  }, [ready, refreshStatus]);
 
   const refreshDownloads = useCallback(async () => {
     try {
       const next = await desktopIpc.hfDownloadsList();
-      if (mounted.current && Array.isArray(next?.downloads)) setLibrary(next);
+      if (!mounted.current) return;
+      if (Array.isArray(next?.downloads)) {
+        setLibrary(next);
+        if (Array.isArray(next.pulled_models) && Array.isArray(next.pulled_datasets)) return;
+      }
     } catch {
       // The older desktop bridge can still show its verified pulls via HF status.
+    }
+    if (!mounted.current) return;
+    try {
+      const next = await desktopIpc.studioHfStatus(false);
+      if (mounted.current && next) {
+        setLibraryFallback({ pulled_models: next.pulled_models, pulled_datasets: next.pulled_datasets });
+      }
+    } catch {
+      // The legacy library lookup is optional.
     }
   }, []);
 
@@ -118,8 +129,9 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
     if (ready) void refreshDownloads();
   }, [ready, refreshDownloads]);
 
+  // Local-only hardware probe on mount so fit pills display immediately without outbound requests.
   useEffect(() => {
-    if (!ready || !modelSearchStarted) return;
+    if (!ready) return;
     let active = true;
     void (async () => {
       try {
@@ -127,17 +139,19 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
         const toMiB = (value: number | undefined) =>
           typeof value === "number" && Number.isFinite(value) && value > 0
             ? Math.round(value * 1024) : undefined;
-        if (active) setHardware({
-          ramMb: toMiB(probe?.system_ram_gb),
-          vramMb: toMiB(probe?.cuda_vram_gb),
-          unified: probe?.apple_silicon === true || probe?.accelerator === "mps",
-        });
+        if (active) {
+          setHardware({
+            ramMb: toMiB(probe?.system_ram_gb),
+            vramMb: toMiB(probe?.cuda_vram_gb),
+            unified: probe?.apple_silicon === true || probe?.accelerator === "mps",
+          });
+        }
       } catch {
         if (active) setHardware({});
       }
     })();
     return () => { active = false; };
-  }, [ready, modelSearchStarted]);
+  }, [ready]);
 
   const hasActiveDownloads = library?.downloads.some(
     (download) => isCancellable(download) || download.status === "finalizing",
@@ -196,80 +210,61 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
     }
   }
 
-  async function handleSaveToken() {
-    const cleaned = tokenInput.trim();
-    if (!cleaned) return;
-    setTokenInput("");
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const next = await desktopIpc.studioHfAuth("set", cleaned);
-      if (!mounted.current) return;
-      setTokenInput("");
-      setStatus(next);
-      pushToast({ kind: "success", title: t("studio.hf.tokenSaved") });
-    } catch (err) {
-      setErrorMsg(formatError(err, t("common.error.action")));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleVerifyToken() {
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const next = await desktopIpc.studioHfAuth("verify");
-      if (!mounted.current) return;
-      setStatus(next);
-      pushToast({
-        kind: "success",
-        title: t("studio.hf.tokenVerified", { username: next.username || "user" }),
-      });
-    } catch (err) {
-      setErrorMsg(formatError(err, t("common.error.action")));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleClearToken() {
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const next = await desktopIpc.studioHfAuth("clear");
-      if (!mounted.current) return;
-      setTokenInput("");
-      setStatus(next);
-      pushToast({ kind: "info", title: t("studio.hf.tokenCleared") });
-    } catch (err) {
-      setErrorMsg(formatError(err, t("common.error.action")));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSearch() {
-    const cleaned = query.trim();
-    if (!cleaned) return;
-    if (kind === "model") setModelSearchStarted(true);
-    setBusy(true);
+  const searchHub = useCallback(async (searchQuery: string, mode: BrowseMode, targetKind: RepositoryKind) => {
+    const request = ++searchRequest.current;
+    const isCurrent = () => mounted.current && searchRequest.current === request;
+    setBrowseMode(mode);
+    setSort((current) => {
+      if (mode === "trending") return "hub";
+      return current === "hub" ? "downloads" : current;
+    });
+    setSearching(true);
+    setResults([]);
+    setSelectedItem(null);
     setErrorMsg(null);
     try {
       const res = await desktopIpc.studioHfSearch({
-        query: cleaned,
-        kind,
-        limit: 10,
+        query: searchQuery,
+        kind: targetKind === "lora" ? "model" : targetKind,
+        limit: mode === "search" ? 20 : 40,
         safetensorsOnly: false,
       });
-      if (!mounted.current) return;
-      setResults(Array.isArray(res?.results) ? res.results : []);
-      setInspect(null);
+      if (!isCurrent()) return;
+      const nextResults = Array.isArray(res?.results) ? res.results : [];
+      setResults(targetKind === "lora" ? nextResults.filter(isLoraAdapter) : nextResults);
     } catch (err) {
-      setErrorMsg(formatError(err, t("common.error.action")));
+      if (isCurrent()) setErrorMsg(formatError(err, t("common.error.action")));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setSearching(false);
     }
+  }, [t]);
+
+  useEffect(() => {
+    if (!ready) {
+      setSearching(false);
+      setResults([]);
+      setSelectedItem(null);
+      return;
+    }
+    const cleaned = query.trim();
+    if (cleaned) {
+      searchTimer.current = window.setTimeout(() => {
+        searchTimer.current = undefined;
+        void searchHub(cleaned, "search", kind);
+      }, 200);
+    } else {
+      void searchHub("__trending__", "trending", kind);
+    }
+    return () => {
+      // Discard replies from an earlier search even while the next query is debouncing.
+      ++searchRequest.current;
+      window.clearTimeout(searchTimer.current);
+      searchTimer.current = undefined;
+    };
+  }, [ready, query, kind, searchHub]);
+
+  function handleClearSearch() {
+    setQuery("");
   }
 
   async function handlePull(repoId: string, revision: string, pullKind: "model" | "dataset", files?: string) {
@@ -290,7 +285,7 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
       });
       if (!mounted.current) return;
       setLastPull(res);
-      await Promise.all([refreshStatus(false), refreshDownloads()]);
+      await refreshDownloads();
       if (!mounted.current) return;
       pushToast({ kind: "success", title: t("studio.hf.pullSuccess", { repo: cleanRepo }) });
       return res;
@@ -303,117 +298,121 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
   }
 
   const pulledModels = Array.isArray(library?.pulled_models) ? library.pulled_models
-    : Array.isArray(status?.pulled_models) ? status.pulled_models : [];
+    : Array.isArray(libraryFallback?.pulled_models) ? libraryFallback.pulled_models : [];
   const pulledDatasets = Array.isArray(library?.pulled_datasets) ? library.pulled_datasets
-    : Array.isArray(status?.pulled_datasets) ? status.pulled_datasets : [];
-  const visibleResults = results.filter((item) => item.kind === kind && matchesStarterFilter(item, filter));
-  visibleResults.sort((a, b) => {
-    if (sort !== "smallest") return b[sort] - a[sort];
-    const size = (item: StudioHfSearchItem) => stagedSizes[item.repo_id] || resultSize(item, filter) || Infinity;
-    return size(a) - size(b) || b.downloads - a.downloads;
-  });
+    : Array.isArray(libraryFallback?.pulled_datasets) ? libraryFallback.pulled_datasets : [];
+  const visibleResults = useMemo(() => {
+    const filtered = results.filter((item) => item.kind === hubKind && matchesStarterFilter(item, filter));
+    if (sort === "hub") return filtered;
+    return filtered.sort((a, b) => {
+      if (sort !== "smallest") return b[sort] - a[sort];
+      const size = (item: StudioHfSearchItem) => stagedSizes[item.repo_id] || resultSize(item, filter) || Infinity;
+      return size(a) - size(b) || b.downloads - a.downloads;
+    });
+  }, [results, hubKind, filter, sort, stagedSizes]);
+
+  useEffect(() => {
+    if (selectedItem && !visibleResults.includes(selectedItem)) setSelectedItem(null);
+  }, [visibleResults, selectedItem]);
+
+  const activeDownloadCount = library?.downloads.filter(
+    (download) => isCancellable(download) || download.status === "finalizing",
+  ).length ?? 0;
+  const totalDownloadCount = library?.downloads.length ?? 0;
+  const totalLibraryCount = pulledModels.length + pulledDatasets.length;
+  const selectedPulledEntry = selectedItem
+    ? (selectedItem.kind === "model" ? pulledModels : pulledDatasets).find(
+        (entry) => entry.repo_id === selectedItem.repo_id && entry.revision === selectedItem.sha,
+      ) ?? null
+    : null;
 
   return (
-    <div className="d5-panel hf-panel" data-testid="hf-hub-search-pull">
-      <div className="hf-section-head">
-        <div>
-          <strong>{t("studio.hf.title")}</strong>
-          <p className="d5-subcopy hf-subtitle">
-            {t("studio.hf.subtitle")}
-          </p>
-        </div>
-        <span className="d5-badge">
-          {status?.authenticated
-            ? t("studio.hf.authConnected", {
-                target: status.username || status.token_masked || "Keychain",
-              })
-            : t("studio.hf.authDisconnected")}
-        </span>
-      </div>
-
-      {errorMsg && (
-        <div className="action-error" role="alert">
-          {errorMsg}
-        </div>
-      )}
-
-      <div className="studio-form-grid">
-        <label className="studio-field">
-          <span>{t("studio.hf.tokenLabel")}</span>
-          <input
-            type="password"
-            value={tokenInput}
-            placeholder={status?.token_masked ? `${status.token_masked} (${status.token_backend})` : "hf_..."}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={busy || !ready}
-            onChange={(e) => setTokenInput(e.target.value)}
-          />
-        </label>
-        <div className="d5-actions hf-form-actions">
+    <div className="hf-explorer-shell" data-testid="hf-hub-search-pull">
+      <div className="hf-topbar">
+        {subView === "explore" && (
+          <form
+            className="hf-search-bar"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const cleaned = query.trim();
+              if (!ready || !cleaned) return;
+              window.clearTimeout(searchTimer.current);
+              searchTimer.current = undefined;
+              void searchHub(cleaned, "search", kind);
+            }}
+          >
+            <input
+              className="hf-search-input"
+              value={query}
+              aria-label={t("studio.hf.searchLabel")}
+              placeholder={labels.searchPlaceholder}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query.trim() && (
+              <button
+                type="button"
+                className="hf-clear-btn"
+                aria-label={labels.clearSearch}
+                onClick={handleClearSearch}
+              >
+                ×
+              </button>
+            )}
+            <select
+              className="hf-kind-select"
+              aria-label={t("studio.hf.kindLabel")}
+              value={kind}
+              onChange={(event) => {
+                setKind(event.target.value as RepositoryKind);
+                setFilter("all");
+              }}
+            >
+              <option value="model">{t("studio.hf.kindModel")}</option>
+              <option value="dataset">{t("studio.hf.kindDataset")}</option>
+              <option value="lora">LoRA</option>
+            </select>
+          </form>
+        )}
+        <div className="hf-subtabs" role="tablist" aria-label={t("studio.hf.title")}>
           <button
             type="button"
-            className="primary-action"
-            disabled={!ready || busy || !tokenInput.trim()}
-            onClick={() => void handleSaveToken()}
+            role="tab"
+            aria-selected={subView === "explore"}
+            className={subView === "explore" ? "hf-subtab is-active" : "hf-subtab"}
+            onClick={() => setSubView("explore")}
           >
-            {t("studio.hf.saveToken")}
+            {labels.discoverTab}
           </button>
           <button
             type="button"
-            className="secondary-action"
-            disabled={!ready || busy || !status?.authenticated}
-            onClick={() => void handleVerifyToken()}
+            role="tab"
+            aria-selected={subView === "library"}
+            className={subView === "library" ? "hf-subtab is-active" : "hf-subtab"}
+            onClick={() => setSubView("library")}
           >
-            {t("studio.hf.verifyToken")}
+            {labels.libraryTab} ({totalLibraryCount})
           </button>
           <button
             type="button"
-            className="secondary-action"
-            disabled={!ready || busy || !status?.authenticated}
-            onClick={() => void handleClearToken()}
+            role="tab"
+            aria-selected={subView === "downloads"}
+            className={subView === "downloads" ? "hf-subtab is-active" : "hf-subtab"}
+            onClick={() => setSubView("downloads")}
           >
-            {t("studio.hf.clearToken")}
-          </button>
-        </div>
-      </div>
-
-      <div className="studio-form-grid">
-        <label className="studio-field">
-          <span>{t("studio.hf.searchLabel")}</span>
-          <input
-            value={query}
-            placeholder={t("studio.hf.searchPlaceholder")}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <label className="studio-field">
-          <span>{t("studio.hf.kindLabel")}</span>
-          <select
-            value={kind}
-            onChange={(e) => setKind(e.target.value as "model" | "dataset")}
-          >
-            <option value="model">{t("studio.hf.kindModel")}</option>
-            <option value="dataset">{t("studio.hf.kindDataset")}</option>
-          </select>
-        </label>
-        <div className="d5-actions hf-form-actions">
-          <button
-            type="button"
-            className="primary-action"
-            disabled={!ready || busy || !query.trim()}
-            onClick={() => void handleSearch()}
-          >
-            {t("studio.hf.searchAction")}
+            {labels.downloadsTab}
+            {(activeDownloadCount || totalDownloadCount) ? ` (${activeDownloadCount || totalDownloadCount})` : ""}
           </button>
         </div>
       </div>
 
-      <HfHardwareBar hardware={hardware} labels={labels} />
-      <div className="d5-actions hf-filters">
-        {kind === "model" && (
-          <div role="group" aria-label={labels.filters} className="d5-actions">
-            {STARTER_FILTERS.map((preset) => (
+      {subView === "explore" && (
+        <div className="hf-controls-bar">
+          <div
+            role={kind === "dataset" ? undefined : "group"}
+            aria-label={kind === "dataset" ? undefined : labels.filters}
+            className="hf-chip-row"
+          >
+            {kind !== "dataset" && STARTER_FILTERS.map((preset) => (
               <button
                 key={preset}
                 type="button"
@@ -421,183 +420,210 @@ export function HuggingFaceHubSearchPullPanel({ ready, onSelectBaseModel }: Sear
                 aria-pressed={filter === preset}
                 onClick={() => setFilter(preset)}
               >
-                {labels[preset]}
+                {preset === "all" ? labels.filterAll : labels[preset]}
               </button>
             ))}
           </div>
-        )}
-        <label className="studio-field hf-sort">
-          {labels.sort}
-          <select value={sort} onChange={(event) => setSort(event.target.value as SearchSort)}>
-            <option value="downloads">{labels.downloads}</option>
-            <option value="likes">{labels.likes}</option>
-            <option value="smallest">{labels.smallest}</option>
-          </select>
-        </label>
-      </div>
-      {loadingSizes && <p className="d5-subcopy" role="status">{labels.loadingSizes}</p>}
-      {!!results.length && !visibleResults.length && <p className="d5-subcopy">{labels.noMatches}</p>}
-      {visibleResults.length > 0 && (
-        <div className="hf-stack">
-          {visibleResults.map((item) => {
-            const hasValidSha = /^[0-9a-f]{40}$/.test(item.sha);
-            const canPull =
-              hasValidSha && (item.kind === "dataset" || item.has_safetensors || item.has_gguf);
-            return (
-              <div
-                key={`${item.kind}:${item.repo_id}`}
-                className="hf-card-row"
-              >
-                <div className="hf-card-copy">
-                  <div className="d5-actions">
-                    <code>{item.repo_id}</code>
-                    {item.has_safetensors && item.kind === "model" && <span className="d5-badge">{labels.safetensors}</span>}
-                    {item.has_gguf && <span className="d5-badge">{labels.gguf}</span>}
-                    {item.parameter_count_hint && <span className="d5-badge">{item.parameter_count_hint}</span>}
-                    {hasValidSha && (
-                      <span className="d5-badge" title={item.sha}>
-                        SHA {item.sha.slice(0, 10)}
-                      </span>
-                    )}
-                    {item.license && <span className="d5-badge">{item.license}</span>}
-                  </div>
-                  <div className="d5-subcopy hf-subtitle">
-                    ↓ {item.downloads.toLocaleString()} · ♥ {item.likes.toLocaleString()}
-                    {sort === "smallest" && stagedSizes[item.repo_id] > 0
-                      ? ` · ${formatBytesCompact(stagedSizes[item.repo_id])}`
-                      : ""}
-                    {sort !== "smallest" && item.total_safetensors_bytes > 0
-                      ? ` · ${formatBytesCompact(item.total_safetensors_bytes)}`
-                      : ""}
-                  </div>
-                </div>
-                <div className="d5-actions">
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    disabled={!ready || !hasValidSha}
-                    onClick={() => setInspect(item)}
-                  >
-                    {labels.inspect}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    disabled={!ready || busy || pulling || !canPull}
-                    onClick={() => void handlePull(item.repo_id, item.sha, item.kind)}
-                  >
-                    {t("studio.hf.pullPinnedAction")}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          <div className="studio-field hf-sort">
+            <span aria-hidden="true">{labels.sortLabel}</span>
+            <select aria-label={labels.sortLabel} value={sort} onChange={(event) => setSort(event.target.value as SearchSort)}>
+              {browseMode === "trending" && <option value="hub">{labels.hubOrder}</option>}
+              <option value="downloads">{labels.downloads}</option>
+              <option value="likes">{labels.likes}</option>
+              <option value="smallest">{labels.smallest}</option>
+            </select>
+          </div>
         </div>
       )}
 
-      {ready && inspect && (
-        <HfModelBrowser
-          key={`${inspect.kind}:${inspect.repo_id}:${inspect.sha}`}
-          item={inspect}
-          hardware={hardware}
-          pulling={pulling || busy}
-          onClose={() => setInspect(null)}
-          onPull={({ path }) => handlePull(
-            inspect.repo_id, inspect.sha, inspect.kind,
-            path.includes(",") || path.startsWith("[") ? JSON.stringify([path]) : path,
-          )}
-        />
-      )}
-
-      <div className="studio-form-grid">
-        <label className="studio-field">
-          <span>{t("studio.hf.manualRepoLabel")}</span>
-          <input
-            value={manualRepoId}
-            placeholder="Qwen/Qwen2.5-0.5B-Instruct"
-            onChange={(e) => setManualRepoId(e.target.value)}
-          />
-        </label>
-        <label className="studio-field">
-          <span>{t("studio.hf.manualShaLabel")}</span>
-          <input
-            value={manualRevision}
-            placeholder="40-char lowercase Commit-SHA"
-            onChange={(e) => setManualRevision(e.target.value)}
-          />
-        </label>
-        <div className="d5-actions hf-form-actions">
-          <button
-            type="button"
-            className="secondary-action"
-            disabled={!ready || busy || pulling || !manualRepoId.trim() || !manualRevision.trim()}
-            onClick={() => void handlePull(manualRepoId, manualRevision, kind)}
-          >
-            {t("studio.hf.pullManualAction")}
-          </button>
+      {errorMsg && (
+        <div className="action-error hf-banner-error" role="alert">
+          {errorMsg}
         </div>
-      </div>
+      )}
 
       {lastPull && (
-        <div className="hf-result">
+        <div className="hf-result hf-pull-toast">
           <strong>{t("studio.hf.pullSuccess", { repo: lastPull.repo_id })}</strong> ·{" "}
-          <code>{lastPull.local_dir}</code> ({lastPull.files.length} files,{" "}
+          <code>{lastPull.local_dir}</code> ({lastPull.files.length} {labels.allSafeFiles},{" "}
           {formatBytesCompact(lastPull.total_bytes)})
         </div>
       )}
 
-      {ready && (
-        <section aria-label={labels.downloadQueue} className="hf-stack hf-library">
-          <strong>{labels.downloadQueue}</strong>
-          {library?.downloads.length ? library.downloads.map((download) => (
-            <div key={download.download_id} className="d5-actions">
-              <code>{download.repo_id}</code>
-              {download.file && <code className="d5-subcopy">{download.file}</code>}
-              <span className="d5-badge">{labels[download.status]}</span>
-              {download.downloaded_bytes != null && (
-                <span className="d5-subcopy">
-                  {formatBytesCompact(download.downloaded_bytes)}
-                  {download.total_bytes ? ` / ${formatBytesCompact(download.total_bytes)}` : ""}
-                </span>
-              )}
-              {isCancellable(download) && (
-                <button type="button" className="secondary-action" onClick={() => void handleCancel(download.download_id)}>
-                  {labels.cancel}
+      {subView === "explore" && (
+        <div className="hf-explorer-split">
+          <div className="hf-list-pane" role="region" aria-label={labels.hubResults}>
+            {searching && <p className="d5-subcopy" role="status">{labels.searching}</p>}
+            {loadingSizes && <p className="d5-subcopy" role="status">{labels.loadingSizes}</p>}
+            {ready && !searching && !errorMsg && results.length === 0 && (
+              <p className="d5-subcopy">{labels.noHubResults}</p>
+            )}
+            {!searching && results.length > 0 && visibleResults.length === 0 && (
+              <div className="hf-filter-empty">
+                <p className="d5-subcopy">{labels.noMatches}</p>
+                <button type="button" className="secondary-action" onClick={() => setFilter("all")}>
+                  {labels.showAllResults}
                 </button>
-              )}
+              </div>
+            )}
+
+            <div className="hf-model-list">
+              {visibleResults.map((item) => {
+                const hasValidSha = /^[0-9a-f]{40}$/.test(item.sha);
+                const isSelected = selectedItem?.repo_id === item.repo_id && selectedItem?.kind === item.kind;
+                const shortName = item.repo_id.includes("/")
+                  ? item.repo_id.split("/").slice(1).join("/")
+                  : item.repo_id;
+                const sizeValue = sort === "smallest"
+                  ? stagedSizes[item.repo_id] || resultSize(item, filter)
+                  : item.total_safetensors_bytes || item.total_gguf_bytes || 0;
+                const recommendedQuant = item.gguf_files?.find((file) => file.recommended)?.quant;
+                return (
+                  <button
+                    key={`${item.kind}:${item.repo_id}`}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={!ready || !hasValidSha}
+                    className={isSelected ? "hf-list-item is-selected" : "hf-list-item"}
+                    onClick={() => setSelectedItem(item)}
+                  >
+                    <ModelAvatar repoId={item.repo_id} family={item.model_family_hint} avatarDataUrl={item.avatar_data_url} size="sm" />
+                    <div className="hf-list-copy">
+                      <div className="hf-list-title-row">
+                        <strong className="hf-list-title">{shortName}</strong>
+                        <span className="hf-mini-badges">
+                          {item.has_gguf && (
+                            <span className="d5-badge">{labels.gguf}{recommendedQuant ? ` · ${recommendedQuant}` : ""}</span>
+                          )}
+                          {item.has_safetensors && item.kind === "model" && (
+                            <span className="d5-badge">{labels.safetensors}</span>
+                          )}
+                          {item.tags.includes("mlx") && <span className="d5-badge">MLX</span>}
+                        </span>
+                      </div>
+                      <div className="hf-list-item-main">
+                        <span className="hf-list-repo" title={item.repo_id}>{item.repo_id}</span>
+                        <span className="hf-list-meta">
+                          ↓ {formatCompactCount(item.downloads)} · ♥ {formatCompactCount(item.likes)}
+                          {sizeValue > 0 && Number.isFinite(sizeValue) ? ` · ${formatBytesCompact(sizeValue)}` : ""}
+                        </span>
+                        {item.parameter_count_hint && <span className="d5-badge">{item.parameter_count_hint}</span>}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          )) : <p className="d5-subcopy">{labels.emptyQueue}</p>}
+          </div>
+
+          <div className="hf-detail-pane-wrap">
+            <HfHardwareBar hardware={hardware} labels={labels} />
+            {selectedItem ? (
+              <HfModelBrowser
+                key={`${selectedItem.kind}:${selectedItem.repo_id}:${selectedItem.sha}`}
+                item={selectedItem}
+                hardware={hardware}
+                ready={ready}
+                pulling={pulling}
+                pulledEntry={selectedPulledEntry}
+                onSelectBaseModel={onSelectBaseModel}
+                onPull={({ path }) => handlePull(
+                  selectedItem.repo_id,
+                  selectedItem.sha,
+                  selectedItem.kind,
+                  path ? (path.includes(",") || path.startsWith("[") ? JSON.stringify([path]) : path) : undefined,
+                )}
+              />
+            ) : (
+              <div className="hf-detail-empty" role="region" aria-label={labels.inspectQuants}>
+                <p className="d5-subcopy">{labels.selectModelPrompt}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subView === "library" && (
+        <section aria-label={labels.pulledLibrary} className="hf-subview-pane">
+          <div className="hf-stack">
+            <strong>{labels.pulledLibrary}</strong>
+            {totalLibraryCount === 0 && <p className="d5-subcopy">{labels.noPulledItems}</p>}
+            {pulledModels.map((item) => {
+              const basePath = item.base_model_path === undefined ? item.local_dir : item.base_model_path;
+              const artifactPath = item.artifact_path === undefined ? item.local_dir : item.artifact_path;
+              return (
+                <div key={item.local_dir} className="hf-card-row">
+                  <div className="hf-card-copy">
+                    <div className="d5-actions">
+                      <code>{item.repo_id}</code>
+                      <span className="d5-badge">{item.revision.slice(0, 10)}</span>
+                      <span className="d5-badge">{formatBytesCompact(item.total_bytes)}</span>
+                    </div>
+                    {basePath?.toLowerCase().endsWith(".gguf") && (
+                      <div className="d5-subcopy hf-subtitle"><code>{basePath.split(/[\\/]/).at(-1)}</code></div>
+                    )}
+                  </div>
+                  <div className="d5-actions">
+                    {basePath && (
+                      <button type="button" className="secondary-action" onClick={() => onSelectBaseModel(basePath)}>
+                        {t("studio.hf.useAsBaseModel")}
+                      </button>
+                    )}
+                    {artifactPath && <HfImpactImportButton path={artifactPath} />}
+                  </div>
+                </div>
+              );
+            })}
+            {pulledDatasets.map((item) => (
+              <div key={item.local_dir} className="hf-card-row">
+                <span className="d5-subcopy">
+                  {t("studio.hf.kindDataset")} <code>{item.repo_id}</code> @ <code>{item.revision.slice(0, 10)}</code> →{" "}
+                  <code>{item.local_dir}</code>
+                </span>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
-      {(pulledModels.length > 0 || pulledDatasets.length > 0) && (
-        <section aria-label={labels.pulledLibrary} className="hf-stack hf-library">
-          <strong>{labels.pulledLibrary}</strong>
-          {pulledModels.map((item) => {
-            const basePath = item.base_model_path === undefined ? item.local_dir : item.base_model_path;
-            const artifactPath = item.artifact_path === undefined ? item.local_dir : item.artifact_path;
-            return (
-              <div key={item.local_dir} className="d5-actions">
-                <span className="d5-subcopy" title={item.local_dir}>
-                  <code>{item.repo_id}</code> @ <code>{item.revision.slice(0, 10)}</code> ·{" "}
-                  {formatBytesCompact(item.total_bytes)}
-                  {basePath?.toLowerCase().endsWith(".gguf") && <> · <code>{basePath.split(/[\\/]/).at(-1)}</code></>}
-                </span>
-                {basePath && (
-                  <button type="button" className="secondary-action" onClick={() => onSelectBaseModel(basePath)}>
-                    {t("studio.hf.useAsBaseModel")}
-                  </button>
-                )}
-                {artifactPath && <HfImpactImportButton path={artifactPath} />}
-              </div>
-            );
-          })}
-          {pulledDatasets.map((item) => (
-            <div key={item.local_dir} className="d5-subcopy">
-              {t("studio.hf.kindDataset")} <code>{item.repo_id}</code> @ <code>{item.revision.slice(0, 10)}</code> →{" "}
-              <code>{item.local_dir}</code>
-            </div>
-          ))}
+      {subView === "downloads" && (
+        <section aria-label={labels.downloadQueue} className="hf-subview-pane">
+          <div className="hf-stack">
+            <strong>{labels.downloadQueue}</strong>
+            {library?.downloads.length ? library.downloads.map((download) => {
+              const percent = download.downloaded_bytes != null && download.total_bytes && download.total_bytes > 0
+                ? Math.min(100, Math.round((download.downloaded_bytes / download.total_bytes) * 100))
+                : null;
+              return (
+                <div key={download.download_id} className="hf-card-row">
+                  <div className="hf-card-copy">
+                    <div className="d5-actions">
+                      <code>{download.repo_id}</code>
+                      {download.file && <code className="d5-subcopy">{download.file}</code>}
+                      <span className="d5-badge">{labels[download.status]}</span>
+                    </div>
+                    {download.downloaded_bytes != null && (
+                      <div className="d5-subcopy hf-subtitle">
+                        {formatBytesCompact(download.downloaded_bytes)}
+                        {download.total_bytes ? ` / ${formatBytesCompact(download.total_bytes)}` : ""}
+                        {percent !== null ? ` (${percent}%)` : ""}
+                      </div>
+                    )}
+                    {percent !== null && (
+                      <div className="hf-progress-track" aria-hidden="true">
+                        <div className="hf-progress-fill" style={{ width: `${percent}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  {isCancellable(download) && (
+                    <button type="button" className="secondary-action" onClick={() => void handleCancel(download.download_id)}>
+                      {labels.cancel}
+                    </button>
+                  )}
+                </div>
+              );
+            }) : <p className="d5-subcopy">{labels.emptyQueue}</p>}
+          </div>
         </section>
       )}
     </div>

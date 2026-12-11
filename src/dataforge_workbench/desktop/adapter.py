@@ -31,7 +31,7 @@ from dataforge_workbench.desktop.scheduler import BoundedRequestScheduler
 if TYPE_CHECKING:
     from dataforge_workbench.studio.training_config import ProTrainingConfig
 
-DATAFORGE_VERSION = "0.7.0"
+DATAFORGE_VERSION = "0.7.1"
 _MAX_PATH_CHARS = 4096
 _TEXT_SUFFIXES = frozenset({".txt", ".md"})
 _SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt", ".ass", ".ssa"})

@@ -792,7 +792,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
             if method in {"studio.eval.results.list", "studio.bundles.list"}:
                 if not 1 <= _decimal_int(item, 3) <= 200:
                     raise ProtocolFault("DF618")
-            elif _decimal_int(item, 2) > (50 if method == "dataset.page" else 20):
+            elif _decimal_int(item, 2) > (50 if method in {"dataset.page", "studio.hf.search"} else 20):
                 raise ProtocolFault("DF618")
         if key == "cursor" and len(item) > (2048 if method == "search.query" else 512):
             raise ProtocolFault("DF618")

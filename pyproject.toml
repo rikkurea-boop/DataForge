@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataforge-workbench"
-version = "0.7.0"
+version = "0.7.1"
 description = "Local-first training data workbench, Local (Apple Silicon MPS / CUDA) & Google Colab GPU LoRA + LISA + Steering Studio, and O(1)-RAM Streaming Weight Surgery"
 readme = "README.md"
 license = { file = "LICENSE" }

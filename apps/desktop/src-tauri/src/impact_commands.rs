@@ -27,6 +27,11 @@ const RUNTIME_ENV: &[&str] = &[
     "LC_CTYPE",
     "DATAFORGE_SECRET_BACKEND",
     "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
 ];
 
 pub(super) fn validate_cli_value(value: &str) -> Result<(), DesktopDiagnostic> {
@@ -90,7 +95,7 @@ pub(super) fn workbench_cli_args<const N: usize, const M: usize>(
     Ok(args)
 }
 
-fn workbench_cli_runner() -> Result<Command, DesktopDiagnostic> {
+fn workbench_cli_runner(sidecar_exe: Option<&Path>) -> Result<Command, DesktopDiagnostic> {
     #[cfg(test)]
     if let Some(binary) = env::var_os("DATAFORGE_IMPACT_BIN") {
         return Ok(runner_command(Path::new(&binary)));
@@ -108,6 +113,10 @@ fn workbench_cli_runner() -> Result<Command, DesktopDiagnostic> {
             command.env("PYTHONPATH", repo.join("src"));
             return Ok(command);
         }
+    }
+
+    if let Some(sidecar) = sidecar_exe.filter(|path| path.is_file()) {
+        return Ok(sidecar_cli_runner(sidecar));
     }
 
     let current = env::current_exe().ok();
@@ -160,6 +169,12 @@ fn runner_command(path: &Path) -> Command {
     command
 }
 
+fn sidecar_cli_runner(sidecar: &Path) -> Command {
+    let mut command = runner_command(sidecar);
+    command.arg("--cli");
+    command
+}
+
 fn python_runner(path: &Path) -> Command {
     let mut command = runner_command(path);
     command.args(["-P", "-m", "dataforge_workbench.cli"]);
@@ -189,13 +204,16 @@ fn parse_output(
     serde_json::from_slice(stdout).map_err(|_| DesktopDiagnostic::new("DF627"))
 }
 
-pub(super) fn run_workbench_cli(args: Vec<String>) -> Result<Value, DesktopDiagnostic> {
+pub(super) fn run_workbench_cli(
+    args: Vec<String>,
+    sidecar_exe: Option<&Path>,
+) -> Result<Value, DesktopDiagnostic> {
     let output_mode = if args.starts_with(&["impact".into(), "gate".into()]) {
         "gate"
     } else {
         ""
     };
-    let mut command = workbench_cli_runner()?;
+    let mut command = workbench_cli_runner(sidecar_exe)?;
     command
         .args(args)
         .env("PYTHONNOUSERSITE", "1")
@@ -226,6 +244,7 @@ pub(super) fn run_workbench_cli(args: Vec<String>) -> Result<Value, DesktopDiagn
 }
 
 async fn impact_request<const N: usize, const M: usize>(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     subcommand: &'static str,
     positional: [String; N],
@@ -233,13 +252,14 @@ async fn impact_request<const N: usize, const M: usize>(
     switches: &[(&'static str, Option<bool>)],
 ) -> Result<Value, DesktopDiagnostic> {
     let switches = switches.to_vec();
-    workbench_cli_request(preferences, move |workspace| {
+    workbench_cli_request(app, preferences, move |workspace| {
         impact_args(subcommand, workspace, positional, options, &switches)
     })
     .await
 }
 
 pub(super) async fn workbench_cli_request(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     build_args: impl FnOnce(&Path) -> Result<Vec<String>, DesktopDiagnostic> + Send + 'static,
 ) -> Result<Value, DesktopDiagnostic> {
@@ -248,22 +268,26 @@ pub(super) async fn workbench_cli_request(
         .lock()
         .map_err(|_| DesktopDiagnostic::new("DF629"))?
         .clone();
+    let sidecar_exe = super::resource_sidecar_path(&app).ok();
     spawn_ipc(move || {
         let workspace = workspace_prefs::workspace_identity(&snapshot)?.path;
-        run_workbench_cli(build_args(&workspace)?)
+        run_workbench_cli(build_args(&workspace)?, sidecar_exe.as_deref())
     })
     .await
 }
 
 #[tauri::command]
 pub(super) async fn impact_list_artifacts(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
 ) -> Result<Value, DesktopDiagnostic> {
-    impact_request(preferences, "list", [], [], &[]).await
+    impact_request(app, preferences, "list", [], [], &[]).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn impact_import_artifact(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     path: String,
     kind: Option<String>,
@@ -273,6 +297,7 @@ pub(super) async fn impact_import_artifact(
     strict_pin: Option<bool>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "import",
         [path],
@@ -289,11 +314,13 @@ pub(super) async fn impact_import_artifact(
 
 #[tauri::command]
 pub(super) async fn impact_xray(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     target: String,
     baseline: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "xray",
         [target],
@@ -306,6 +333,7 @@ pub(super) async fn impact_xray(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn impact_ingest_eval(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     artifact_id: String,
     report_path: String,
@@ -316,6 +344,7 @@ pub(super) async fn impact_ingest_eval(
     train_digests: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "eval-ingest",
         [artifact_id, report_path],
@@ -333,6 +362,7 @@ pub(super) async fn impact_ingest_eval(
 
 #[tauri::command]
 pub(super) async fn impact_compare(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     baseline_eval_id: String,
     candidate_eval_id: String,
@@ -340,6 +370,7 @@ pub(super) async fn impact_compare(
     min_samples: Option<u64>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "compare",
         [baseline_eval_id, candidate_eval_id],
@@ -355,6 +386,7 @@ pub(super) async fn impact_compare(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn impact_gate(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     comparison_id: String,
     release_artifact_id: Option<String>,
@@ -368,6 +400,7 @@ pub(super) async fn impact_gate(
     xray_candidate: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "gate",
         [comparison_id],
@@ -399,6 +432,7 @@ pub(super) async fn impact_gate(
 
 #[tauri::command]
 pub(super) async fn impact_export_report(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     comparison_id: String,
     output_dir: Option<String>,
@@ -406,6 +440,7 @@ pub(super) async fn impact_export_report(
     release_artifact_id: Option<String>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "report",
         [comparison_id],
@@ -421,12 +456,14 @@ pub(super) async fn impact_export_report(
 
 #[tauri::command]
 pub(super) async fn impact_lora_sweep(
+    app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
     artifact_id: String,
     scales: String,
     disabled: Option<bool>,
 ) -> Result<Value, DesktopDiagnostic> {
     impact_request(
+        app,
         preferences,
         "sweep",
         [artifact_id],
@@ -440,6 +477,15 @@ pub(super) async fn impact_lora_sweep(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bundled_sidecar_runs_in_cli_mode() {
+        let sidecar = Path::new("dataforge-sidecar");
+        let command = sidecar_cli_runner(sidecar);
+
+        assert_eq!(command.get_program(), sidecar.as_os_str());
+        assert!(command.get_args().eq(["--cli"]));
+    }
 
     #[test]
     fn only_impact_subcommands_are_allowed_and_use_workspace_json() {

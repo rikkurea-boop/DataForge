@@ -61,6 +61,7 @@ beforeEach(() => {
     if (command === "studio_overview") return overview();
     if (command === "studio_runs_list") return { runs: [run()] };
     if (command === "studio_colab_specs") return { specs: [] };
+    if (command === "studio_local_probe") return { accelerator: "cpu", tier_recommendations: [] };
     if (command === "studio_pairs_list") return { pairs: [], total: 0, traits: [] };
     if (command === "dataset_list") return { datasets: [dataset("a"), dataset("b")], nextCursor: "next", end: false };
     if (command === "dataset_get") return dataset(payload!.manifestArtifactId);
@@ -165,15 +166,16 @@ describe("Auditor D Studio refresh", () => {
     expect(screen.queryByRole("option", { name: "Dataset stale (1)" })).not.toBeInTheDocument();
     await act(async () => latest.resolve(overview()));
     await screen.findByRole("option", { name: "Dataset a (1)" });
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    const mode = screen.getByLabelText("Execution mode");
-    fireEvent.change(mode, { target: { value: "local" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune Local" }));
+    const localCompute = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
+    fireEvent.click(within(localCompute).getByRole("button", { name: "Probe Local Hardware" }));
     const python = screen.getByLabelText("Local Python executable (optional)");
+    await waitFor(() => expect(python).toBeEnabled());
     fireEvent.change(python, { target: { value: "/unsaved/python" } });
-    act(() => sync());
-    await waitFor(() => expect(requests).toBe(3));
-    expect(mode).toHaveValue("local");
+    await act(async () => sync());
+    expect(requests).toBe(3);
+    expect(screen.getByLabelText("Execution mode")).toHaveValue("local");
     expect(python).toHaveValue("/unsaved/python");
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_colab_specs")).toHaveLength(1);
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_pairs_list")).toHaveLength(1);
@@ -183,7 +185,8 @@ describe("Auditor D Studio refresh", () => {
     await act(async () => sync());
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_colab_specs")).toHaveLength(2);
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_pairs_list")).toHaveLength(1);
-    expect(mode).toHaveValue("local");
+    expect(screen.getByLabelText("Execution mode")).toHaveValue("local");
+    expect(screen.getByLabelText("Local Python executable (optional)")).toHaveValue("/unsaved/python");
     await act(async () => sync("studio.pairs.add"));
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_pairs_list")).toHaveLength(2);
   });
@@ -236,17 +239,26 @@ describe("Auditor D Studio refresh", () => {
     expect(invokeMock.mock.calls.filter(([command]) => command === "studio_pairs_list")).toHaveLength(1);
   });
 
-  it.each(["runtime", "runs", "button"])("surfaces manual refresh failures from %s without an unhandled rejection", async (control) => {
+  it.each(["Colab configuration save", "Runs cell", "Refresh button"])("surfaces manual refresh failures from the %s without an unhandled rejection", async (control) => {
     const original = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((command: string, payload?: Record<string, string>) => command === "studio_overview" ? Promise.resolve(overview([run()])) : original(command, payload));
+    invokeMock.mockImplementation((command: string, payload?: Record<string, string>) => command === "studio_overview" ? Promise.resolve(overview([run("run-1", "completed")])) : original(command, payload));
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Dataset a (1)" });
-    fireEvent.click(await screen.findByRole("tab", { name: control === "runtime" ? "[1] Runtime" : "[4] Runs" }));
-    invokeMock.mockRejectedValueOnce({ code: "DF099" });
-    const name = control === "runtime" ? "Run cell: Google Colab GPU Bridge"
-      : control === "runs" ? "Run cell: Recent Studio runs" : "Refresh";
-    fireEvent.click(screen.getByRole("button", { name }));
+    let refresh: HTMLElement;
+    if (control === "Colab configuration save") {
+      fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
+      const colabSetup = within(screen.getByTestId("colab-setup-surface"));
+      refresh = colabSetup.getByRole("button", { name: "Save Colab configuration" });
+    } else {
+      fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+      const name = control === "Runs cell" ? "Run cell: Recent Studio runs" : "Refresh";
+      refresh = screen.getByRole("button", { name });
+    }
+    invokeMock.mockImplementation((command: string, payload?: Record<string, string>) =>
+      command === "studio_overview" ? Promise.reject({ code: "DF099" }) : original(command, payload));
+    fireEvent.click(refresh);
     expect(await screen.findByRole("alert")).toHaveTextContent("DF099");
+    expect(invokeMock.mock.calls.filter(([command]) => command === "studio_overview")).toHaveLength(2);
   });
 
 });

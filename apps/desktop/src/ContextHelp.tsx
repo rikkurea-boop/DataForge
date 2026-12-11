@@ -48,13 +48,16 @@ export function InfoPopover({ label, text }: { label: string; text: string }) {
   );
 }
 
-export type HelpRoute = "overview" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "diagnostics" | "settings";
+export type HelpRoute = "overview" | "data" | "import" | "jobs" | "datasets" | "review" | "search" | "export" | "studio" | "eval" | "diagnostics" | "settings";
 
 type HelpContent = { title: TranslationKey; purpose: TranslationKey; before: TranslationKey; steps: TranslationKey[]; result: TranslationKey; common: TranslationKey; next: TranslationKey };
 
+const importHelp: HelpContent = { title: "help.import.title", purpose: "help.import.purpose", before: "help.import.before", steps: ["help.import.step1", "help.import.step2", "help.import.step3", "help.import.step4"], result: "help.import.result", common: "help.import.common", next: "help.import.next" };
+
 const guideKeys: Record<HelpRoute, HelpContent> = {
   overview: { title: "help.overview.title", purpose: "help.overview.purpose", before: "help.overview.before", steps: ["help.overview.step1", "help.overview.step2", "help.overview.step3", "help.overview.step4", "help.overview.step5", "help.overview.step6"], result: "help.overview.result", common: "help.overview.common", next: "help.overview.next" },
-  import: { title: "help.import.title", purpose: "help.import.purpose", before: "help.import.before", steps: ["help.import.step1", "help.import.step2", "help.import.step3", "help.import.step4"], result: "help.import.result", common: "help.import.common", next: "help.import.next" },
+  data: importHelp,
+  import: importHelp,
   jobs: { title: "help.jobs.title", purpose: "help.jobs.purpose", before: "help.jobs.before", steps: ["help.jobs.step1", "help.jobs.step2", "help.jobs.step3"], result: "help.jobs.result", common: "help.jobs.common", next: "help.jobs.next" },
   datasets: { title: "help.datasets.title", purpose: "help.datasets.purpose", before: "help.datasets.before", steps: ["help.datasets.step1", "help.datasets.step2", "help.datasets.step3"], result: "help.datasets.result", common: "help.datasets.common", next: "help.datasets.next" },
   review: { title: "help.review.title", purpose: "help.review.purpose", before: "help.review.before", steps: ["help.review.step1", "help.review.step2", "help.review.step3"], result: "help.review.result", common: "help.review.common", next: "help.review.next" },

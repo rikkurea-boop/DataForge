@@ -22,7 +22,7 @@ class PluginRegistry:
         *,
         storage_root: Path | None = None,
         manifest_roots: list[Path] | None = None,
-        dataforge_version: str = "0.7.0",
+        dataforge_version: str = "0.7.1",
     ) -> None:
         self.storage_root = Path(storage_root or application_support_dir() / "plugins")
         self.path = self.storage_root / "registry.json"

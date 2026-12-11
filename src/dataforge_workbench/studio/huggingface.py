@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -10,10 +11,12 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -47,6 +50,8 @@ from dataforge_workbench.studio.models import StudioError, utc_now_iso
 
 HF_HUB_BASE_URL = "https://huggingface.co"
 HF_ALLOWED_API_HOSTS = frozenset({"huggingface.co", "www.huggingface.co"})
+HF_ALLOWED_AVATAR_HOSTS = frozenset({"cdn-avatars.huggingface.co", "huggingface.co", "www.huggingface.co"})
+HF_MAX_AVATAR_BYTES = 131_072
 HF_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 HF_MAX_JSON_BYTES = 16 * 1024 * 1024
 HF_MAX_METADATA_BYTES = 128 * 1024 * 1024
@@ -98,15 +103,31 @@ HF_BLOCKED_CODE_EXTENSIONS = frozenset(
 )
 
 _REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_AUTHOR_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _LICENSE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_HF_AVATAR_CACHE: OrderedDict[str, str] = OrderedDict()
+_HF_AVATAR_CACHE_MAX = 256
+_HF_AVATAR_LOCK = threading.Lock()
 _LIBRARY_BY_KIND = {
     "lora_adapter": "peft",
     "gguf": "gguf",
     "hf_merged": "transformers",
     "steering_vector": "transformers",
 }
+
+
+def _detect_image_mime(raw: bytes) -> str:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    return ""
 
 
 def _validate_https_url(url: str) -> urllib.parse.ParseResult:
@@ -442,8 +463,11 @@ class HuggingFaceHubClient:
             {("https", host, 443) for host in HF_ALLOWED_API_HOSTS} | {_origin(cleaned_base)}
         )
         self._timeout_s = float(timeout_s)
+        self._custom_opener = opener is not None
+        self._local_avatar_cache: dict[str, str] = {}
         if opener is not None:
             self._opener = opener
+            self._avatar_opener = opener
         else:
             allowed_hosts = frozenset(set(HF_ALLOWED_API_HOSTS) | {self._base_host})
             handler = _StripAuthRedirectHandler(
@@ -455,12 +479,13 @@ class HuggingFaceHubClient:
                 urllib.request.ProxyHandler({}), PublicHTTPSHandler(), handler
             )
             self._opener = lambda req: url_opener.open(req, timeout=self._timeout_s)
+            self._avatar_opener = lambda req: url_opener.open(req, timeout=2.5)
 
     def __repr__(self) -> str:
         return f"HuggingFaceHubClient(base_url={self.base_url!r}, authenticated={bool(self._token)})"
 
     def _auth_headers(self, url: str) -> dict[str, str]:
-        headers = {"User-Agent": "DataForge-Studio/0.7.0", "Accept": "application/json"}
+        headers = {"User-Agent": "DataForge-Studio/0.7.1", "Accept": "application/json"}
         if self._token and _origin(url) in self._auth_origins:
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
@@ -475,7 +500,7 @@ class HuggingFaceHubClient:
         include_auth: bool = True,
     ) -> Any:
         _validate_https_url(url)
-        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.7.0"}
+        merged = self._auth_headers(url) if include_auth else {"User-Agent": "DataForge-Studio/0.7.1"}
         if headers:
             merged.update(headers)
         req = urllib.request.Request(url, data=data, headers=merged, method=method)
@@ -567,6 +592,78 @@ class HuggingFaceHubClient:
             "orgs": orgs,
         }
 
+    def _fetch_author_avatar_data_url(self, author: str) -> str:
+        clean_author = str(author or "").strip()
+        if not clean_author or clean_author in {".", ".."} or ".." in clean_author:
+            return ""
+        if _AUTHOR_NAME_RE.fullmatch(clean_author) is None:
+            return ""
+        if self._custom_opener:
+            if clean_author in self._local_avatar_cache:
+                return self._local_avatar_cache[clean_author]
+        else:
+            with _HF_AVATAR_LOCK:
+                cached = _HF_AVATAR_CACHE.get(clean_author)
+                if cached is not None:
+                    _HF_AVATAR_CACHE.move_to_end(clean_author)
+                    return cached
+
+        encoded_author = urllib.parse.quote(clean_author, safe="")
+        avatar_url = ""
+        for endpoint in (
+            f"/api/organizations/{encoded_author}/avatar",
+            f"/api/users/{encoded_author}/avatar",
+        ):
+            meta_url = f"{self.base_url}{endpoint}"
+            try:
+                _validate_https_url(meta_url)
+                req = urllib.request.Request(
+                    meta_url,
+                    headers={"User-Agent": "DataForge-Studio/0.7.1", "Accept": "application/json"},
+                    method="GET",
+                )
+                with self._avatar_opener(req) as resp:
+                    raw_meta = resp.read(16_384)
+                parsed_meta = json.loads(raw_meta.decode("utf-8", errors="replace"))
+                candidate = str(parsed_meta.get("avatarUrl") or "").strip() if isinstance(parsed_meta, Mapping) else ""
+                if candidate.startswith("/"):
+                    candidate = f"{self.base_url}{candidate}"
+                if candidate:
+                    parsed_cdn = _validate_https_url(candidate)
+                    host = (parsed_cdn.hostname or "").lower()
+                    if host in HF_ALLOWED_AVATAR_HOSTS or host == self._base_host:
+                        avatar_url = candidate
+                        break
+            except Exception:
+                continue
+
+        data_url = ""
+        if avatar_url:
+            try:
+                img_req = urllib.request.Request(
+                    avatar_url,
+                    headers={"User-Agent": "DataForge-Studio/0.7.1", "Accept": "image/*"},
+                    method="GET",
+                )
+                with self._avatar_opener(img_req) as img_resp:
+                    raw_img = img_resp.read(HF_MAX_AVATAR_BYTES + 1)
+                if 0 < len(raw_img) <= HF_MAX_AVATAR_BYTES:
+                    mime = _detect_image_mime(raw_img)
+                    if mime:
+                        data_url = f"data:{mime};base64,{base64.b64encode(raw_img).decode('ascii')}"
+            except Exception:
+                data_url = ""
+
+        if self._custom_opener:
+            self._local_avatar_cache[clean_author] = data_url
+        else:
+            with _HF_AVATAR_LOCK:
+                _HF_AVATAR_CACHE[clean_author] = data_url
+                _HF_AVATAR_CACHE.move_to_end(clean_author)
+                while len(_HF_AVATAR_CACHE) > _HF_AVATAR_CACHE_MAX:
+                    _HF_AVATAR_CACHE.popitem(last=False)
+        return data_url
+
     def search(
         self,
         query: str,
@@ -574,6 +671,7 @@ class HuggingFaceHubClient:
         kind: str = "model",
         limit: int = 10,
         safetensors_only: bool = True,
+        include_avatars: bool | None = None,
     ) -> dict[str, Any]:
         """Search Hugging Face Hub models or datasets with safetensors & Commit-SHA metadata."""
         if kind not in {"model", "dataset"}:
@@ -581,18 +679,26 @@ class HuggingFaceHubClient:
         clean_query = str(query or "").strip()
         if not clean_query:
             raise StudioError("DF618", "Search query cannot be empty")
-        bounded_limit = max(1, min(int(limit), 20))
+        bounded_limit = max(1, min(int(limit), 50))
 
-        params: list[tuple[str, str]] = [
-            ("search", clean_query),
-            ("limit", str(bounded_limit)),
-            ("full", "true"),
-        ]
+        params: list[tuple[str, str]] = []
+        if clean_query == "__trending__":
+            params.extend([("sort", "trendingScore"), ("direction", "-1")])
+        elif clean_query == "__popular__":
+            params.extend([("sort", "downloads"), ("direction", "-1")])
+        else:
+            params.append(("search", clean_query))
+        params.extend([("limit", str(bounded_limit)), ("full", "true")])
         if kind == "model" and safetensors_only:
             params.append(("filter", "safetensors"))
         endpoint = "/api/models" if kind == "model" else "/api/datasets"
         url = f"{self.base_url}{endpoint}?{urllib.parse.urlencode(params)}"
-        payload = self._request_json(url)
+        try:
+            payload = self._request_json(url)
+        except StudioError as exc:
+            if not self._token or exc.code != "DF618":
+                raise
+            payload = self._request_json(url, include_auth=False)
         if not isinstance(payload, list):
             raise StudioError("DF099", "Unexpected search response from Hugging Face Hub")
 
@@ -673,7 +779,7 @@ class HuggingFaceHubClient:
                     "pipeline_tag": pipeline_tag,
                     "license": license_val,
                     "tags": tags,
-                    "has_safetensors": bool(safetensors_files) or ("safetensors" in tags),
+                    "has_safetensors": bool(safetensors_files) or ("safetensors" in all_tags),
                     "safetensors_files": safetensors_files[:24],
                     "unsafe_weight_files": unsafe_weight_files[:12],
                     "total_safetensors_bytes": total_safetensors_bytes,
@@ -685,8 +791,39 @@ class HuggingFaceHubClient:
                     "total_gguf_bytes": total_gguf_bytes,
                     "model_family_hint": family,
                     "parameter_count_hint": parameter_hint[1].upper() if parameter_hint else "",
+                    "avatar_data_url": "",
                 }
             )
+
+        fetch_avatars = (not self._custom_opener) if include_avatars is None else bool(include_avatars)
+        if fetch_avatars and results:
+            authors = list(
+                dict.fromkeys(
+                    item["repo_id"].split("/", 1)[0]
+                    for item in results
+                    if "/" in item["repo_id"]
+                )
+            )[:16]
+            avatar_map: dict[str, str] = {}
+            if authors:
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(authors)))
+                try:
+                    futures = {pool.submit(self._fetch_author_avatar_data_url, author): author for author in authors}
+                    try:
+                        for fut in concurrent.futures.as_completed(futures, timeout=4.0):
+                            author = futures[fut]
+                            try:
+                                avatar_map[author] = fut.result()
+                            except Exception:
+                                avatar_map[author] = ""
+                    except concurrent.futures.TimeoutError:
+                        pass
+                finally:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                for item in results:
+                    if "/" in item["repo_id"]:
+                        author = item["repo_id"].split("/", 1)[0]
+                        item["avatar_data_url"] = avatar_map.get(author, "")
 
         return {
             "query": clean_query,
@@ -708,12 +845,20 @@ class HuggingFaceHubClient:
         url = f"{self.base_url}{tree_path}?recursive=true"
         entries: list[dict[str, Any]] = []
         seen: set[str] = set()
+        include_auth = True
         while url:
             if url in seen or len(seen) >= 32:
                 raise StudioError("DF618", "Hugging Face repository exceeds tree page limit")
             seen.add(url)
             links: list[str] = []
-            payload = self._request_json(url, response_links=links)
+            try:
+                payload = self._request_json(url, include_auth=include_auth, response_links=links)
+            except StudioError as exc:
+                if not include_auth or not self._token or exc.code != "DF618":
+                    raise
+                links.clear()
+                payload = self._request_json(url, include_auth=False, response_links=links)
+                include_auth = False
             if not isinstance(payload, list):
                 raise StudioError("DF099", "Unexpected repository tree response from Hugging Face Hub")
             entries.extend(dict(item) for item in payload if isinstance(item, Mapping))
@@ -726,6 +871,38 @@ class HuggingFaceHubClient:
             if _origin(url) != _origin(self.base_url) or urllib.parse.urlparse(url).path != tree_path:
                 raise StudioError("DF618", "Unsafe Hugging Face repository tree pagination URL")
         return entries
+
+    def fetch_readme(
+        self,
+        repo_id: str,
+        revision: str,
+        *,
+        kind: str = "model",
+        max_bytes: int = 32_768,
+    ) -> str:
+        """Fetch a bounded README preview for a pinned repository revision."""
+        clean_repo = validate_hf_repo_id(repo_id)
+        pinned_rev = validate_hf_revision(revision, required=True)
+        if kind not in {"model", "dataset"}:
+            raise StudioError("DF618", "kind must be 'model' or 'dataset'")
+        encoded_repo = "/".join(urllib.parse.quote(seg, safe="") for seg in clean_repo.split("/"))
+        prefix = "" if kind == "model" else "/datasets"
+        url = f"{self.base_url}{prefix}/{encoded_repo}/resolve/{pinned_rev}/README.md"
+
+        try:
+            bounded = max(1, min(int(max_bytes), HF_MAX_METADATA_BYTES))
+            try:
+                response = self._open_request(url, method="GET")
+            except StudioError as exc:
+                if not self._token or exc.code != "DF618":
+                    raise
+                response = self._open_request(url, method="GET", include_auth=False)
+            with response as resp:
+                text = resp.read(bounded).decode("utf-8", errors="replace")
+            text = re.sub(r"\A---\r?\n.*?^---(?:\r?\n|\Z)", "", text, count=1, flags=re.DOTALL | re.MULTILINE)
+            return redact_secret_text(text).strip()
+        except Exception:
+            return ""
 
     def _download_one_file(
         self,

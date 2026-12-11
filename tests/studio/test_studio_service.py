@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
+from urllib.response import addinfourl
 
 import pytest
 
@@ -13,8 +18,131 @@ from dataforge_workbench.cli.single_node import init_workspace
 from dataforge_workbench.desktop.adapter import DesktopAdapter
 from dataforge_workbench.desktop.protocol import parse_request
 from dataforge_workbench.studio.colab import ColabApiClient
+from dataforge_workbench.studio.huggingface import HuggingFaceHubClient
 from dataforge_workbench.studio.models import StudioError
 from dataforge_workbench.studio.service import StudioService
+
+
+@pytest.mark.parametrize("token", [None, ""])
+def test_hf_search_without_token(token: str | None) -> None:
+    opener = Mock(return_value=BytesIO(b'[{"id":"org/public-model"}]'))
+
+    result = HuggingFaceHubClient(token, opener=opener).search("public-model")
+
+    assert [entry["repo_id"] for entry in result["results"]] == ["org/public-model"]
+    opener.assert_called_once()
+    assert not opener.call_args.args[0].has_header("Authorization")
+
+
+@pytest.mark.parametrize("kind", ["model", "dataset"])
+def test_hf_search_retries_anonymously_when_token_is_rejected(kind: str) -> None:
+    opener = Mock(side_effect=[
+        HTTPError("", 401, "Unauthorized", {}, None),
+        BytesIO(b'[{"id":"org/public-repo"}]'),
+    ])
+
+    result = HuggingFaceHubClient("invalid-token", opener=opener).search("public-repo", kind=kind)
+
+    assert [entry["repo_id"] for entry in result["results"]] == ["org/public-repo"]
+    authenticated, anonymous = [call.args[0] for call in opener.call_args_list]
+    assert authenticated.full_url == anonymous.full_url
+    assert authenticated.get_header("Authorization") == "Bearer invalid-token"
+    assert not anonymous.has_header("Authorization")
+
+
+def test_hf_list_tree_keeps_pagination_anonymous_after_token_rejection() -> None:
+    requests: list[Request] = []
+
+    def opener(request: Request) -> addinfourl:
+        requests.append(request)
+        if request.has_header("Authorization"):
+            raise HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+        if request.full_url.endswith("&cursor=next"):
+            return addinfourl(BytesIO(b'[{"path":"config.json"}]'), {}, request.full_url, 200)
+        next_url = f"{request.full_url}&cursor=next"
+        headers = {"Link": f'<{next_url}>; rel="next"'}
+        return addinfourl(BytesIO(b'[{"path":"model.safetensors"}]'), headers, request.full_url, 200)
+
+    entries = HuggingFaceHubClient("invalid-token", opener=opener).list_tree("org/public-model", "a" * 40)
+
+    assert [entry["path"] for entry in entries] == ["model.safetensors", "config.json"]
+    authenticated, anonymous, next_page = requests
+    assert authenticated.full_url == anonymous.full_url
+    assert next_page.full_url == f"{anonymous.full_url}&cursor=next"
+    assert authenticated.get_header("Authorization") == "Bearer invalid-token"
+    assert not anonymous.has_header("Authorization")
+    assert not next_page.has_header("Authorization")
+
+
+@pytest.mark.parametrize("anonymous_status", [401, 403])
+def test_hf_list_tree_propagates_anonymous_access_denial(anonymous_status: int) -> None:
+    opener = Mock(side_effect=[
+        HTTPError("", 401, "Unauthorized", {}, None),
+        HTTPError("", anonymous_status, "Access denied", {}, None),
+    ])
+    client = HuggingFaceHubClient("invalid-token", opener=opener)
+
+    with pytest.raises(StudioError, match=f"HTTP {anonymous_status}") as exc_info:
+        client.list_tree("org/restricted-model", "a" * 40)
+
+    assert exc_info.value.code == "DF618"
+    authenticated, anonymous = [call.args[0] for call in opener.call_args_list]
+    assert authenticated.get_header("Authorization") == "Bearer invalid-token"
+    assert not anonymous.has_header("Authorization")
+
+
+def test_hf_fetch_readme_strips_yaml_frontmatter() -> None:
+    opener = Mock(return_value=BytesIO(b"---\nlicense: apache-2.0\n---\n# Title\nBody"))
+    client = HuggingFaceHubClient(opener=opener)
+
+    assert client.fetch_readme("org/model", "a" * 40) == "# Title\nBody"
+
+
+def test_hf_fetch_readme_redacts_tokens_and_preserves_markdown() -> None:
+    token = "hf_" + "example_token_for_readme"
+    opener = Mock(return_value=BytesIO(f"# Title\nExample: `{token}`\n**Body**".encode()))
+    client = HuggingFaceHubClient(opener=opener)
+
+    assert client.fetch_readme("org/model", "a" * 40) == "# Title\nExample: `[REDACTED_TOKEN]`\n**Body**"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_hf_fetch_readme_retries_anonymously_when_token_is_rejected(status: int) -> None:
+    revision = "a" * 40
+    url = f"https://huggingface.co/org/model/resolve/{revision}/README.md"
+    opener = Mock(side_effect=[HTTPError(url, status, "Access denied", {}, None), BytesIO(b"# Title")])
+    client = HuggingFaceHubClient("invalid-token", opener=opener)
+
+    assert client.fetch_readme("org/model", revision) == "# Title"
+    authenticated, anonymous = [call.args[0] for call in opener.call_args_list]
+    assert authenticated.full_url == anonymous.full_url == url
+    assert authenticated.get_header("Authorization") == "Bearer invalid-token"
+    assert not anonymous.has_header("Authorization")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HTTPError("", 404, "Not Found", {}, None), URLError("Connection unavailable")],
+    ids=["not-found", "network-error"],
+)
+def test_hf_fetch_readme_returns_empty_when_unavailable(error: URLError) -> None:
+    opener = Mock(side_effect=error)
+    client = HuggingFaceHubClient("configured-token", opener=opener)
+
+    assert client.fetch_readme("org/model", "a" * 40) == ""
+    opener.assert_called_once()
+
+
+def test_hf_fetch_readme_reads_at_most_max_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    preview = "# Tiêu đề"
+    max_bytes = len(preview.encode())
+    response = BytesIO(f"{preview}\nBody after the byte limit".encode())
+    read = Mock(wraps=response.read)
+    monkeypatch.setattr(response, "read", read)
+    client = HuggingFaceHubClient(opener=Mock(return_value=response))
+
+    assert client.fetch_readme("org/model", "a" * 40, max_bytes=max_bytes) == preview
+    read.assert_called_once_with(max_bytes)
 
 
 def _fake_colab_client_factory(token: str) -> ColabApiClient:
@@ -310,6 +438,25 @@ def test_studio_service_colab_login_updates_mode_without_leaking_tokens(tmp_path
     assert status["execution_mode"] == "colab_api"
     assert status["client_id"] == "cid-demo"
     assert "service-secret" not in json.dumps(status)
+
+
+def test_studio_service_colab_login_uses_environment_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "login-env-ws"
+    ws.mkdir()
+    init_workspace(ws)
+    monkeypatch.setenv("DATAFORGE_SECRET_BACKEND", "file")
+    monkeypatch.setenv("DATAFORGE_GOOGLE_OAUTH_CLIENT_ID", "cid-env")
+    monkeypatch.setenv("DATAFORGE_GOOGLE_OAUTH_CLIENT_SECRET", "sec-env")
+    loopback_login = Mock()
+    monkeypatch.setattr("dataforge_workbench.studio.service.run_loopback_oauth_login", loopback_login)
+
+    StudioService(ws).colab_login(client_id="")
+
+    loopback_login.assert_called_once()
+    assert loopback_login.call_args.kwargs["client_id"] == "cid-env"
+    assert loopback_login.call_args.kwargs["client_secret"] == "sec-env"
 
 
 def test_notebook_fallback_does_not_refresh_expired_token_offline(tmp_path: Path, monkeypatch) -> None:

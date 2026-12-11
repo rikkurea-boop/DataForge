@@ -252,6 +252,10 @@ def main() -> int:
         return serve_python(
             sys.argv[2], sys.argv[3], sys.argv[4], tuple(sys.argv[5].split(","))
         )
+    if len(sys.argv) >= 2 and sys.argv[1] == "--cli":
+        from dataforge_workbench.cli import main as cli_main
+
+        return int(cli_main(sys.argv[2:]))
     if sys.argv[1:]:
         return 2
     return serve(sys.stdin.buffer, sys.stdout.buffer)

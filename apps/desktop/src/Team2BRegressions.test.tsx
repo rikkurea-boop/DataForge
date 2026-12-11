@@ -423,16 +423,21 @@ describe("Team 2B shell navigation and recovery", () => {
   it("normalizes split panes on sidebar and direct hash navigation", async () => {
     window.location.hash = "#/sources";
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: "Import" });
+    await screen.findByRole("heading", { level: 1, name: "Data" });
     fireEvent.click(screen.getByRole("button", { name: "Toggle Split View" }));
     const secondary = await screen.findByTestId("split-secondary-pane");
     const selector = within(secondary).getByRole("combobox", { name: "Toggle Split View" });
-    fireEvent.change(selector, { target: { value: "diagnostics" } });
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Diagnostics" }));
-    await waitFor(() => expect(selector).not.toHaveValue("diagnostics"));
-    fireEvent.change(selector, { target: { value: "jobs" } });
+    fireEvent.change(selector, { target: { value: "eval" } });
+    expect(selector).toHaveValue("eval");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Eval Lab" }));
+    await screen.findByRole("heading", { level: 1, name: "Eval Lab" });
+    expect(selector).toHaveValue("studio");
+    fireEvent.change(selector, { target: { value: "data" } });
+    expect(selector).toHaveValue("data");
     act(() => { window.location.hash = "#/jobs"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
-    await waitFor(() => expect(selector).not.toHaveValue("jobs"));
+    await screen.findByRole("heading", { level: 1, name: "Data" });
+    expect(selector).toHaveValue("studio");
+    expect(screen.getByTestId("import-jobs-progress")).toBeInTheDocument();
   });
 
   it("retries workspace initialization after an initial failed health check", async () => {
@@ -451,7 +456,9 @@ describe("Team 2B shell navigation and recovery", () => {
     fail = false;
     await act(async () => retry!());
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("workspace_check", undefined));
-    await screen.findByRole("button", { name: "Choose file" });
+    const progress = within(await screen.findByTestId("import-jobs-progress"));
+    expect(progress.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    expect(screen.getByTestId("import-open-dropzone")).toBeEnabled();
     expect(invokeMock.mock.calls.some(([c]) => c === "job_list_recent")).toBe(true);
   });
 
@@ -462,10 +469,13 @@ describe("Team 2B shell navigation and recovery", () => {
     invokeMock.mockImplementation((c, p) => c === "dataset_list" ? Promise.resolve(datasetPage(manifestId))
       : c === "dataset_get" ? new Promise(() => {}) : fallback(c, p));
     render(<App />);
-    await screen.findByRole("button", { name: "Choose file" });
+    await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Command Palette" }));
     const option = await screen.findByRole("option", { name: new RegExp(manifestId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
     fireEvent.click(option);
     expect(window.location.hash).toBe(`#/datasets?dataset=${encodeURIComponent(manifestId)}`);
+    const dataTabs = screen.getByRole("tablist", { name: "Data" });
+    expect(within(dataTabs).getByRole("tab", { name: "Datasets", selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("dataset_get", { manifestArtifactId: manifestId }));
   });
 });

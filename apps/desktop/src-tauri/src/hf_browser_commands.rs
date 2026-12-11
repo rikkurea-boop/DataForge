@@ -109,6 +109,7 @@ impl HfCommand {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn hf_model_tree(
+    app: tauri::AppHandle,
     preferences: Preferences<'_>,
     repo_id: String,
     revision: String,
@@ -125,14 +126,15 @@ pub(super) async fn hf_model_tree(
         ram_mb,
         unified,
     };
-    workbench_cli_request(preferences, move |workspace| command.args(workspace)).await
+    workbench_cli_request(app, preferences, move |workspace| command.args(workspace)).await
 }
 
 #[tauri::command]
 pub(super) async fn hf_downloads_list(
+    app: tauri::AppHandle,
     preferences: Preferences<'_>,
 ) -> Result<Value, DesktopDiagnostic> {
-    workbench_cli_request(preferences, move |workspace| {
+    workbench_cli_request(app, preferences, move |workspace| {
         HfCommand::Downloads.args(workspace)
     })
     .await
@@ -140,6 +142,7 @@ pub(super) async fn hf_downloads_list(
 
 #[tauri::command]
 pub(super) async fn hf_download_cancel(
+    app: tauri::AppHandle,
     preferences: Preferences<'_>,
     download_id: String,
     cleanup_partial: Option<bool>,
@@ -148,7 +151,7 @@ pub(super) async fn hf_download_cancel(
         download_id,
         cleanup_partial,
     };
-    workbench_cli_request(preferences, move |workspace| command.args(workspace)).await
+    workbench_cli_request(app, preferences, move |workspace| command.args(workspace)).await
 }
 
 #[cfg(test)]

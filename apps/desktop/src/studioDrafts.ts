@@ -6,7 +6,7 @@ import type {
   StudioTrainingObjective,
 } from "./desktopIpc";
 
-export type StudioCellTab = "all" | "runtime" | "finetune" | "steering" | "runs";
+export type StudioCellTab = "all" | "runtime" | "models" | "finetune" | "steering" | "runs";
 export type EvalCellTab = "all" | "adapters" | "surgery" | "steering" | "export" | "rubrics" | "impact";
 
 export type StudioDraft = {

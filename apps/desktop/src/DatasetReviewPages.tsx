@@ -6,8 +6,12 @@ import type {
   DatasetListResult,
   DatasetPage as DatasetPageResult,
   DatasetSummary,
+  ExportDestination,
+  ExportPreparation,
+  ExportResult,
   ReviewDetail,
   ReviewSummary,
+  SearchResponse,
 } from "./desktopIpc";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n";
@@ -76,10 +80,42 @@ function readHashParam(key: string): string {
   return new URLSearchParams(hash.slice(qIdx + 1)).get(key) ?? "";
 }
 
-export function DatasetsPage({ ready }: { ready: boolean }) {
+function exportLocationPath(parent: string, outputName: string): string | null {
+  if (!/^dataforge-dataset-[a-f0-9]{16}$/.test(outputName)) return null;
+  return `${parent.replace(/\/+$/, "")}/${outputName}`;
+}
+
+function inlineExportError(error: unknown, t: (key: TranslationKey) => string): string {
+  if (error instanceof DesktopIpcError) {
+    return error.diagnostic.code === "DF612"
+      ? t("export.folderCollision")
+      : `${t("common.error.operation")} (${error.diagnostic.code})`;
+  }
+  return t("common.error.operation");
+}
+
+export function DatasetsPage({
+  ready,
+  mode,
+  onChangeMode,
+  initialSearchQuery = "",
+  initialExportOpen = false,
+}: {
+  ready: boolean;
+  mode?: "datasets" | "review";
+  onChangeMode?: (mode: "datasets" | "review") => void;
+  initialSearchQuery?: string;
+  initialExportOpen?: boolean;
+}) {
   const { t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
+  const [internalMode, setInternalMode] = useState<"datasets" | "review">(mode ?? "datasets");
+  const activeMode = mode ?? internalMode;
+  const switchMode = (nextMode: "datasets" | "review") => {
+    if (onChangeMode) onChangeMode(nextMode);
+    else setInternalMode(nextMode);
+  };
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [listCursor, setListCursor] = useState("");
   const [listHistory, setListHistory] = useState<string[]>([]);
@@ -109,6 +145,146 @@ export function DatasetsPage({ ready }: { ready: boolean }) {
   const [savingName, setSavingName] = useState(false);
   const detailRequest = useRef<{ id: string; promise: Promise<DatasetDetail> } | null>(null);
   const [detailRevision, setDetailRevision] = useState(0);
+
+  // Integrated Full-Text Corpus Search state
+  const [corpusQuery, setCorpusQuery] = useState(initialSearchQuery);
+  const [corpusSubmitted, setCorpusSubmitted] = useState("");
+  const [corpusResult, setCorpusResult] = useState<SearchResponse | null>(null);
+  const [corpusSearching, setCorpusSearching] = useState(false);
+  const [corpusError, setCorpusError] = useState<string | null>(null);
+  const corpusSequence = useRef(0);
+
+  // Integrated Export Drawer state
+  const [exportOpen, setExportOpen] = useState(initialExportOpen);
+  const [exportPrepared, setExportPrepared] = useState<ExportPreparation | null>(null);
+  const [exportDestination, setExportDestination] = useState<(ExportDestination & { displayName: string; displayPath: string }) | null>(null);
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportInFlight = useRef(false);
+
+  useEffect(() => {
+    if (initialSearchQuery) setCorpusQuery(initialSearchQuery);
+  }, [initialSearchQuery]);
+
+  useEffect(() => {
+    if (initialExportOpen) setExportOpen(true);
+  }, [initialExportOpen]);
+
+  useEffect(() => {
+    setCorpusResult(null);
+    setCorpusSubmitted("");
+    setCorpusError(null);
+    setExportPrepared(null);
+    setExportResult(null);
+    setExportError(null);
+  }, [selected]);
+
+  useEffect(() => {
+    if (!ready || (!initialSearchQuery.trim() && !initialExportOpen) || selected || requestedDatasetId || datasets.length === 0) return;
+    const first = datasets.find((item) => item.verificationState === "VALID") ?? datasets[0];
+    if (first) {
+      setSelected(first.manifestArtifactId);
+      setCursor("");
+    }
+  }, [ready, initialSearchQuery, initialExportOpen, selected, requestedDatasetId, datasets]);
+
+  useEffect(() => {
+    let active = true;
+    if (!ready || !exportOpen || !detail || detail.verificationState !== "VALID") {
+      setExportPrepared(null);
+      return;
+    }
+    setExportError(null);
+    void desktopIpc.prepareExport(detail.manifestArtifactId, detail.manifestContentHash)
+      .then((value) => {
+        if (active && selectedRef.current === detail.manifestArtifactId) {
+          setExportPrepared(value);
+        }
+      })
+      .catch((reason) => {
+        if (active && selectedRef.current === detail.manifestArtifactId) {
+          setExportError(inlineExportError(reason, tRef.current));
+          setExportPrepared(null);
+        }
+      });
+    return () => { active = false; };
+  }, [ready, exportOpen, detail]);
+
+  const runCorpusSearch = useCallback(async (nextCursor = "", overrideQuery?: string) => {
+    const q = (overrideQuery ?? corpusQuery).trim();
+    if (!ready || !detail || detail.verificationState !== "VALID") return;
+    if (!q) {
+      setCorpusResult(null);
+      setCorpusSubmitted("");
+      setCorpusError(null);
+      return;
+    }
+    const reqId = ++corpusSequence.current;
+    const manifestId = detail.manifestArtifactId;
+    setCorpusSearching(true);
+    setCorpusError(null);
+    try {
+      const res = await desktopIpc.searchCorpus(detail.manifestArtifactId, detail.manifestContentHash, q, nextCursor);
+      if (reqId !== corpusSequence.current || selectedRef.current !== manifestId) return;
+      setCorpusResult(res);
+      setCorpusSubmitted(q);
+    } catch (reason) {
+      if (reqId === corpusSequence.current && selectedRef.current === manifestId) {
+        setCorpusError(safeError(reason, tRef.current));
+        setCorpusResult(null);
+      }
+    } finally {
+      if (reqId === corpusSequence.current) setCorpusSearching(false);
+    }
+  }, [ready, detail, corpusQuery]);
+
+  useEffect(() => {
+    if (!initialSearchQuery.trim() || !detail || detail.verificationState !== "VALID") return;
+    void runCorpusSearch("", initialSearchQuery);
+  }, [detail, initialSearchQuery, runCorpusSearch]);
+
+  const chooseInlineExportDestination = async () => {
+    setExportError(null);
+    try {
+      const selection = await desktopIpc.selectExportDestination();
+      setExportDestination(selection.selected && selection.displayName && selection.displayPath
+        ? { ...selection, displayName: selection.displayName, displayPath: selection.displayPath }
+        : null);
+      setExportResult(null);
+      if (selection.selected && (!selection.displayName || !selection.displayPath)) {
+        setExportError(t("export.destinationUnavailable"));
+      }
+    } catch (reason) {
+      setExportDestination(null);
+      setExportResult(null);
+      setExportError(inlineExportError(reason, t));
+    }
+  };
+
+  const runInlineExport = async () => {
+    if (exportInFlight.current || !detail || !exportPrepared || exportPrepared.verificationState !== "VALID" || !exportDestination) return;
+    const manifestId = detail.manifestArtifactId;
+    exportInFlight.current = true;
+    setExportBusy(true);
+    setExportError(null);
+    setExportResult(null);
+    try {
+      const result = await desktopIpc.runExport(detail.manifestArtifactId, detail.manifestContentHash);
+      if (selectedRef.current !== manifestId) return;
+      setExportResult(result);
+      pushToast({ kind: "success", title: t("toast.exportComplete"), detail: result.outputName });
+      appendOutput({ level: "success", source: "export", message: result.outputName });
+    } catch (reason) {
+      setExportError(inlineExportError(reason, t));
+      if (reason instanceof DesktopIpcError && reason.diagnostic.code === "DF612") {
+        setExportDestination(null);
+      }
+    } finally {
+      exportInFlight.current = false;
+      setExportBusy(false);
+    }
+  };
 
   const refresh = useCallback(async () => {
     if (!ready) return;
@@ -245,18 +421,39 @@ export function DatasetsPage({ ready }: { ready: boolean }) {
   };
 
   if (!ready) return <Empty message={t("datasets.chooseWorkspace")} actionLabel={t("workbench.chooseWorkspace")} onAction={requestWorkspacePick} />;
+  if (activeMode === "review") {
+    return (
+      <div className="data-page">
+        <div className="datasets-mode-bar">
+          <div className="datasets-mode-pills" role="tablist" aria-label={t("data.tabDatasets")}>
+            <button type="button" role="tab" aria-selected={false} className="datasets-mode-pill" onClick={() => switchMode("datasets")}>{t("data.modeDatasets")}</button>
+            <button type="button" role="tab" aria-selected={true} className="datasets-mode-pill is-active" onClick={() => switchMode("review")}>{t("data.modeReview")}</button>
+          </div>
+        </div>
+        <ReviewPage ready={ready} />
+      </div>
+    );
+  }
+  const exportReady = Boolean(detail && detail.verificationState === "VALID" && exportPrepared?.verificationState === "VALID");
+  const exportFiles = detail?.splitCounts
+    ? [...["train", "validation", "test"].filter((name) => Object.hasOwn(detail.splitCounts ?? {}, name)).map((name) => `${name}.jsonl`), "manifest.json"]
+    : [];
+  const exportSavedPath = exportDestination && exportResult ? exportLocationPath(exportDestination.displayPath, exportResult.outputName) : null;
   return (
-    <section className="data-page" aria-label={t("datasets.aria")} aria-busy={loading || nameSearching}>
+    <section className="data-page" aria-label={t("datasets.aria")} aria-busy={loading || nameSearching || corpusSearching}>
       <p className="visually-hidden" role="status" aria-live="polite">{loading || nameSearching ? t("datasets.loading") : ""}</p>
       <div className="data-toolbar">
-        <p>{t("datasets.onlyVerified")}</p>
+        <div className="datasets-mode-pills" role="tablist" aria-label={t("data.tabDatasets")}>
+          <button type="button" role="tab" aria-selected={true} className="datasets-mode-pill is-active" onClick={() => switchMode("datasets")}>{t("data.modeDatasets")}</button>
+          <button type="button" role="tab" aria-selected={false} className="datasets-mode-pill" onClick={() => switchMode("review")}>{t("data.modeReview")}</button>
+        </div>
         <button className="secondary-action" onClick={() => void refresh()} disabled={loading}>{t("datasets.refresh")}</button>
       </div>
       {errorState && <p className="data-error" role="alert">{safeError(errorState.reason, t)}</p>}
-      <label htmlFor="dataset-name-search">{t("datasets.searchNames")}</label>
-      <input id="dataset-name-search" value={nameQuery} maxLength={120} onChange={(event) => setNameQuery(event.target.value)} />
       <div className="data-layout">
         <div className="data-list" aria-label={t("datasets.aria")}>
+          <label className="visually-hidden" htmlFor="dataset-name-search">{t("datasets.searchNames")}</label>
+          <input id="dataset-name-search" className="dataset-list-search-input" placeholder={t("datasets.searchNames")} value={nameQuery} maxLength={120} onChange={(event) => setNameQuery(event.target.value)} />
           {!nameQuery.trim() && datasets.length === 0 ? <Empty message={t("datasets.noManifest")} /> : nameQuery.trim() && !nameSearching && nameMatches && visibleDatasets.length === 0 ? <Empty message={t("datasets.noNameMatch")} /> : visibleDatasets.map((item) => (
             <button key={item.manifestArtifactId} className={`data-list-item${selected === item.manifestArtifactId ? " selected" : ""}`} onClick={() => { setSelected(item.manifestArtifactId); setCursor(""); }}>
               <strong title={item.displayName ?? undefined}>{item.displayName ?? t("datasets.dataset")}</strong>
@@ -291,19 +488,93 @@ export function DatasetsPage({ ready }: { ready: boolean }) {
         </div>
         <div className="data-detail">
           {!detail || !page ? <Empty message={t("datasets.selectForDetails")} /> : <>
-          <div className="data-detail-heading"><div><span className="eyebrow">{t("datasets.verifiedSilver")}</span><h2>{selectedName}</h2><p>{t("datasets.recordCount", { count: detail.counts?.accepted ?? 0 })}</p>{renameManifestId !== detail.manifestArtifactId ? <div className="dataset-heading-actions"><button type="button" className="secondary-action" onClick={() => { setDraftName(selectedName); setRenameManifestId(detail.manifestArtifactId); }}>{t("datasets.rename")}</button><a className="primary-action" href={`#/studio?dataset=${encodeURIComponent(detail.manifestArtifactId)}`}>{t("datasets.finetuneThis")}</a></div> : <form onSubmit={(event) => void saveName(event)}><label htmlFor="dataset-rename">{t("datasets.renameLabel")}</label><input id="dataset-rename" value={draftName} maxLength={120} onChange={(event) => setDraftName(event.target.value)} autoFocus /><button type="submit" className="primary-action" disabled={savingName}>{savingName ? t("datasets.savingName") : t("datasets.saveName")}</button><button type="button" className="secondary-action" disabled={savingName} onClick={() => setRenameManifestId(null)}>{t("datasets.cancelRename")}</button></form>}</div><details className="provenance-panel"><summary>{t("datasets.technicalDetails")}</summary><dl><dt>{t("datasets.datasetId")}</dt><dd><code>{detail.datasetId ?? t("datasets.notAvailable")}</code></dd><dt>{t("datasets.manifestId")}</dt><dd><code>{detail.manifestArtifactId}</code></dd><dt>{t("datasets.schema")}</dt><dd><code>{detail.manifestSchema}</code></dd><dt>{t("datasets.contentHash")}</dt><dd><code>{detail.manifestContentHash}</code></dd></dl></details></div>
-            <div className="split-tabs" role="group" aria-label={t("datasets.split")}>
-              {(["train", "validation", "test"] as const).map((name) => <button key={name} className={split === name ? "selected" : ""} onClick={() => { setSplit(name); setCursor(""); }}>{t(splitKeys[name])} <span>{detail.splitCounts?.[name] ?? 0}</span></button>)}
+          <div className="data-detail-heading"><div><span className="eyebrow">{t("datasets.verifiedSilver")}</span><h2>{selectedName}</h2><p>{t("datasets.recordCount", { count: detail.counts?.accepted ?? 0 })}</p>{renameManifestId !== detail.manifestArtifactId ? <div className="dataset-heading-actions"><button type="button" className="secondary-action" onClick={() => { setDraftName(selectedName); setRenameManifestId(detail.manifestArtifactId); }}>{t("datasets.rename")}</button><button type="button" className={`secondary-action${exportOpen ? " is-active" : ""}`} data-testid="dataset-inline-export-toggle" aria-expanded={exportOpen} onClick={() => setExportOpen((prev) => !prev)}>{t("datasets.exportButton")}</button><a className="primary-action" href={`#/studio?dataset=${encodeURIComponent(detail.manifestArtifactId)}`}>{t("datasets.finetuneThis")}</a></div> : <form onSubmit={(event) => void saveName(event)}><label htmlFor="dataset-rename">{t("datasets.renameLabel")}</label><input id="dataset-rename" value={draftName} maxLength={120} onChange={(event) => setDraftName(event.target.value)} autoFocus /><button type="submit" className="primary-action" disabled={savingName}>{savingName ? t("datasets.savingName") : t("datasets.saveName")}</button><button type="button" className="secondary-action" disabled={savingName} onClick={() => setRenameManifestId(null)}>{t("datasets.cancelRename")}</button></form>}</div><details className="provenance-panel"><summary>{t("datasets.technicalDetails")}</summary><dl><dt>{t("datasets.datasetId")}</dt><dd><code>{detail.datasetId ?? t("datasets.notAvailable")}</code></dd><dt>{t("datasets.manifestId")}</dt><dd><code>{detail.manifestArtifactId}</code></dd><dt>{t("datasets.schema")}</dt><dd><code>{detail.manifestSchema}</code></dd><dt>{t("datasets.contentHash")}</dt><dd><code>{detail.manifestContentHash}</code></dd></dl></details></div>
+            {exportOpen && (
+              <div className="dataset-inline-export-drawer" data-testid="dataset-inline-export-drawer">
+                <div className="dataset-inline-export-row">
+                  <button type="button" className="secondary-action" onClick={() => void chooseInlineExportDestination()} disabled={exportBusy || !exportReady}>
+                    {t("export.chooseDestination")}
+                  </button>
+                  <button type="button" className="primary-action" onClick={() => void runInlineExport()} disabled={exportBusy || !exportReady || !exportDestination}>
+                    {exportBusy ? t("export.exporting") : t("export.exportDataset")}
+                  </button>
+                  {exportFiles.length > 0 && <span className="muted-copy">{exportFiles.join(", ")}</span>}
+                </div>
+                {exportDestination && <p className="export-path"><strong>{t("export.saveTo")}</strong> <code title={exportDestination.displayPath}>{exportDestination.displayPath}</code></p>}
+                {exportError && <p className="data-error" role="alert">{exportError}</p>}
+                {exportResult && (
+                  <div className="d5-panel d5-success" role="status">
+                    <strong>{t("export.complete")}</strong>
+                    {exportSavedPath && <code data-testid="export-success-path">{exportSavedPath}</code>}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="dataset-records-bar">
+              <div className="split-tabs" role="group" aria-label={t("datasets.split")}>
+                {(["train", "validation", "test"] as const).map((name) => <button key={name} className={split === name && !corpusResult ? "selected" : ""} onClick={() => { setCorpusResult(null); setCorpusSubmitted(""); setSplit(name); setCursor(""); }}>{t(splitKeys[name])} <span>{detail.splitCounts?.[name] ?? 0}</span></button>)}
+              </div>
+              <form className="dataset-inline-search-bar" onSubmit={(event) => { event.preventDefault(); void runCorpusSearch(""); }}>
+                <input
+                  data-testid="dataset-corpus-search-input"
+                  type="search"
+                  maxLength={512}
+                  value={corpusQuery}
+                  placeholder={t("datasets.searchContentPlaceholder")}
+                  aria-label={t("search.wordsToFind")}
+                  onChange={(event) => {
+                    const nextVal = event.currentTarget.value;
+                    setCorpusQuery(nextVal);
+                    if (!nextVal.trim()) {
+                      setCorpusResult(null);
+                      setCorpusSubmitted("");
+                      setCorpusError(null);
+                    }
+                  }}
+                />
+                <button type="submit" className="secondary-action" disabled={corpusSearching || !corpusQuery.trim() || detail.verificationState !== "VALID"}>
+                  {corpusSearching ? t("search.searching") : t("search.search")}
+                </button>
+                {corpusResult && (
+                  <button type="button" className="secondary-action" onClick={() => { setCorpusQuery(""); setCorpusResult(null); setCorpusSubmitted(""); setCorpusError(null); }}>
+                    {t("datasets.clearSearch")}
+                  </button>
+                )}
+              </form>
             </div>
-            <div className="record-table-scroll" role="region" aria-label={t("datasets.records", { name: splitName })} tabIndex={0}>
-              <table className="record-table" aria-label={t("datasets.records", { name: splitName })}>
-                <thead><tr><th scope="col">{t("datasets.sourceText")}</th><th scope="col">{t("datasets.output")}</th><th scope="col">{t("datasets.qualityStatus")}</th></tr></thead>
-                <tbody>{page.rows.map((row) => <tr key={row.recordId}>
-                  <td title={row.inputPreview ?? ""}>{row.inputPreview || "—"}</td><td title={row.outputPreview ?? ""}>{row.outputPreview || "—"}</td><td><span>{qaStatusLabel(row.qaStatus, t)}</span><details className="row-source-details"><summary>{t("datasets.sourceReference")}</summary><code>{row.sourceRecordId ?? row.sourceGroupId ?? "source"}</code></details></td>
-                </tr>)}{page.rows.length === 0 && <tr><td colSpan={3}>{t("datasets.noRecordInSplit", { name: splitName })}</td></tr>}</tbody>
-              </table>
-            </div>
-            <div className="page-controls"><span>{page.totalCount === 0 ? 0 : page.startOrdinal + 1}–{page.startOrdinal + page.rows.length} / {page.totalCount}</span><button className="secondary-action" disabled={!page.previousCursor || loading} onClick={() => setCursor(page.previousCursor)}>{t("datasets.previous")}</button><button className="secondary-action" disabled={!page.nextCursor || loading} onClick={() => setCursor(page.nextCursor)}>{t("datasets.next")}</button></div>
+            {corpusError && <p className="data-error" role="alert">{corpusError}</p>}
+            {corpusResult ? (
+              <div className="dataset-corpus-results" data-testid="dataset-corpus-results" aria-live="polite">
+                <p className="muted-copy">{t("search.query", { query: corpusSubmitted, count: corpusResult.results.length })}</p>
+                {corpusResult.results.length === 0 ? <Empty message={t("search.noResults")} /> : corpusResult.results.map((row) => (
+                  <article className="d5-result" key={row.recordId}>
+                    <p>{row.snippet}</p>
+                    <details><summary>{t("search.recordProvenance")}</summary><dl>
+                      <dt>{t("datasets.recordId")}</dt><dd><code>{row.recordId}</code></dd>
+                    </dl></details>
+                  </article>
+                ))}
+                {!corpusResult.page.end && corpusResult.page.nextCursor && (
+                  <div className="page-controls">
+                    <button type="button" className="secondary-action" disabled={corpusSearching} onClick={() => void runCorpusSearch(corpusResult.page.nextCursor, corpusSubmitted)}>
+                      {t("datasets.next")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="record-table-scroll" role="region" aria-label={t("datasets.records", { name: splitName })} tabIndex={0}>
+                  <table className="record-table" aria-label={t("datasets.records", { name: splitName })}>
+                    <thead><tr><th scope="col">{t("datasets.sourceText")}</th><th scope="col">{t("datasets.output")}</th><th scope="col">{t("datasets.qualityStatus")}</th></tr></thead>
+                    <tbody>{page.rows.map((row) => <tr key={row.recordId}>
+                      <td title={row.inputPreview ?? ""}>{row.inputPreview || "—"}</td><td title={row.outputPreview ?? ""}>{row.outputPreview || "—"}</td><td><span>{qaStatusLabel(row.qaStatus, t)}</span><details className="row-source-details"><summary>{t("datasets.sourceReference")}</summary><code>{row.sourceRecordId ?? row.sourceGroupId ?? "source"}</code></details></td>
+                    </tr>)}{page.rows.length === 0 && <tr><td colSpan={3}>{t("datasets.noRecordInSplit", { name: splitName })}</td></tr>}</tbody>
+                  </table>
+                </div>
+                <div className="page-controls"><span>{page.totalCount === 0 ? 0 : page.startOrdinal + 1}–{page.startOrdinal + page.rows.length} / {page.totalCount}</span><button className="secondary-action" disabled={!page.previousCursor || loading} onClick={() => setCursor(page.previousCursor)}>{t("datasets.previous")}</button><button className="secondary-action" disabled={!page.nextCursor || loading} onClick={() => setCursor(page.nextCursor)}>{t("datasets.next")}</button></div>
+              </>
+            )}
             <details className="provenance-panel"><summary>{t("datasets.provenance")}</summary>{detail.provenance.map((item) => <div key={`${item.role}:${item.artifactId}`}><span>{item.role}</span><code>{item.artifactId}</code></div>)}</details>
           </>}
         </div>

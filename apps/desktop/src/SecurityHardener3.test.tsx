@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
+import App, { HfTokenSettingsCard } from "./App";
 import { ConfirmActionButton } from "./ConfirmActionButton";
 import { CLI_REDACTED, redactSensitiveText } from "./cliRedaction";
 import { ColabScratchpadPanel, RunLiveTelemetryPanel } from "./ColabLiveView";
 import { DiagnosticsPage } from "./D5Pages";
 import { sanitizeErrorText } from "./ErrorBoundary";
-import { HuggingFaceHubPushPanel, HuggingFaceHubSearchPullPanel } from "./HuggingFaceHubPanel";
+import { HuggingFaceHubPushPanel } from "./HuggingFaceHubPanel";
 import { ModelStudioPage, EvalLabPage } from "./StudioPages";
 import { desktopIpc, type PluginView, type StudioColabExecCellResult, type StudioRun } from "./desktopIpc";
 import { clearStudioDrafts } from "./studioDrafts";
@@ -84,7 +84,7 @@ describe("secret recording boundaries", () => {
   it("clears a submitted HF token before completion, including a failed save", async () => {
     const auth = deferred(); const original = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((command: string) => command === "studio_hf_auth" ? auth.promise : original(command));
-    render(<HuggingFaceHubSearchPullPanel ready onSelectBaseModel={vi.fn()} />);
+    render(<HfTokenSettingsCard ready />);
     const input = screen.getByLabelText("Hugging Face Token (Keychain only)");
     fireEvent.change(input, { target: { value: "hf-private-sentinel" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Token" }));
@@ -168,7 +168,7 @@ describe("destructive action target binding", () => {
       pairs: [{ pair_id: "pair-a", trait: "concise", prompt: "hello", positive_response: "yes", negative_response: "no" }], traits: [], total: 1,
     }) : original(command));
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[3] Steering" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Steering" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     expect(invokeMock.mock.calls.some(([c]) => c === "studio_pairs_delete")).toBe(false);
     expect(screen.getByRole("alertdialog")).toHaveTextContent("pair-a"); fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -185,16 +185,18 @@ describe("destructive action target binding", () => {
     } : { execution_mode: "ssh_remote", ssh: { configured: true, host_id: "default", target: "root@example.org", has_key: true, host_key_policy: "strict" } }) };
     invokeMock.mockImplementation((command: string) => command === "studio_overview" ? Promise.resolve({ ...ov, colab }) : original(command));
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    if (kind === "runtime") fireEvent.click(await screen.findByRole("button", { name: "Colab settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    const settings = kind === "runtime" ? "Edit Colab runtime" : "Configure SSH GPU";
+    fireEvent.click(await screen.findByRole("button", { name: settings }));
+    const setup = within(screen.getByTestId(kind === "runtime" ? "colab-setup-surface" : "ssh-remote-panel"));
     const label = kind === "runtime" ? "Disconnect Runtime" : "Delete Key";
     const command = kind === "runtime" ? "studio_colab_disconnect" : "secrets_delete";
-    fireEvent.click(await screen.findByRole("button", { name: label }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent(kind === "runtime" ? "gpu_t4" : "default");
+    fireEvent.click(setup.getByRole("button", { name: label }));
+    expect(setup.getByRole("alertdialog")).toHaveTextContent(kind === "runtime" ? "gpu_t4" : "default");
     expect(invokeMock.mock.calls.some(([c]) => c === command)).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(setup.getByRole("button", { name: "Cancel" }));
     expect(invokeMock.mock.calls.some(([c]) => c === command)).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: label })); fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(setup.getByRole("button", { name: label })); fireEvent.click(setup.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith(command, kind === "runtime" ? { suppressErrors: false } : { slot: "ssh_key:default" }));
   });
   it("requires fresh checkpoint surgery consent after a source change", async () => {

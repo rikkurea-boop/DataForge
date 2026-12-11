@@ -32,7 +32,7 @@ _DEPENDENCY = re.compile(r"^[A-Za-z0-9_.-]+==[A-Za-z0-9][A-Za-z0-9.+!-]*$")
 _CONSTRAINT = re.compile(r"^(>=|>|<=|<|==)(\d+\.\d+\.\d+)$")
 
 
-def load_manifest(path: str | Path, *, dataforge_version: str = "0.7.0") -> PluginManifest:
+def load_manifest(path: str | Path, *, dataforge_version: str = "0.7.1") -> PluginManifest:
     try:
         with open_artifact_file(Path(path)) as stream:
             raw = stream.read(1024 * 1024 + 1)

@@ -950,6 +950,7 @@ export type StudioHfSearchItem = {
   total_gguf_bytes?: number;
   model_family_hint?: "text_llm" | "vlm" | "whisper_asr";
   parameter_count_hint?: string;
+  avatar_data_url?: string;
 };
 
 export type StudioHfSearchResult = {
@@ -1001,6 +1002,7 @@ export type StudioHfTreeResult = {
   repo_id: string;
   revision: string;
   kind: "model" | "dataset";
+  readme_markdown?: string;
   gguf_variants: StudioHfGgufVariant[];
   safetensors_bundle: {
     files: StudioHfCatalogFile[];

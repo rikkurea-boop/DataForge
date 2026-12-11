@@ -839,6 +839,13 @@ class StudioService:
                 except StudioError:
                     pass
         if not resolved_id:
+            env_id = os.environ.get("DATAFORGE_GOOGLE_OAUTH_CLIENT_ID", "").strip()
+            env_secret = os.environ.get("DATAFORGE_GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+            if env_id:
+                resolved_id = env_id
+                if not resolved_secret and env_secret:
+                    resolved_secret = env_secret
+        if not resolved_id:
             raise StudioError(
                 "DF618",
                 "Provide --client-id-file (Google Desktop OAuth JSON) or --client-id",

@@ -118,6 +118,18 @@ def _hf_command(args: argparse.Namespace, json_output: bool) -> int:
                 args.repo_id.strip(), args.revision.strip(), entries, kind=args.kind,
                 vram_bytes=vram_bytes, ram_bytes=ram_bytes, unified_memory=args.unified,
             )
+            has_readme = any(
+                isinstance(entry, Mapping)
+                and str(entry.get("path") or entry.get("rfilename") or "").strip().lower() == "readme.md"
+                for entry in entries
+            )
+            readme_markdown = ""
+            if has_readme:
+                try:
+                    readme_markdown = client.fetch_readme(args.repo_id, args.revision, kind=args.kind)
+                except Exception:
+                    readme_markdown = ""
+            result["readme_markdown"] = readme_markdown
         else:
             result = {
                 "downloads": list_downloads(hf_dir),

@@ -6,7 +6,7 @@ For full details on what has already shipped, see [`CHANGELOG.md`](../CHANGELOG.
 
 ---
 
-## Shipped Baseline — `v0.7.0` (Current Latest)
+## Shipped Baseline — `v0.7.1` (UI & Sidecar Polish)
 
 - **Five-Pillar Studio Workbench:** `Ingest -> Workbench -> Model Studio -> Eval Lab -> App Shell` backed by SQLite dataset lineage, content-addressed artifacts, and dual-language Desktop UI (`EN` / `VI`) with a **2-tier Quick/Pro training interface**.
 - **Pro Training Engine, Preset Codec & Pre-Flight VRAM Estimator:** 18-field `ProTrainingConfig`, inert versioned JSON presets (`dataforge.training_preset.v1`), read-only `studio.estimate_vram`, and unified deterministic plan digests across CausalLM (`SFT` / `DPO` / `ORPO`), Seq2Seq, **Apple Silicon MLX** (`mlx-lm>=0.32.0` + pre-quantized checkpoint guards), **SSH remote GPUs** (Linux & Windows OpenSSH), and **BYO Google Colab**.
@@ -16,6 +16,7 @@ For full details on what has already shipped, see [`CHANGELOG.md`](../CHANGELOG.
 - **Zero-Bloat Stdlib Sidecar, 91-RPC Live IPC & Native MCP Server:** Pure Python stdlib core & modular desktop sidecar ([`service_training.py`](../src/dataforge_workbench/studio/service_training.py), [`service_multimodal.py`](../src/dataforge_workbench/studio/service_multimodal.py)), OS Keychain secret storage (`com.dataforge.desktop`), macOS Seatbelt / Linux Landlock subprocess sandboxing, **91-RPC Live IPC** (`dataforge.desktop.v1`, 92 Python methods incl. `shutdown`), `dforge --wait` polling across text/VLM/Whisper runs, native **`dforge mcp` stdio MCP server** (`15` compact `snake_case` tools, [`docs/mcp.md`](mcp.md)), security & contract regression tests, and native 3-OS installers (macOS `arm64`, Windows `x64`, Linux `x64`).
 - **`v0.6.1` Hardening & Packaging (`dataforge-workbench`):** Canonical `contracts/` registry with stdlib drift verification, commit-state idempotency ledger & bounded control-lane scheduler, 2PC multimodal bundle commit journal & crash-recovery reconciler, fail-closed SHA-256 checkpoint resume & training acceptance gate, Windows Win32 sharing-retry & owner-SID/`TokenOwner` ephemeral SSH ACL hardening, `strict_unicode_v1`/`vi_asr_v1` speech normalization with rubric provenance, and `dataforge-workbench` / `dataforge_workbench` PyPI packaging.
 - **`v0.7.0` *Forge Impact* MVP, Model CI & HF Model Browser:** External HF/PEFT LoRA artifact import with SHA-256 verification, pure-stdlib O(1)-RAM `.safetensors` X-Ray & diff, `lm-evaluation-harness` integration with artifact-digest binding and report-only ingestion, exact McNemar + paired bootstrap statistics with fail-closed gates (`STALE`, `NOT_COMPARABLE`, `INCONCLUSIVE`, `CONTAMINATION_UNKNOWN`), LoRA scale sweep, redacted offline HTML/JSON impact reports, `dforge impact` CI CLI + Desktop panel, 3 offline case studies, LM Studio–style HF GGUF quantization discovery & Range-resumable download manager, plus Overview-only launch and code-split Desktop UI.
+- **`v0.7.1` UI & Sidecar Polish.** Five-route sidebar with Settings, unified Data Hub, redesigned Fine-Tune cards and compute selector, live Hugging Face Hub search with safe README rendering, and the `dataforge-sidecar --cli` dispatch fix for `DF624`.
 
 ---
 

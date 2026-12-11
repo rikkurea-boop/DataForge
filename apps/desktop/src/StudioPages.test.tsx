@@ -113,23 +113,89 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     cleanup();
   });
 
-  it("renders ModelStudioPage controls and Colab status", async () => {
-    render(
+  it("returns from Model Hub to Fine-Tune with the resource strip hidden while Colab is disconnected", async () => {
+    const { container } = render(
       <LanguageProvider>
         <ModelStudioPage ready={true} />
       </LanguageProvider>,
     );
-    expect(screen.getByRole("tab", { name: "[2] Fine-Tune" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByText("Google Colab GPU Bridge")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "COLAB" }));
-    expect(screen.getByRole("tab", { name: "[1] Runtime" })).toHaveAttribute("aria-selected", "true");
+    await screen.findByRole("option", { name: "Demo DS (4)" });
+    const fineTune = screen.getByRole("tab", { name: "Fine-Tune" });
+    expect(fineTune).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    const studioStack = container.querySelector(".studio-stack");
+    expect(studioStack).not.toHaveClass("is-model-hub");
+    fireEvent.click(screen.getByRole("button", { name: "Browse HF Hub" }));
+    expect(screen.getByRole("tab", { name: "Model Hub" })).toHaveAttribute("aria-selected", "true");
+    expect(studioStack).toHaveClass("is-model-hub");
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
     await screen.findByTestId("hf-hub-search-pull");
-    expect(await screen.findByText("Google Colab GPU Bridge")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save Colab configuration" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    expect(screen.getByRole("button", { name: "Save Colab configuration" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "[2] Fine-Tune" }));
+    const runtimeButton = screen.getByRole("button", { name: "COLAB" });
+    expect(runtimeButton).toBeVisible();
+    fireEvent.click(runtimeButton);
+    expect(fineTune).toHaveAttribute("aria-selected", "true");
+    expect(studioStack).not.toHaveClass("is-model-hub");
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    expect(screen.getByTestId("colab-setup-surface")).toBeVisible();
     expect(screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" })).toBeInTheDocument();
+  });
+
+  it("syncs the three Fine-Tune compute tabs and Execution mode and opens runtime settings inline", async () => {
+    render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+    await screen.findByRole("option", { name: "Demo DS (4)" });
+
+    const tabs = within(screen.getByRole("tablist", { name: "Compute runtime target" }));
+    expect(tabs.getAllByRole("tab")).toHaveLength(3);
+    const colab = tabs.getByRole("tab", { name: "Colab" });
+    const ssh = tabs.getByRole("tab", { name: "SSH GPU" });
+    const local = tabs.getByRole("tab", { name: "Fine-Tune Local" });
+    const mode = screen.getByRole("combobox", { name: "Execution mode" });
+    expect(colab).toHaveAttribute("aria-selected", "true");
+    expect(mode).toHaveValue("notebook_fallback");
+    expect(screen.getByTestId("colab-connect-btn")).toBeVisible();
+
+    fireEvent.click(ssh);
+    expect(ssh).toHaveAttribute("aria-selected", "true");
+    expect(mode).toHaveValue("ssh_remote");
+    fireEvent.click(screen.getByRole("button", { name: "Configure SSH GPU" }));
+    expect(screen.getByTestId("ssh-remote-panel")).toBeVisible();
+
+    fireEvent.click(local);
+    expect(local).toHaveAttribute("aria-selected", "true");
+    expect(mode).toHaveValue("local");
+    expect(screen.queryByTestId("ssh-remote-panel")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use Apple MLX" }));
+    fireEvent.click(local);
+    expect(mode).toHaveValue("local_mlx");
+    fireEvent.change(mode, { target: { value: "colab_api" } });
+    expect(colab).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(colab, { key: "ArrowLeft" });
+    expect(ssh).toHaveFocus();
+    expect(ssh).toHaveAttribute("aria-selected", "true");
+    expect(mode).toHaveValue("ssh_remote");
+    fireEvent.click(colab);
+    expect(mode).toHaveValue("notebook_fallback");
+
+    fireEvent.change(mode, { target: { value: "local" } });
+    expect(screen.getByRole("tab", { name: "Fine-Tune Local" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("toggles the Pro drawer from the Advanced controls row", async () => {
+    const { container } = render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+    await screen.findByRole("option", { name: "Demo DS (4)" });
+    const toggle = screen.getByRole("button", { name: "Advanced (Pro)" });
+    expect(toggle.closest(".ft-pro-row")).toBeVisible();
+    expect(toggle).toHaveClass("ft-pro-toggle-btn");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".ft-pro-drawer")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveClass("is-open");
+    expect(container.querySelector(".ft-pro-drawer")).toContainElement(screen.getByLabelText("Quantization mode"));
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".ft-pro-drawer")).not.toBeInTheDocument();
   });
 
   it("opens the Rubrics tab and preserves rules and samples when switching tabs", async () => {
@@ -256,7 +322,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       return defaultInvoke(command);
     });
     render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
-    await screen.findByText("Step 1 required: no dataset ready yet");
+    await screen.findByText("No dataset ready yet");
     const launch = screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" });
     const cellRun = screen.getByRole("button", { name: "Run cell: Unsloth LoRA Fine-Tune" });
     expect(launch).toBeDisabled();
@@ -303,9 +369,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     fireEvent.click(screen.getByText(/^Advanced training options/));
     const checkpoint = screen.getByRole("textbox", { name: "Resume from checkpoint" });
     fireEvent.change(checkpoint, { target: { value: "checkpoints/step-20" } });
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Execution mode" }), { target: { value: "local_mlx" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune Local" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Apple MLX" }));
 
     const launch = screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" });
     expect(launch).toBeDisabled();
@@ -331,15 +396,14 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       if (command === "studio_overview") {
         const overview = await original(command);
         return { ...overview, colab: {
-          ...overview.colab, execution_mode: "colab_api", colab_gpu_fallback_order: workspaceOrder,
+          ...overview.colab, connected: true, execution_mode: "colab_api", colab_gpu_fallback_order: workspaceOrder,
         } };
       }
       return original(command);
     });
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Demo DS (4)" });
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
+    fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
     const order = screen.getByRole("combobox", { name: "Colab GPU fallback order" });
     expect(order).toHaveValue("");
     expect(screen.getByText("Saved workspace order: G4 → T4")).toBeVisible();
@@ -396,6 +460,10 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
   it("round-trips preference training, checkpoint, and GPU order through presets and workspace drafts", async () => {
     const defaultInvoke = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string) => {
+      if (command === "studio_overview") {
+        const overview = await defaultInvoke(command);
+        return { ...overview, colab: { ...overview.colab, connected: true, execution_mode: "colab_api" } };
+      }
       if (command === "studio_notebook_export") {
         return { notebook_json: "{}", filename: "ft.ipynb", relative_path: "studio/notebooks/ft.ipynb" };
       }
@@ -404,6 +472,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     try {
       const page = <LanguageProvider><ModelStudioPage ready /></LanguageProvider>;
       const view = render(page);
@@ -444,17 +513,15 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       fireEvent.click(screen.getByText(/^Advanced training options/));
       expect(screen.getByRole("textbox", { name: "Resume from checkpoint" })).toHaveValue("checkpoints/step-20");
       expect(screen.getByRole("combobox", { name: "LoRA rank" })).toHaveValue("12");
-      fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-      fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
+      fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
       expect(screen.getByRole("combobox", { name: "Colab GPU fallback order" })).toHaveValue("A100,L4,G4,T4");
-      fireEvent.click(screen.getByRole("tab", { name: "[2] Fine-Tune" }));
-      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
       fireEvent.click(screen.getByRole("button", { name: "Export .ipynb" }));
       expect(await screen.findByText("Exported Colab notebook to studio/notebooks/ft.ipynb")).toBeInTheDocument();
       expect(invokeMock).toHaveBeenCalledWith("studio_notebook_export", expect.objectContaining({
         ...preferenceOptions, manifestArtifactId: "manifest-1",
       }));
     } finally {
+      download.mockRestore();
       if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
       else Reflect.deleteProperty(navigator, "clipboard");
     }
@@ -520,11 +587,11 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready={true} />
       </LanguageProvider>,
     );
-    expect(await screen.findByText("Step 1 required: no dataset ready yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Go to Step 1: Import data →" })).toHaveAttribute("href", "#/sources");
+    expect(await screen.findByText("No dataset ready yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to Data import →" })).toHaveAttribute("href", "#/sources");
   });
 
-  it("collapses Colab OAuth setup by default once connected", async () => {
+  it("opens and closes connected Colab settings inside Fine-Tune from the toolbar and compute tab", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "studio_overview") {
         return {
@@ -560,14 +627,47 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready={true} />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    expect(await screen.findByText("OAuth connected")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save Colab configuration" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    expect(screen.getByRole("button", { name: "Save Colab configuration" })).toBeInTheDocument();
+    const strip = await screen.findByTestId("colab-resource-strip");
+    const gpuSelect = within(strip).getByRole("combobox", { name: "GPU to enable" });
+    expect(within(gpuSelect).getAllByRole("option").map((option) => (option as HTMLOptionElement).value))
+      .toEqual(["colab:gpu_t4"]);
+    const gear = screen.getByTestId("studio-colab-gear-btn");
+    expect(gear).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Model Hub" }));
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    fireEvent.click(gear);
+    expect(screen.getByRole("tab", { name: "Fine-Tune" })).toHaveAttribute("aria-selected", "true");
+    expect(gear).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("colab-resource-strip")).toBeVisible();
+    const fineTune = within(screen.getByRole("region", { name: "Unsloth LoRA Fine-Tune" }));
+    const setup = within(fineTune.getByTestId("colab-setup-surface"));
+    expect(setup.getByRole("combobox", { name: "Colab GPU runtime spec" })).toHaveValue("gpu_t4");
+    expect(setup.getByRole("combobox", { name: "Idle auto-disconnect" })).toBeVisible();
+    expect(setup.getByRole("checkbox", { name: /Auto-fallback to eligible Colab GPUs/ })).toBeVisible();
+    expect(setup.getByRole("combobox", { name: "Colab GPU fallback order" })).toBeVisible();
+    expect(setup.getByRole("button", { name: "Save Colab configuration" })).toBeVisible();
+
+    fireEvent.click(gear);
+    expect(gear).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+    const editColab = fineTune.getByRole("button", { name: "Edit Colab runtime" });
+    fireEvent.click(editColab);
+    expect(editColab).toHaveAttribute("aria-expanded", "true");
+    expect(fineTune.getByTestId("colab-setup-surface")).toBeVisible();
+    fireEvent.click(editColab);
+    expect(editColab).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+
+    fireEvent.click(fineTune.getByRole("tab", { name: "SSH GPU" }));
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    fireEvent.click(fineTune.getByRole("tab", { name: "Colab" }));
+    expect(within(screen.getByTestId("colab-resource-strip")).getByRole("combobox", { name: "GPU to enable" }))
+      .toHaveValue("colab:gpu_t4");
   });
 
-  it("renders 0.5B-1B presets, Google OAuth JSON login, auto-selects #/studio?dataset, and shows downloaded adapters in Eval Lab", async () => {
+  it("offers Colab Connect, auto-selects #/studio?dataset, and shows model presets and downloaded adapters", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "studio_overview") {
         return {
@@ -625,9 +725,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
           <ModelStudioPage ready={true} />
         </LanguageProvider>,
       );
-      fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Colab settings" }));
-      expect(await screen.findByRole("button", { name: "Sign in with Google OAuth JSON…" })).toBeInTheDocument();
+      expect(await screen.findByTestId("colab-connect-btn")).toBeVisible();
       expect(
         screen.getByRole("option", { name: "Qwen 3 0.6B · Ultra-lightweight & fast (T4 16 GB)" }),
       ).toBeInTheDocument();
@@ -651,6 +749,59 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     }
   });
 
+  it("offers only Connect before Colab authorization and reveals the inline Client ID only after DF618", async () => {
+    const original = invokeMock.getMockImplementation()!;
+    const clientId = "123456-abc.apps.googleusercontent.com";
+    let loginError: string | null = "DF620";
+    let connected = false;
+    invokeMock.mockImplementation(async (command: string, payload?: { clientId: string }) => {
+      if (command === "studio_colab_login") {
+        if (loginError) throw { code: loginError };
+        connected = true;
+        return { connected, client_id: payload?.clientId };
+      }
+      if (command === "studio_overview" && connected) {
+        const overview = await original(command);
+        return { ...overview, colab: { ...overview.colab, connected, client_id: clientId, execution_mode: "colab_api" } };
+      }
+      return original(command);
+    });
+    render(<LanguageProvider><ModelStudioPage ready /></LanguageProvider>);
+    await screen.findByRole("option", { name: "Demo DS (4)" });
+    const surface = screen.getByTestId("colab-setup-surface");
+    const setup = within(surface);
+    const connect = setup.getByTestId("colab-connect-btn");
+    expect(surface).toHaveClass("colab-setup-surface");
+    expect(setup.getByText("Google Colab")).toBeVisible();
+    expect(connect).toHaveAccessibleName("Connect");
+    expect(setup.getAllByRole("button")).toEqual([connect]);
+    expect(surface.querySelector("input, select, textarea")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+
+    fireEvent.click(connect);
+    expect(invokeMock).toHaveBeenCalledWith("studio_colab_login", { clientId: "", pickClientFile: false });
+    expect(await screen.findByRole("alert")).toHaveTextContent("DF620");
+    expect(setup.queryByRole("textbox")).not.toBeInTheDocument();
+
+    loginError = "DF618";
+    fireEvent.click(connect);
+    const inlineClientId = await setup.findByRole("textbox", { name: /Enter a Google Desktop OAuth Client ID/ });
+    expect(connect.nextElementSibling).toContainElement(inlineClientId);
+    expect(screen.getByRole("alert")).toHaveTextContent("DF618");
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+
+    loginError = null;
+    fireEvent.change(inlineClientId, { target: { value: ` ${clientId} ` } });
+    fireEvent.click(connect);
+    expect(invokeMock.mock.calls.filter(([command]) => command === "studio_colab_login")).toEqual([
+      ["studio_colab_login", { clientId: "", pickClientFile: false }],
+      ["studio_colab_login", { clientId: "", pickClientFile: false }],
+      ["studio_colab_login", { clientId, pickClientFile: false }],
+    ]);
+    expect(await screen.findByTestId("colab-resource-strip")).toBeVisible();
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+  });
+
   it("wires GPU fallback toggle in ModelStudioPage and Base-vs-LoRA comparison in EvalLabPage", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "studio_overview") {
@@ -665,8 +816,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
             byo_account_only: true,
             keep_alive: false,
             allow_gpu_fallback: false,
-            connected: false,
-            has_refresh_token: false,
+            connected: true,
+            has_refresh_token: true,
             expires_at: null,
             scopes: [],
             oauth_ready: true,
@@ -724,7 +875,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
     fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Colab settings" }));
+    await screen.findByTestId("colab-resource-strip");
+    fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
     const fbToggle = await screen.findByLabelText(/Auto-fallback to eligible Colab GPUs/);
     fireEvent.click(fbToggle);
     fireEvent.change(screen.getByRole("combobox", { name: "Colab GPU fallback order" }), { target: { value: "L4,T4" } });
@@ -735,6 +887,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         defaultSpec: "gpu_t4",
         executionMode: "colab_api",
         allowGpuFallback: true,
+        idleTimeoutMinutes: 30,
         colabGpuFallbackOrder: ["L4", "T4"],
       }),
     );
@@ -1471,8 +1624,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
     expect(await screen.findByRole("link", { name: "Open Model Studio →" })).toHaveAttribute("href", "#/studio");
-    fireEvent.click(await screen.findByRole("tab", { name: "[4] Runs" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
     const runsRegion = await screen.findByRole("region", { name: "Recent Studio runs" });
+    expect(runsRegion.querySelector(".colab-index")).toHaveTextContent("[3]");
     const refreshButtons = await screen.findAllByRole("button", { name: "Refresh" });
     expect(refreshButtons.some((btn) => runsRegion.contains(btn))).toBe(true);
     expect(screen.getAllByText("GPU auto-shutdown").length).toBeGreaterThan(0);
@@ -1646,13 +1800,23 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready={true} />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Colab settings" }));
-    const probeBtn = await screen.findByRole("button", { name: "Probe Local Hardware" });
-    fireEvent.click(probeBtn);
+    await screen.findByTestId("colab-resource-strip");
+    const localTabPanel = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
+    const localSettings = within(localTabPanel).getByRole("button", { name: "Probe Local Hardware" });
+    expect(localSettings).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(localSettings);
+    expect(localSettings).toHaveAttribute("aria-expanded", "true");
     const probePanel = await screen.findByTestId("local-probe-panel");
     expect(probePanel).toHaveTextContent("MPS · 16 GB RAM · 120 GB");
     expect(probePanel).toHaveTextContent("O(1) shard-by-shard");
+    const localActions = screen.getByRole("button", { name: "Save local configuration" }).parentElement!;
+    fireEvent.click(within(localActions).getByRole("button", { name: "Probe Local Hardware" }));
+    expect(invokeMock).toHaveBeenCalledWith("studio_local_probe", { pythonExecutable: "/usr/bin/python3" });
+    expect(invokeMock.mock.calls.filter(([command]) => command === "studio_local_probe")).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save local configuration" })).toBeEnabled());
+    fireEvent.click(localSettings);
+    expect(localSettings).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("local-probe-panel")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/LISA active layers/), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" }));
@@ -1842,24 +2006,35 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(onInitializeWorkspace).toHaveBeenCalledTimes(2);
   });
 
-  it("filters Colab cells via NotebookToolbar tabs and restores all cells cleanly", async () => {
-    const { rerender } = render(
+  it("filters notebook cells through the toolbar and restores all cells without the old Runtime cell", async () => {
+    const { container, rerender } = render(
       <LanguageProvider>
         <ModelStudioPage ready />
       </LanguageProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    expect(await screen.findByText("Google Colab GPU Bridge")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "All cells" })).toHaveAttribute("aria-selected", "true");
+    const studioTabs = within(screen.getByRole("tablist", { name: "Model Studio cells" }));
+    const allCells = studioTabs.getByRole("tab", { name: "All cells" });
+    fireEvent.click(allCells);
+    const fineTune = await screen.findByRole("region", { name: "Unsloth LoRA Fine-Tune" });
+    const steeringRun = screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" });
+    expect(studioTabs.getAllByRole("tab").map((tab) => tab.textContent))
+      .toEqual(["All cells", "Model Hub", "Fine-Tune", "Steering"]);
+    expect(Array.from(container.querySelectorAll(".colab-index"), (index) => index.textContent)).toEqual(["[1]", "[2]"]);
+    expect(allCells).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("colab-compact-bar")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("colab-scratchpad")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "[2] Fine-Tune" }));
-    expect(screen.queryByText("Google Colab GPU Bridge")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Launch Unsloth Fine-Tune" })).toBeInTheDocument();
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Fine-Tune" }));
+    expect(fineTune).toBeVisible();
+    expect(steeringRun).not.toBeInTheDocument();
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Steering" }));
+    expect(fineTune).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    expect(screen.getByText("Google Colab GPU Bridge")).toBeInTheDocument();
+    fireEvent.click(allCells);
+    expect(screen.getByRole("region", { name: "Unsloth LoRA Fine-Tune" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" })).toBeVisible();
 
     rerender(
       <LanguageProvider>
@@ -2107,17 +2282,22 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(await screen.findByTestId("loss-curve-chart")).toBeInTheDocument();
     expect(screen.getByText("Step 2/10")).toBeInTheDocument();
     expect(screen.getByTestId("gpu-telemetry-chart")).toBeInTheDocument();
+    const strip = screen.getByTestId("colab-resource-strip");
+    expect(within(strip).getByText("4.1 / 12.7 GB")).toBeVisible();
 
     // 2. Separate GPU selector lets user pre-select L4 independently of the power button
     const gpuSelect = screen.getByLabelText("GPU to enable") as HTMLSelectElement;
     fireEvent.change(gpuSelect, { target: { value: "colab:gpu_l4" } });
     expect(gpuSelect.value).toBe("colab:gpu_l4");
 
-    // 3. Power off GPU -> GPU chart disappears, "GPU is OFF" remains with Power button, RAM/Disk stay visible
+    // 3. Powering off switches to notebook fallback, which has no live run telemetry.
     fireEvent.click(screen.getByTestId("gpu-power-toggle"));
     await waitFor(() => expect(screen.queryByTestId("gpu-telemetry-chart")).not.toBeInTheDocument());
     expect(screen.getByTestId("gpu-off-indicator")).toHaveTextContent("GPU is OFF");
-    expect(screen.getByText("4.1 / 12.7 GB")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Execution mode" })).toHaveValue("notebook_fallback");
+    expect(within(strip).getByText("RAM")).toBeVisible();
+    expect(within(strip).getByText("Disk")).toBeVisible();
+    expect(within(strip).queryByText("4.1 / 12.7 GB")).not.toBeInTheDocument();
 
     // 4. Power GPU back ON -> applies pre-selected L4 and restores GPU chart
     await waitFor(() => expect(screen.getByTestId("gpu-power-toggle")).not.toBeDisabled());
@@ -2129,6 +2309,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       ),
     );
     expect(await screen.findByTestId("gpu-telemetry-chart")).toBeInTheDocument();
+    expect(within(strip).getByText("4.1 / 12.7 GB")).toBeVisible();
 
     // 5. Show code preset JSON & Collapse all cells
     fireEvent.click(screen.getByRole("button", { name: "Show code" }));
@@ -2137,9 +2318,10 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.getByRole("button", { name: "Expand all" })).toBeInTheDocument();
   });
 
-  it("supports OAuth readiness checklist, idle auto-disconnect, Colab scratchpad cell execution, and .ipynb export", async () => {
+  it("saves the Colab idle timeout, disconnects a warm runtime, and exports a notebook without a scratchpad", async () => {
     let runtimeActive = true;
-    invokeMock.mockImplementation(async (command: string, payload?: Record<string, unknown>) => {
+    let idleTimeoutMinutes = 60;
+    invokeMock.mockImplementation(async (command: string, payload?: { idleTimeoutMinutes: number }) => {
       if (command === "studio_overview") {
         return {
           pillars: {},
@@ -2151,7 +2333,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
             execution_mode: "colab_api",
             byo_account_only: true,
             keep_alive: false,
-            idle_timeout_minutes: 60,
+            idle_timeout_minutes: idleTimeoutMinutes,
             connected: true,
             has_refresh_token: true,
             expires_at: "2026-12-01T12:00:00Z",
@@ -2164,16 +2346,11 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
               spec_id: "gpu_t4",
               started_at: "2026-12-01T11:50:00Z",
               last_used_at: "2026-12-01T11:55:00Z",
-              idle_timeout_minutes: 60,
+              idle_timeout_minutes: idleTimeoutMinutes,
               idle_seconds: 12,
               expires_in_seconds: 3588,
               expired: false,
             },
-            oauth_checklist: [
-              { id: "client_id", ok: true, detail: "Configured" },
-              { id: "sign_in", ok: true, detail: "Authenticated" },
-              { id: "runtime_ready", ok: true, detail: "Warm session: gpu_t4" },
-            ],
           },
           datasets: [{ manifestArtifactId: "manifest-1", displayName: "Demo DS", counts: { accepted: 4 } }],
           counts: { datasets: 1, pairs: 0, vectors: 0, runs: 0 },
@@ -2188,18 +2365,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         };
       }
       if (command === "studio_pairs_list") return { pairs: [], traits: [], total: 0 };
-      if (command === "studio_colab_configure") return { ok: true };
-      if (command === "studio_colab_exec_cell") {
-        return {
-          ok: true,
-          execution_mode: payload?.executionMode ?? "colab_api",
-          runtime_spec: payload?.runtimeSpec ?? "gpu_t4",
-          reused_runtime: true,
-          stdout: "NVIDIA Tesla T4 Ready",
-          stderr: "",
-          events: [],
-          duration_ms: 42,
-        };
+      if (command === "studio_colab_configure") {
+        idleTimeoutMinutes = payload?.idleTimeoutMinutes ?? idleTimeoutMinutes;
+        return { ok: true };
       }
       if (command === "studio_colab_disconnect") {
         runtimeActive = false;
@@ -2222,21 +2390,16 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    // Compact 1-line Colab Bridge renders warm status even while collapsed
-    const compactBar = await screen.findByTestId("colab-compact-bar");
-    expect(compactBar).toHaveTextContent("Warm runtime: gpu_t4 · idle 12s");
-    expect(screen.queryByLabelText("OAuth Readiness")).not.toBeInTheDocument();
-
-    // Expand Colab setup panel, check OAuth checklist, update Idle auto-disconnect and Save
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    const checklist = await screen.findByLabelText("OAuth Readiness");
-    expect(checklist).toHaveTextContent("Desktop OAuth Client ID");
-    expect(checklist).toHaveTextContent("Warm runtime: gpu_t4 · idle 12s");
-    const idleSelect = await screen.findByLabelText("Idle auto-disconnect") as HTMLSelectElement;
-    expect(idleSelect.value).toBe("60");
+    await screen.findByTestId("colab-resource-strip");
+    expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
+    const setup = within(screen.getByTestId("colab-setup-surface"));
+    expect(setup.getByText("Warm runtime: gpu_t4 · idle 12s")).toBeVisible();
+    expect(screen.queryByTestId("colab-scratchpad")).not.toBeInTheDocument();
+    const idleSelect = setup.getByRole("combobox", { name: "Idle auto-disconnect" });
+    expect(idleSelect).toHaveValue("60");
     fireEvent.change(idleSelect, { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Colab configuration" }));
+    fireEvent.click(setup.getByRole("button", { name: "Save Colab configuration" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(
         "studio_colab_configure",
@@ -2244,30 +2407,27 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       ),
     );
 
-    // Run Colab Scratchpad cell
-    fireEvent.click(screen.getByRole("button", { name: "Run Cell" }));
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith(
-        "studio_colab_exec_cell",
-        expect.objectContaining({ executionMode: "colab_api", runtimeSpec: "gpu_t4" }),
-      ),
-    );
-    expect(await screen.findByText("NVIDIA Tesla T4 Ready")).toBeInTheDocument();
-    expect(screen.getByText(/Reused warm session/)).toBeInTheDocument();
-
-    // Disconnect warm runtime
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Runtime" }));
+    const disconnect = setup.getByRole("button", { name: "Disconnect Runtime" });
+    await waitFor(() => expect(disconnect).toBeEnabled());
+    expect(idleSelect).toHaveValue("30");
+    fireEvent.click(disconnect);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("studio_colab_disconnect", { suppressErrors: false }),
     );
     expect(await screen.findByText("Disconnected Colab runtime session.")).toBeInTheDocument();
+    expect(await setup.findByText("No active GPU session")).toBeVisible();
+    expect(setup.queryByRole("button", { name: "Disconnect Runtime" })).not.toBeInTheDocument();
 
-    // Export .ipynb without triggering a browser download in jsdom.
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
-    fireEvent.click(screen.getByRole("button", { name: "Export .ipynb" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("studio_notebook_export", expect.any(Object)));
-    expect(await screen.findByText("Exported Colab notebook to studio/notebooks/Qwen2.5-3B_colab.ipynb")).toBeInTheDocument();
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Export .ipynb" }));
+      expect(await screen.findByText("Exported Colab notebook to studio/notebooks/Qwen2.5-3B_colab.ipynb")).toBeInTheDocument();
+      expect(invokeMock).toHaveBeenCalledWith("studio_notebook_export", expect.objectContaining({ scratchpadCode: "" }));
+      expect(download).toHaveBeenCalled();
+    } finally {
+      download.mockRestore();
+    }
   });
 
   it("hydrates saved non-default Colab GPU spec and auto-disconnects expired warm runtime", async () => {
@@ -2354,8 +2514,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
     const targetSelect = (await screen.findByLabelText("GPU to enable")) as HTMLSelectElement;
     expect(targetSelect.value).toBe("colab:gpu_l4");
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
+    fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
     const specSelect = (await screen.findByLabelText("Colab GPU runtime spec")) as HTMLSelectElement;
     expect(specSelect.value).toBe("gpu_l4");
   });
@@ -2411,6 +2570,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         return {
           accelerator: "mps",
           system_ram_gb: 16,
+          mps_available: true,
+          effective_memory_gb: 16,
           disk_free_gb: 90,
           cuda_vram_gb: 0,
           finetune_ready: true,
@@ -2469,15 +2630,17 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
 
+    await screen.findByRole("option", { name: "UX DS (5)" });
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune Local" }));
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
     const strip = await screen.findByTestId("colab-resource-strip");
     expect(strip).toHaveTextContent("Ready · 16 GB");
     const gpuBox = screen.getByTestId("gpu-control-box");
     expect(gpuBox).toHaveAttribute("data-idle", "true");
     expect(gpuBox.querySelector(".resource-meter-fill.is-gpu")).toHaveStyle({ width: "0%" });
 
-    const wfStrip = screen.getByTestId("studio-workflow-strip");
-    expect(wfStrip).toHaveTextContent("3. Fine-Tune New LoRA ([2] Fine-Tune)");
-    expect(wfStrip).toHaveTextContent("4. Weight Surgery & Export (Eval Lab)");
+    expect(screen.queryByTestId("studio-workflow-strip")).not.toBeInTheDocument();
 
     // InfoPopover opens and closes cleanly
     const popBtns = screen.getAllByRole("button", { name: "More details" });
@@ -2556,11 +2719,14 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
           push_history: [],
         };
       }
+      if (command === "studio_hf_search" && (payload as { query: string }).query === "__trending__") {
+        return { query: "__trending__", kind: "model", safetensors_only: false, count: 0, results: [] };
+      }
       if (command === "studio_hf_search") {
         return {
           query: "Qwen2.5",
           kind: "model",
-          safetensors_only: true,
+          safetensors_only: false,
           count: 1,
           results: [
             {
@@ -2619,17 +2785,20 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    const hfPanel = await screen.findByTestId("hf-hub-search-pull");
-    expect(await within(hfPanel).findByText("HF Connected: hf_tester")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Model Hub" }));
+    const hfPanel = within(await screen.findByTestId("hf-hub-search-pull"));
+    expect(invokeMock).toHaveBeenCalledWith("studio_hf_search", expect.objectContaining({ query: "__trending__" }));
 
-    fireEvent.change(screen.getByPlaceholderText("e.g. Qwen2.5-0.5B-Instruct"), {
-      target: { value: "Qwen2.5" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("Qwen/Qwen2.5-0.5B-Instruct")).toBeInTheDocument();
+    const searchInput = hfPanel.getByRole("textbox", { name: "Search Hub" });
+    fireEvent.change(searchInput, { target: { value: "Qwen2.5" } });
+    fireEvent.submit(searchInput.closest("form")!);
+    expect(invokeMock).toHaveBeenCalledWith("studio_hf_search", expect.objectContaining({ query: "Qwen2.5" }));
+    const hubList = hfPanel.getByRole("region", { name: "Hub results" });
+    const result = await within(hubList).findByRole("button", { name: /Qwen\/Qwen2\.5-0\.5B-Instruct/ });
+    fireEvent.click(result);
 
-    fireEvent.click(screen.getByRole("button", { name: "Pull (Pinned SHA)" }));
+    const detail = hfPanel.getByRole("region", { name: "Inspect Quants & Files" });
+    fireEvent.click(await within(detail).findByRole("button", { name: /^Download/ }));
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("studio_hf_pull", {
         repoId: "Qwen/Qwen2.5-0.5B-Instruct",
@@ -2701,7 +2870,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       install_hint: "Optional faster Apple Silicon MLX: uv pip install --python /Users/demo/.dataforge/local-ml-venv/bin/python mlx mlx-lm",
       tier_recommendations: [],
     };
-    const gpuOptions = buildGpuTargetOptions(sampleProbe, []);
+    const gpuOptions = buildGpuTargetOptions(sampleProbe, [], "local_mlx");
     expect(gpuOptions.some((opt) => opt.key === "local_mlx:mlx" && opt.mode === "local_mlx")).toBe(true);
     expect(defaultGpuTargetKey(gpuOptions, "local_mlx", "mps", "gpu_t4")).toBe("local_mlx:mlx");
 
@@ -2764,16 +2933,20 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    expect(await screen.findByText("Apple Silicon MLX")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "Probe Local Hardware" }));
+    const strip = await screen.findByTestId("colab-resource-strip");
+    const gpuSelect = within(strip).getByRole("combobox", { name: "GPU to enable" });
+    expect(gpuSelect).toHaveValue("local_mlx:mlx");
+    expect(within(gpuSelect).getAllByRole("option").map((option) => (option as HTMLOptionElement).value))
+      .toEqual(["local:mps", "local_mlx:mlx"]);
+    const localTabPanel = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
+    expect(localTabPanel).toHaveTextContent("Apple MLX");
+    fireEvent.click(within(localTabPanel).getByRole("button", { name: "Probe Local Hardware" }));
     const probePanel = await screen.findByTestId("local-probe-panel");
     expect(probePanel).toHaveTextContent("APPLE MLX · 16 GB RAM · 120 GB");
     expect(probePanel).toHaveTextContent("Missing mlx / mlx-lm");
     expect(probePanel).toHaveTextContent("mlx mlx-lm");
 
-    fireEvent.click(screen.getByRole("button", { name: "Save Colab configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save local configuration" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(
         "studio_colab_configure",
@@ -2797,6 +2970,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
 
   it("renders SSH Remote GPU & Keychain panel, clears private key after save, and probes remote GPU", async () => {
     let hasKey = false;
+    let reachable = false;
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "studio_overview") {
         return {
@@ -2863,7 +3037,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         return {
           backend: "ssh_remote",
           configured: true,
-          reachable: true,
+          reachable,
           host: {
             host_id: "default",
             hostname: "gpu.example.net",
@@ -2881,14 +3055,14 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
           key_backend: "keychain",
           remote_os: "Linux",
           python_version: "3.11.8",
-          cuda_available: true,
-          gpu_name: "NVIDIA H100",
-          gpu_vram_gb: 80,
-          disk_free_gb: 500,
-          packages: { torch: "2.5.1" },
-          finetune_ready: true,
-          steering_ready: true,
-          probe_error: null,
+          cuda_available: reachable,
+          gpu_name: reachable ? "NVIDIA H100" : null,
+          gpu_vram_gb: reachable ? 80 : 0,
+          disk_free_gb: reachable ? 500 : 0,
+          packages: reachable ? { torch: "2.5.1" } : {},
+          finetune_ready: reachable,
+          steering_ready: reachable,
+          probe_error: reachable ? null : "Connection refused",
         };
       }
       return {};
@@ -2900,10 +3074,11 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Configure SSH GPU" }));
     const sshPanel = await screen.findByTestId("ssh-remote-panel");
     expect(sshPanel).toBeInTheDocument();
-    expect(screen.getByText("SSH Remote GPU")).toBeInTheDocument();
+    expect(within(sshPanel).getByText("SSH Remote GPU & OS Keychain")).toBeVisible();
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save SSH Host" }));
     await waitFor(() =>
@@ -2932,8 +3107,19 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(keyInput.value).toBe("");
     expect(await screen.findByText(/Windows Credential Manager 2560-byte limit/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Probe Remote GPU" }));
     const probePanel = await screen.findByTestId("ssh-probe-panel");
-    expect(probePanel).toHaveTextContent("NVIDIA H100 (80 GB)");
+    expect(probePanel).toHaveTextContent("Connection refused");
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    reachable = true;
+    const probeButton = screen.getByRole("button", { name: "Probe Remote GPU" });
+    await waitFor(() => expect(probeButton).toBeEnabled());
+    fireEvent.click(probeButton);
+    const strip = await screen.findByTestId("colab-resource-strip");
+    expect(probePanel).not.toHaveTextContent("Connection refused");
+    const gpuSelect = within(strip).getByRole("combobox", { name: "GPU to enable" });
+    expect(gpuSelect).toHaveValue("ssh_remote");
+    const options = within(gpuSelect).getAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("SSH · NVIDIA H100 (80 GB)");
   });
 });

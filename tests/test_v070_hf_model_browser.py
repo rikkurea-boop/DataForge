@@ -4,13 +4,16 @@ import hashlib
 import io
 import json
 import struct
+import sys
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from dataforge_workbench.cli.main import main
+from dataforge_workbench.desktop import __main__ as desktop_main
 from dataforge_workbench.security.secrets import InMemorySecretBackend
 from dataforge_workbench.studio.hf_catalog import (
     CURATED_STARTER_FILTERS,
@@ -343,3 +346,100 @@ def test_hf_cli_tree_downloads_and_cancel(tmp_path: Path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["download"]["status"] == "cancelled"
     assert main(["hf", "tree", "org/model", "--revision", "main", *flags]) == 1
     assert json.loads(capsys.readouterr().out)["code"] == "DF618"
+
+
+@pytest.mark.parametrize(
+    ("readme_path", "readme_status", "expected"),
+    [
+        ("README.md", 200, "# Title\nBody"),
+        ("ReadMe.MD", 200, "# Title\nBody"),
+        (None, None, ""),
+        ("README.md", 404, ""),
+    ],
+    ids=["present", "mixed-case", "absent", "fetch-failed"],
+)
+def test_hf_cli_tree_includes_readme_markdown(tmp_path, monkeypatch, capsys, readme_path, readme_status, expected):
+    tree_path = f"/api/models/org/model/tree/{SHA}"
+    resolve_path = f"/org/model/resolve/{SHA}/README.md"
+    entries = [{"path": "model-Q4_K_M.gguf", "size": GIB}]
+    if readme_path is not None:
+        entries.append({"path": readme_path, "size": 12})
+    requests = []
+
+    def opener(request):
+        path = urlsplit(request.full_url).path
+        requests.append(path)
+        if path == tree_path:
+            return HttpResponse(entries)
+        assert path == resolve_path
+        if readme_status == 404:
+            raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+        return HttpResponse(b"# Title\nBody")
+
+    service = StudioService(tmp_path, hf_client_factory=lambda _: HuggingFaceHubClient(opener=opener))
+    service.secret_vault.backend = InMemorySecretBackend()
+    monkeypatch.setattr("dataforge_workbench.cli.cmd_hf.StudioService", lambda _: service)
+
+    assert main(["hf", "tree", "org/model", "--revision", SHA, "--workspace", str(tmp_path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["readme_markdown"] == expected
+    assert requests == ([tree_path] if readme_path is None else [tree_path, resolve_path])
+
+
+def test_desktop_sidecar_cli_dispatch_forwards_arguments_and_exit_code(monkeypatch):
+    cli_args = ["hf", "tree", "org/model", "--revision", SHA, "--json"]
+    cli_main = Mock(return_value=7)
+    serve = Mock()
+    monkeypatch.setattr(sys, "argv", ["dataforge-sidecar", "--cli", *cli_args])
+    monkeypatch.setattr("dataforge_workbench.cli.main", cli_main)
+    monkeypatch.setattr(desktop_main, "serve", serve)
+
+    assert desktop_main.main() == 7
+    cli_main.assert_called_once_with(cli_args)
+    serve.assert_not_called()
+
+
+def test_search_trending_popular_and_safe_avatar_data_urls():
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    seen_urls: list[str] = []
+
+    def opener(request):
+        seen_urls.append(request.full_url)
+        parsed = urlsplit(request.full_url)
+        query = parse_qs(parsed.query)
+        if parsed.path == "/api/models":
+            assert "search" not in query
+            if query.get("sort") == ["trendingScore"]:
+                assert query["limit"] == ["40"]
+                return HttpResponse([
+                    {"id": "Qwen/Qwen3-8B", "sha": SHA, "tags": ["safetensors"]},
+                    {"id": "badorg/evil-host", "sha": SHA, "tags": []},
+                    {"id": "svgorg/svg-avatar", "sha": SHA, "tags": []},
+                ])
+            assert query.get("sort") == ["downloads"]
+            assert query["limit"] == ["30"]
+            return HttpResponse([{"id": "meta-llama/Llama-3.2-3B-Instruct", "sha": SHA}])
+        if parsed.path == "/api/organizations/Qwen/avatar":
+            return HttpResponse({"avatarUrl": "https://cdn-avatars.huggingface.co/v1/qwen.png"})
+        if parsed.path == "/api/organizations/badorg/avatar":
+            return HttpResponse({"avatarUrl": "https://evil.example.com/logo.png"})
+        if parsed.path == "/api/organizations/svgorg/avatar":
+            return HttpResponse({"avatarUrl": "https://cdn-avatars.huggingface.co/v1/bad.svg"})
+        if parsed.path == "/v1/qwen.png":
+            assert "Authorization" not in request.headers
+            return HttpResponse(png_bytes)
+        if parsed.path == "/v1/bad.svg":
+            return HttpResponse(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+        raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    client = HuggingFaceHubClient(token="hf_secret_token_should_not_leak", opener=opener)
+    trending = client.search("__trending__", limit=40, safetensors_only=False, include_avatars=True)
+    assert trending["count"] == 3
+    qwen_item, evil_item, svg_item = trending["results"]
+    assert qwen_item["avatar_data_url"].startswith("data:image/png;base64,")
+    assert evil_item["avatar_data_url"] == ""
+    assert svg_item["avatar_data_url"] == ""
+    assert not any("evil.example.com" in u for u in seen_urls)
+
+    popular = client.search("__popular__", limit=30, safetensors_only=False, include_avatars=False)
+    assert popular["results"][0]["repo_id"] == "meta-llama/Llama-3.2-3B-Instruct"
+    assert popular["results"][0]["avatar_data_url"] == ""

@@ -7,6 +7,7 @@ import type {
   StudioLocalDevicePreference,
   StudioLocalProbeResult,
   StudioRun,
+  StudioSshProbeResult,
 } from "./desktopIpc";
 import { useI18n } from "./i18n";
 import { isActiveStudioStatus } from "./runStatus";
@@ -42,46 +43,62 @@ export function buildGpuTargetOptions(
   localProbe: StudioLocalProbeResult | null,
   specs: StudioColabSpec[],
   executionMode?: StudioExecutionMode,
+  sshProbe?: StudioSshProbeResult | null,
+  sshTarget?: string,
 ): GpuTargetOption[] {
-  if (executionMode === "ssh_remote") return [{ key: "ssh_remote", label: "SSH · Remote GPU", mode: "ssh_remote" }];
+  if (executionMode === "ssh_remote") {
+    return [{
+      key: "ssh_remote",
+      label: sshProbe?.gpu_name
+        ? `SSH · ${sshProbe.gpu_name}${sshProbe.gpu_vram_gb ? ` (${sshProbe.gpu_vram_gb} GB)` : ""}`
+        : `SSH · ${sshTarget || "Remote GPU"}`,
+      mode: "ssh_remote",
+      vramGb: sshProbe?.gpu_vram_gb || undefined,
+    }];
+  }
+
   const options: GpuTargetOption[] = [];
-  if (localProbe?.cuda_available || localProbe?.configured_local_device === "cuda") {
-    const cudaLabel = localProbe.cuda_device_name
-      ? `Local · CUDA (${localProbe.cuda_device_name}${localProbe.cuda_vram_gb > 0 ? `, ${localProbe.cuda_vram_gb} GB` : ""})`
-      : "Local · CUDA GPU";
-    options.push({
-      key: "local:cuda",
-      label: cudaLabel,
-      mode: "local",
-      localDevice: "cuda",
-      vramGb: localProbe.cuda_vram_gb > 0 ? localProbe.cuda_vram_gb : undefined,
-    });
-  }
-  if (localProbe?.mps_available || localProbe?.os === "Darwin" || localProbe?.configured_local_device === "mps") {
+  if (executionMode === "local" || executionMode === "local_mlx") {
+    if (localProbe?.cuda_available || localProbe?.configured_local_device === "cuda") {
+      const cudaLabel = localProbe.cuda_device_name
+        ? `Local · CUDA (${localProbe.cuda_device_name}${localProbe.cuda_vram_gb > 0 ? `, ${localProbe.cuda_vram_gb} GB` : ""})`
+        : "Local · CUDA GPU";
+      options.push({
+        key: "local:cuda",
+        label: cudaLabel,
+        mode: "local",
+        localDevice: "cuda",
+        vramGb: localProbe.cuda_vram_gb > 0 ? localProbe.cuda_vram_gb : undefined,
+      });
+    }
     const memHint = localProbe?.effective_memory_gb ? ` · ${localProbe.effective_memory_gb} GB unified` : "";
-    options.push({
-      key: "local:mps",
-      label: `Local · Apple MPS${memHint}`,
-      mode: "local",
-      localDevice: "mps",
-      vramGb: localProbe?.effective_memory_gb,
-    });
-  }
-  if (
-    localProbe?.apple_silicon ||
-    localProbe?.mlx_available ||
-    localProbe?.mlx_ready ||
-    localProbe?.os === "Darwin" ||
-    localProbe?.execution_mode === "local_mlx"
-  ) {
-    const memHint = localProbe?.effective_memory_gb ? ` · ${localProbe.effective_memory_gb} GB unified` : "";
-    options.push({
-      key: "local_mlx:mlx",
-      label: `Local · Apple Silicon MLX${memHint}`,
-      mode: "local_mlx",
-      localDevice: "mps",
-      vramGb: localProbe?.effective_memory_gb,
-    });
+    if (localProbe?.mps_available || localProbe?.os === "Darwin" || localProbe?.configured_local_device === "mps") {
+      options.push({
+        key: "local:mps",
+        label: `Local · Apple MPS${memHint}`,
+        mode: "local",
+        localDevice: "mps",
+        vramGb: localProbe?.effective_memory_gb,
+      });
+    }
+    if (
+      localProbe?.apple_silicon ||
+      localProbe?.mlx_available ||
+      localProbe?.mlx_ready ||
+      localProbe?.os === "Darwin" ||
+      localProbe?.execution_mode === "local_mlx"
+    ) {
+      options.push({
+        key: "local_mlx:mlx",
+        label: `Local · Apple Silicon MLX${memHint}`,
+        mode: "local_mlx",
+        localDevice: "mps",
+        vramGb: localProbe?.effective_memory_gb,
+      });
+    }
+    return options.length > 0
+      ? options
+      : [{ key: "local:cpu", label: "Local · CPU", mode: "local", localDevice: "cpu" }];
   }
 
   const specList =
@@ -119,15 +136,16 @@ export function defaultGpuTargetKey(
   if (executionMode === "ssh_remote") return "ssh_remote";
   if (executionMode === "local_mlx") {
     const exactMlx = options.find((opt) => opt.mode === "local_mlx");
-    if (exactMlx) return exactMlx.key;
+    return exactMlx?.key ?? options[0]?.key ?? "local:cpu";
   }
-  if (executionMode === "local" && localDevice !== "cpu") {
-    const exactLocal = options.find((opt) => opt.mode === "local" && (opt.localDevice === localDevice || localDevice === "auto"));
-    if (exactLocal) return exactLocal.key;
+  if (executionMode === "local") {
+    const exactLocal = localDevice === "cpu"
+      ? options.find((opt) => opt.localDevice === "cpu")
+      : options.find((opt) => opt.mode === "local" && (opt.localDevice === localDevice || localDevice === "auto"));
+    return exactLocal?.key ?? options[0]?.key ?? "local:cpu";
   }
   const exactColab = options.find((opt) => opt.mode === "colab_api" && opt.specId === defaultSpec);
-  if (exactColab) return exactColab.key;
-  return options[0]?.key ?? "colab:gpu_t4";
+  return exactColab?.key ?? options[0]?.key ?? "colab:gpu_t4";
 }
 
 function numFromEvents(events: Record<string, unknown>[], key: string): number | undefined {
@@ -185,6 +203,8 @@ export function ResourceMonitorStrip({
   defaultSpec,
   localProbe,
   specs,
+  sshProbe,
+  sshTarget,
   latestRun,
   gpuPowerOn,
   preferredGpuTarget,
@@ -198,6 +218,8 @@ export function ResourceMonitorStrip({
   defaultSpec: string;
   localProbe: StudioLocalProbeResult | null;
   specs: StudioColabSpec[];
+  sshProbe?: StudioSshProbeResult | null;
+  sshTarget?: string;
   latestRun?: StudioRun | null;
   gpuPowerOn: boolean;
   preferredGpuTarget: string;
@@ -207,7 +229,10 @@ export function ResourceMonitorStrip({
   busy?: boolean;
 }) {
   const { t } = useI18n();
-  const options = useMemo(() => buildGpuTargetOptions(localProbe, specs, executionMode), [localProbe, specs, executionMode]);
+  const options = useMemo(
+    () => buildGpuTargetOptions(localProbe, specs, executionMode, sshProbe, sshTarget),
+    [localProbe, specs, executionMode, sshProbe, sshTarget],
+  );
   const effectiveTargetKey = useMemo(() => {
     if (preferredGpuTarget && options.some((opt) => opt.key === preferredGpuTarget)) {
       return preferredGpuTarget;
@@ -221,9 +246,11 @@ export function ResourceMonitorStrip({
   );
 
   const runEvents = Array.isArray(latestRun?.events) ? latestRun.events : [];
+  const isLocal = executionMode === "local" || executionMode === "local_mlx";
+  const isSsh = executionMode === "ssh_remote";
   const ramUsedGb = numFromEvents(runEvents, "ram_used_gb");
-  const ramTotalGb = numFromEvents(runEvents, "ram_total_gb") ?? localProbe?.system_ram_gb;
-  const diskFreeGb = numFromEvents(runEvents, "disk_free_gb") ?? localProbe?.disk_free_gb;
+  const ramTotalGb = numFromEvents(runEvents, "ram_total_gb") ?? (isLocal ? localProbe?.system_ram_gb : undefined);
+  const diskFreeGb = numFromEvents(runEvents, "disk_free_gb") ?? (isLocal ? localProbe?.disk_free_gb : isSsh ? sshProbe?.disk_free_gb : undefined);
   const diskTotalGb = numFromEvents(runEvents, "disk_total_gb");
 
   const vramHistory = useMemo(
@@ -236,13 +263,14 @@ export function ResourceMonitorStrip({
   const vramUsedGb = vramHistory.length > 0 ? vramHistory[vramHistory.length - 1] : undefined;
   const vramTotalGb =
     numFromEvents(runEvents, "vram_total_gb") ??
-    (selectedTarget?.localDevice === "cuda" && localProbe?.cuda_vram_gb
-      ? localProbe.cuda_vram_gb
-      : selectedTarget?.vramGb);
+    (isSsh
+      ? sshProbe?.gpu_vram_gb || undefined
+      : isLocal && selectedTarget?.localDevice === "cuda" && localProbe?.cuda_vram_gb
+        ? localProbe.cuda_vram_gb
+        : selectedTarget?.vramGb);
   const gpuName =
     strFromEvents(runEvents, "gpu_name") ??
-    selectedTarget?.label ??
-    defaultSpec;
+    (isSsh && sshProbe?.gpu_name ? sshProbe.gpu_name : selectedTarget?.label ?? defaultSpec);
 
   const ramPct =
     ramUsedGb !== undefined && ramTotalGb && ramTotalGb > 0

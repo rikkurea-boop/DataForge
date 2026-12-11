@@ -115,38 +115,77 @@ describe("Round 4 frontend regressions", () => {
 
   it("updates local mode and device after OFF config succeeds", async () => {
     const config = deferred();
+    const probe = deferred();
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string) => {
-      if (command === "studio_overview") { const base = overview(); return { ...base, colab: { ...base.colab, execution_mode: "local_mlx", local_device: "mps" } }; }
+      if (command === "studio_overview") {
+        const base = overview();
+        return {
+          ...base,
+          colab: { ...base.colab, connected: false, execution_mode: "local_mlx", local_device: "mps" },
+        };
+      }
+      if (command === "studio_local_probe") return probe.promise;
       if (command === "studio_colab_configure") return config.promise;
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Dataset (1)" });
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    fireEvent.click(screen.getByRole("button", { name: "Colab settings" }));
-    fireEvent.click(screen.getByTestId("gpu-power-toggle"));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    const localCompute = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
+    fireEvent.click(within(localCompute).getByRole("button", { name: "Probe Local Hardware" }));
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    await act(async () => probe.resolve({
+      accelerator: "mps", mps_available: true, mlx_ready: true, system_ram_gb: 16, disk_free_gb: 90,
+      cuda_vram_gb: 0, tier_recommendations: [],
+    }));
+    const resource = within(await screen.findByTestId("colab-resource-strip"));
+    const targets = within(resource.getByRole("combobox", { name: "GPU to enable" })).getAllByRole("option");
+    expect(targets.map((option) => option.getAttribute("value"))).toEqual(["local:mps", "local_mlx:mlx"]);
+    fireEvent.click(resource.getByTestId("gpu-power-toggle"));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("studio_colab_configure",
+      expect.objectContaining({ executionMode: "local", localDevice: "cpu" })));
     expect(screen.getByLabelText("Execution mode")).toHaveValue("local_mlx");
+    expect(resource.queryByTestId("gpu-off-indicator")).not.toBeInTheDocument();
     await act(async () => config.resolve({}));
-    await screen.findByTestId("gpu-off-indicator");
+    await resource.findByTestId("gpu-off-indicator");
     expect(screen.getByLabelText("Execution mode")).toHaveValue("local");
     expect(screen.getByLabelText("Local accelerator")).toHaveValue("cpu");
   });
 
   it("keeps SSH GPU power on the SSH backend", async () => {
+    const probe = deferred();
+    const target = "root@gpu.example";
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string) => {
-      if (command === "studio_overview") { const base = overview(true); return { ...base, colab: { ...base.colab, execution_mode: "ssh_remote" } }; }
+      if (command === "studio_overview") {
+        const base = overview(true);
+        return {
+          ...base,
+          colab: {
+            ...base.colab, execution_mode: "ssh_remote",
+            ssh_host: { hostname: "gpu.example" },
+            ssh: { configured: true, has_key: true, host_id: "default", target, host_key_policy: "strict" },
+          },
+        };
+      }
+      if (command === "studio_ssh_probe") return probe.promise;
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    await screen.findByTestId("ssh-remote-panel");
-    expect(screen.getByLabelText("GPU to enable").querySelectorAll("option")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("gpu-power-toggle"));
-    await screen.findByTestId("gpu-off-indicator");
-    fireEvent.click(screen.getByTestId("gpu-power-toggle"));
-    await waitFor(() => expect(screen.queryByTestId("gpu-off-indicator")).not.toBeInTheDocument());
+    await screen.findByRole("option", { name: "Dataset (1)" });
+    expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
+    await act(async () => probe.resolve({ reachable: true, target, gpu_name: "NVIDIA H100", gpu_vram_gb: 80 }));
+    const resource = within(await screen.findByTestId("colab-resource-strip"));
+    const targets = within(resource.getByRole("combobox", { name: "GPU to enable" })).getAllByRole("option");
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toHaveValue("ssh_remote");
+    fireEvent.click(resource.getByTestId("gpu-power-toggle"));
+    const off = await resource.findByTestId("gpu-off-indicator");
+    const powerOn = within(off).getByTestId("gpu-power-toggle");
+    await waitFor(() => expect(powerOn).toBeEnabled());
+    fireEvent.click(powerOn);
+    await waitFor(() => expect(resource.queryByTestId("gpu-off-indicator")).not.toBeInTheDocument());
     const configs = invokeMock.mock.calls.filter(([c]) => c === "studio_colab_configure");
     expect(configs).toHaveLength(2);
     expect(configs.every(([, p]) => p.executionMode === "ssh_remote")).toBe(true);
@@ -164,17 +203,20 @@ describe("Round 4 frontend regressions", () => {
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "[1] Runtime" }));
-    await screen.findByTestId("ssh-remote-panel");
-    const host = screen.getByLabelText("Hostname or IP");
-    const button = screen.getByRole("button", { name: "Probe Remote GPU" });
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Configure SSH GPU" }));
+    const ssh = within(screen.getByTestId("ssh-remote-panel"));
+    const host = ssh.getByLabelText("Hostname or IP");
+    const button = ssh.getByRole("button", { name: "Probe Remote GPU" });
     fireEvent.change(host, { target: { value: "new.example" } });
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(invokeMock.mock.calls.some(([c]) => c === "studio_ssh_probe")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Save SSH Host" }));
+    fireEvent.click(ssh.getByRole("button", { name: "Save SSH Host" }));
     await waitFor(() => expect(button).toBeEnabled());
+    expect(invokeMock).toHaveBeenCalledWith("studio_ssh_configure", expect.objectContaining({ hostname: "new.example" }));
     fireEvent.click(button);
+    expect(invokeMock).toHaveBeenCalledWith("studio_ssh_probe", { hostId: "default" });
     fireEvent.change(host, { target: { value: "another.example" } });
     await act(async () => probe.resolve({ target: "old-probe", reachable: true }));
     expect(screen.queryByTestId("ssh-probe-panel")).not.toBeInTheDocument();

@@ -4,6 +4,19 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-11
+
+### Changed
+
+- **Desktop sidebar** now lists Home, Data (Data Hub), Model Studio, Eval Lab, and Settings as its five routes.
+- **Data Hub** brings imports, jobs, and datasets into one view with a workspace folder picker and a drag-and-drop area for local files.
+- **Model Studio Fine-Tune** uses redesigned cards and a three-tab compute selector for Fine-Tune Local, SSH GPU, and Colab.
+- **Hugging Face Hub** searches the Hub in real time and removes the offline search catalog. The model README card renders a safe subset of Markdown, strips raw HTML, and displays link labels as plain text to prevent cross-site scripting (XSS).
+
+### Fixed
+
+- **Bundled sidecar** dispatches `dataforge-sidecar --cli` to the DataForge CLI entry point, fixing `DF624`.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added

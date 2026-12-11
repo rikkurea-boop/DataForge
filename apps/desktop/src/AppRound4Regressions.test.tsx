@@ -36,6 +36,8 @@ describe("App Round 4 regressions", () => {
       if (command === "workspace_check" || command === "workspace_select") return workspace;
       if (command === "workspace_recent") return { workspaces: [{ id: "same", displayName: "workspace", active: true }] };
       if (command === "job_list_recent") return { jobs: [] };
+      if (command === "dataset_list") return { datasets: [] };
+      if (command === "review_list") return { items: [] };
       if (command === "source_select_file") return { displayName: "keep.txt", suffix: ".txt", sizeBytes: 10 };
       if (command === "profile_list_for_suffix" || command === "profile_list") return { profiles: [{ id: "text", available: true }] };
       if (command === "plugin_list") return { plugins: [], developer_mode: false, capabilities };
@@ -51,13 +53,16 @@ describe("App Round 4 regressions", () => {
     const fallback = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (command: string) => command === "workspace_select" ? picker.promise : fallback(command));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Choose file" }));
-    await screen.findByText(/keep.txt/);
-    fireEvent.click(screen.getByRole("button", { name: "Open workspace" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch workspace" })).toHaveTextContent("workspace"));
+    const sourcePicker = screen.getByTestId("import-open-dropzone");
+    const workspacePicker = screen.getByTestId("workspace-folder-btn");
+    fireEvent.click(sourcePicker);
+    await waitFor(() => expect(sourcePicker).toHaveTextContent("keep.txt"));
+    fireEvent.click(workspacePicker);
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("workspace_select", undefined));
-    expect(screen.getByText(/keep.txt/)).toBeInTheDocument();
+    expect(screen.getByTestId("import-open-dropzone")).toHaveTextContent("keep.txt");
     await act(async () => picker.resolve(outcome === "cancelled" ? { state: "not_selected" } : workspace));
-    expect(screen.getByText(/keep.txt/)).toBeInTheDocument();
+    expect(screen.getByTestId("import-open-dropzone")).toHaveTextContent("keep.txt");
     expect(screen.getByRole("button", { name: "Switch workspace" })).toHaveTextContent("workspace");
   });
 
@@ -81,7 +86,7 @@ describe("App Round 4 regressions", () => {
       return original(handler, delay, ...args);
     });
     const view = render(<App />);
-    await screen.findByRole("heading", { name: "A calmer place to prepare data." });
+    await screen.findByRole("heading", { name: "Recent work" });
     await waitFor(() => expect(scheduled.size).toBe(2));
     const initialHealth = invokeMock.mock.calls.filter(([c]) => c === "health_ping").length;
     const initialJobs = invokeMock.mock.calls.filter(([c]) => c === "job_list_recent").length;
@@ -120,12 +125,13 @@ describe("App Round 4 regressions", () => {
     }
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("plugin_install_status", { installId: "install" }));
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
-    fireEvent.click(within(navigation).getByRole("link", { name: "Jobs" }));
-    await screen.findByRole("heading", { name: "Jobs", level: 1 });
+    fireEvent.click(within(navigation).getByRole("link", { name: "Data" }));
+    await screen.findByRole("heading", { name: "Data", level: 1 });
+    await screen.findByTestId("import-jobs-progress");
     done = true;
     await act(async () => status.resolve({ install_id: "install", state: "INSTALLING" }));
     await waitFor(() => expect(invokeMock.mock.calls.filter(([c]) => c === "plugin_install_status")).toHaveLength(2));
-    fireEvent.click(within(navigation).getByRole("link", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     await screen.findByText(kind === "asr" ? /runtime is installed in its isolated environment/ : /Unverified code remains blocked/);
     expect(document.querySelector(".plugin-install-progress")).toBeNull();
   });

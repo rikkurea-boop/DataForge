@@ -17,19 +17,17 @@ import {
   type RecentWorkspaceItem,
   type SelectedFile,
   type SourceIngestResult,
+  type StudioHfStatus,
   type StudioSftImportResult,
   type UrlInspection,
   type WorkspaceResult,
 } from "./desktopIpc";
 import { AppErrorBoundary, PaneErrorBoundary } from "./ErrorBoundary";
 import { ContextHelpDialog, type HelpRoute } from "./ContextHelp";
-import { redactSensitiveText } from "./cliRedaction";
+import { CLI_REDACTED, redactSensitiveText } from "./cliRedaction";
 
-const DatasetsPage = lazy(() => import("./DatasetReviewPages").then((m) => ({ default: memo(m.DatasetsPage) })));
-const ReviewPage = lazy(() => import("./DatasetReviewPages").then((m) => ({ default: memo(m.ReviewPage) })));
+import { DataHubPage, type DataHubTab, type DatasetSubMode } from "./DataHubPage";
 const HomeDataSummary = lazy(() => import("./DatasetReviewPages").then((m) => ({ default: memo(m.HomeDataSummary) })));
-const SearchPage = lazy(() => import("./D5Pages").then((m) => ({ default: memo(m.SearchPage) })));
-const ExportPage = lazy(() => import("./D5Pages").then((m) => ({ default: memo(m.ExportPage) })));
 const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
 const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
 const EvalLabPage = lazy(() => import("./studio/EvalLabPage").then((m) => ({ default: m.EvalLabPage })));
@@ -56,112 +54,59 @@ type Theme = "system" | "light" | "dark";
 type OnboardingStep = "welcome" | "workspace" | "readiness" | null;
 type RouteId =
   | "home"
-  | "sources"
-  | "jobs"
-  | "datasets"
-  | "review"
-  | "search"
-  | "export"
+  | "data"
   | "studio"
   | "eval"
   | "diagnostics"
   | "settings";
 
-type StepGroup = "start" | "step1" | "step2" | "step3" | "system";
+type LegacyRouteId = "sources" | "jobs" | "datasets" | "review" | "search" | "export";
+type AnyRouteTarget = RouteId | LegacyRouteId;
+
+const LEGACY_ROUTE_IDS = new Set<string>(["sources", "jobs", "datasets", "review", "search", "export"]);
 
 type Route = {
   id: RouteId;
   label: string;
-  stepGroup: StepGroup;
-  stepNumber?: "1" | "2" | "3" | "4";
-  secondary?: boolean;
   icon: string;
 };
 
 const routes: Route[] = [
   {
     id: "home",
-    label: "Overview",
-    stepGroup: "start",
+    label: "Home",
     icon: "home",
   },
   {
-    id: "sources",
-    label: "Import",
-    stepGroup: "step1",
-    stepNumber: "1",
-    icon: "source",
-  },
-  {
-    id: "jobs",
-    label: "Jobs",
-    stepGroup: "step1",
-    secondary: true,
-    icon: "jobs",
-  },
-  {
-    id: "datasets",
-    label: "Datasets",
-    stepGroup: "step2",
-    stepNumber: "2",
+    id: "data",
+    label: "Data",
     icon: "datasets",
-  },
-  {
-    id: "review",
-    label: "Review",
-    stepGroup: "step2",
-    secondary: true,
-    icon: "review",
-  },
-  {
-    id: "search",
-    label: "Search",
-    stepGroup: "step2",
-    secondary: true,
-    icon: "search",
-  },
-  {
-    id: "export",
-    label: "Export",
-    stepGroup: "step2",
-    secondary: true,
-    icon: "export",
   },
   {
     id: "studio",
     label: "Model Studio",
-    stepGroup: "step3",
-    stepNumber: "3",
     icon: "spark",
   },
   {
     id: "eval",
     label: "Eval Lab",
-    stepGroup: "step3",
-    stepNumber: "4",
-    icon: "diagnostics",
-  },
-  {
-    id: "diagnostics",
-    label: "Diagnostics",
-    stepGroup: "system",
     icon: "diagnostics",
   },
   {
     id: "settings",
     label: "Settings",
-    stepGroup: "system",
     icon: "settings",
   },
 ];
 
-const stepGroupHeadings: Record<StepGroup, TranslationKey> = {
-  start: "nav.stepStart",
-  step1: "nav.step1",
-  step2: "nav.step2",
-  step3: "nav.step3",
-  system: "nav.system",
-};
+const allRoutes: Route[] = [
+  ...routes,
+  {
+    id: "diagnostics",
+    label: "Diagnostics",
+    icon: "diagnostics",
+  },
+];
 
 const DEFAULT_OPEN_TABS: RouteId[] = ["home"];
 
@@ -186,12 +131,7 @@ function clampNumber(value: number, min: number, max: number): number {
 
 const routeKeys: Record<RouteId, { label: TranslationKey; description: TranslationKey; emptyTitle: TranslationKey; emptyBody: TranslationKey }> = {
   home: { label: "nav.overview", description: "route.overview.description", emptyTitle: "empty.overview.title", emptyBody: "empty.overview.body" },
-  sources: { label: "nav.import", description: "route.import.description", emptyTitle: "empty.import.title", emptyBody: "empty.import.body" },
-  jobs: { label: "nav.jobs", description: "route.jobs.description", emptyTitle: "empty.jobs.title", emptyBody: "empty.jobs.body" },
-  datasets: { label: "nav.datasets", description: "route.datasets.description", emptyTitle: "empty.datasets.title", emptyBody: "empty.datasets.body" },
-  review: { label: "nav.review", description: "route.review.description", emptyTitle: "empty.review.title", emptyBody: "empty.review.body" },
-  search: { label: "nav.search", description: "route.search.description", emptyTitle: "empty.search.title", emptyBody: "empty.search.body" },
-  export: { label: "nav.export", description: "route.export.description", emptyTitle: "empty.export.title", emptyBody: "empty.export.body" },
+  data: { label: "nav.dataHub", description: "route.data.description", emptyTitle: "empty.data.title", emptyBody: "empty.data.body" },
   studio: { label: "nav.studio", description: "route.studio.description", emptyTitle: "empty.studio.title", emptyBody: "empty.studio.body" },
   eval: { label: "nav.eval", description: "route.eval.description", emptyTitle: "empty.eval.title", emptyBody: "empty.eval.body" },
   diagnostics: { label: "nav.diagnostics", description: "route.diagnostics.description", emptyTitle: "empty.diagnostics.title", emptyBody: "empty.diagnostics.body" },
@@ -209,7 +149,7 @@ function readTheme(): Theme {
 }
 
 function readOpenTabs(initialRoute: RouteId): RouteId[] {
-  const validIds = new Set<RouteId>(routes.map((item) => item.id));
+  const validIds = new Set<RouteId>(allRoutes.map((item) => item.id));
   try {
     const raw = window.localStorage.getItem(openTabsKey);
     if (raw) {
@@ -281,9 +221,45 @@ function readPanelHeight(): number {
   return DEFAULT_PANEL_HEIGHT;
 }
 
-function currentRoute(): RouteId {
-  const id = window.location.hash.replace(/^#\/?/, "").split("?")[0] as RouteId;
-  return routes.some((route) => route.id === id) ? id : "home";
+function parseLocationHash(): {
+  route: RouteId;
+  dataTab: DataHubTab;
+  datasetMode: DatasetSubMode;
+  searchQuery: string;
+  exportOpen: boolean;
+} {
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf("?");
+  const rawPath = (qIdx >= 0 ? hash.slice(0, qIdx) : hash).replace(/^#\/?/, "");
+  const params = new URLSearchParams(qIdx >= 0 ? hash.slice(qIdx + 1) : "");
+  if (rawPath === "sources" || rawPath === "jobs") {
+    return { route: "data", dataTab: "import", datasetMode: "datasets", searchQuery: "", exportOpen: false };
+  }
+  if (rawPath === "datasets") {
+    return { route: "data", dataTab: "datasets", datasetMode: "datasets", searchQuery: "", exportOpen: false };
+  }
+  if (rawPath === "review") {
+    return { route: "data", dataTab: "datasets", datasetMode: "review", searchQuery: "", exportOpen: false };
+  }
+  if (rawPath === "search") {
+    return { route: "data", dataTab: "datasets", datasetMode: "datasets", searchQuery: params.get("q") ?? "", exportOpen: false };
+  }
+  if (rawPath === "export") {
+    return { route: "data", dataTab: "datasets", datasetMode: "datasets", searchQuery: "", exportOpen: true };
+  }
+  if (rawPath === "data") {
+    const tabParam = params.get("tab");
+    const modeParam = params.get("mode");
+    return {
+      route: "data",
+      dataTab: tabParam === "datasets" || modeParam === "review" ? "datasets" : "import",
+      datasetMode: modeParam === "review" ? "review" : "datasets",
+      searchQuery: params.get("q") ?? "",
+      exportOpen: params.get("export") === "1",
+    };
+  }
+  const route = allRoutes.some((item) => item.id === rawPath) ? (rawPath as RouteId) : "home";
+  return { route, dataTab: "import", datasetMode: "datasets", searchQuery: "", exportOpen: false };
 }
 
 function stateForError(error: unknown): BackendStatus["state"] {
@@ -299,14 +275,6 @@ function workspaceStateLabel(state: WorkspaceResult["state"], t: (key: Translati
 
 function serviceStateLabel(state: BackendStatus["state"], t: (key: TranslationKey) => string): string {
   return t(({ starting: "status.starting", connected: "status.ready", unavailable: "status.needsAttention", disconnected: "status.notReady" } as const)[state]);
-}
-
-function profileLabel(profile: ProfileCapability["id"], t: (key: TranslationKey) => string): string {
-  return t(({ text: "profile.text", subtitle: "profile.subtitle", document: "profile.document", media: "profile.media" } as const)[profile]);
-}
-
-function urlClassLabel(urlClass: string, t: (key: TranslationKey) => string): string {
-  return urlClass === "DIRECT_FILE" ? t("import.urlClass.direct") : t("import.urlClass.web");
 }
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
@@ -347,16 +315,21 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 }
 
 function defaultSplitFor(primary: RouteId): RouteId {
-  if (primary === "sources" || primary === "jobs" || primary === "datasets" || primary === "review") return "studio";
+  if (primary === "data") return "studio";
   if (primary === "studio") return "eval";
   if (primary === "eval") return "studio";
-  return "review";
+  return "data";
 }
 
 function AppShell() {
   const { t, language, setLanguage } = useI18n();
-  const [active, setActive] = useState<RouteId>(currentRoute);
-  const [openTabs, setOpenTabs] = useState<RouteId[]>(() => readOpenTabs(currentRoute()));
+  const [initialHash] = useState(parseLocationHash);
+  const [active, setActive] = useState<RouteId>(initialHash.route);
+  const [dataTab, setDataTab] = useState<DataHubTab>(initialHash.dataTab);
+  const [datasetMode, setDatasetMode] = useState<DatasetSubMode>(initialHash.datasetMode);
+  const [dataSearchQuery, setDataSearchQuery] = useState(initialHash.searchQuery);
+  const [dataExportOpen, setDataExportOpen] = useState(initialHash.exportOpen);
+  const [openTabs, setOpenTabs] = useState<RouteId[]>(() => readOpenTabs(initialHash.route));
   const [splitRoute, setSplitRoute] = useState<RouteId | null>(null);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
@@ -393,7 +366,6 @@ function AppShell() {
   const localIngestion = useRef<{ file: SelectedFile; result: SourceIngestResult } | null>(null);
   const selectedFileRef = useRef(selectedFile);
   selectedFileRef.current = selectedFile;
-  const [sourceResult, setSourceResult] = useState<SourceIngestResult | null>(null);
   const [sftImportResult, setSftImportResult] = useState<StudioSftImportResult | null>(null);
   const [sftImportNonce, setSftImportNonce] = useState(0);
   const [urlDraft, setUrlDraft] = useState("");
@@ -416,7 +388,7 @@ function AppShell() {
     power?: "on" | "off" | "toggle";
     target?: string;
   } | null>(null);
-  const route = routes.find((item) => item.id === active) ?? routes[0];
+  const route = allRoutes.find((item) => item.id === active) ?? allRoutes[0];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousView = useRef<string | null>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
@@ -429,7 +401,7 @@ function AppShell() {
   const panelOpenRef = useRef(panelOpen);
   const panelTabRef = useRef<BottomPanelTab>(panelTab);
   const agentActivityTimerRef = useRef<number | null>(null);
-  const navigateToRef = useRef<(id: RouteId, query?: string) => void>(() => undefined);
+  const navigateToRef = useRef<(id: AnyRouteTarget, query?: string) => void>(() => undefined);
   workspaceValidRef.current = workspace.state === "valid" && backend.state === "connected";
   activeRouteRef.current = active;
   agentAutoFollowRef.current = agentAutoFollow;
@@ -437,7 +409,17 @@ function AppShell() {
   panelTabRef.current = panelTab;
   const showingOnboarding = active === "home" && onboardingStep !== null;
   const routeLabel = t(routeKeys[route.id].label);
-  const helpRoute = (route.id === "home" ? "overview" : route.id === "sources" ? "import" : route.id) as HelpRoute;
+  const helpRoute = (
+    route.id === "home"
+      ? "overview"
+      : route.id === "data"
+        ? dataTab === "datasets"
+          ? datasetMode === "review"
+            ? "review"
+            : "datasets"
+          : "data"
+        : route.id
+  ) as HelpRoute;
   const closeHelp = useCallback(() => setHelpOpen(false), []);
 
   const refreshJobs = useCallback(async function refreshJobs(): Promise<void> {
@@ -590,9 +572,15 @@ function AppShell() {
 
   useEffect(() => {
     const syncRoute = () => {
-      const route = currentRoute();
-      setActive(route);
-      setSplitRoute((current) => current === route ? defaultSplitFor(route) : current);
+      const parsed = parseLocationHash();
+      setActive(parsed.route);
+      if (parsed.route === "data") {
+        setDataTab(parsed.dataTab);
+        setDatasetMode(parsed.datasetMode);
+        setDataSearchQuery(parsed.searchQuery);
+        setDataExportOpen(parsed.exportOpen);
+      }
+      setSplitRoute((current) => current === parsed.route ? defaultSplitFor(parsed.route) : current);
     };
     window.addEventListener("hashchange", syncRoute);
     return () => window.removeEventListener("hashchange", syncRoute);
@@ -870,17 +858,20 @@ function AppShell() {
 
     const target = event.targetRoute;
     const isRouteValid =
-      typeof target === "string" && routes.some((item) => item.id === target);
+      typeof target === "string"
+      && (allRoutes.some((item) => item.id === target) || LEGACY_ROUTE_IDS.has(target));
     const shouldFollow =
       event.method === "live.ui.navigate" || agentAutoFollowRef.current;
     if (isRouteValid && shouldFollow) {
-      navigateToRef.current(target as RouteId, event.targetQuery || undefined);
+      navigateToRef.current(target as AnyRouteTarget, event.targetQuery || undefined);
     }
 
     if (event.splitRoute !== undefined) {
       if (event.splitRoute === "") {
         setSplitRoute(null);
-      } else if (routes.some((item) => item.id === event.splitRoute)) {
+      } else if (LEGACY_ROUTE_IDS.has(event.splitRoute)) {
+        setSplitRoute("data");
+      } else if (allRoutes.some((item) => item.id === event.splitRoute)) {
         setSplitRoute(event.splitRoute as RouteId);
       }
     }
@@ -950,12 +941,11 @@ function AppShell() {
               setSelectedFile(selected);
               selectedFileRef.current = selected;
               localIngestion.current = null;
-              setSourceResult(null);
               const prof = await desktopIpc.listProfiles();
               if (generation !== workspaceGeneration.current) return;
               setProfiles(prof.profiles);
               setSelectedProfile(prof.profiles.find((item) => item.available)?.id ?? "");
-              navigateTo("sources");
+              navigateTo("data", "tab=import");
               const msg = t("drop.sourceReady", { name: selected.displayName });
               pushToast({ kind: "success", title: msg });
               appendOutput({ level: "success", source: "drop", message: msg });
@@ -965,7 +955,7 @@ function AppShell() {
               setSftImportResult(imported);
               setSftImportNonce((n) => n + 1);
               if (activeRouteRef.current !== "studio") {
-                navigateTo("sources");
+                navigateTo("data", "tab=import");
               }
               const msg = t("drop.pairsImported", {
                 count: imported.accepted_count,
@@ -1004,15 +994,23 @@ function AppShell() {
     };
   }, [t, handleAgentSyncEvent]);
 
-  const link = (id: RouteId) => `#/${id}`;
-  const closedRoutes = routes.filter((item) => !openTabs.includes(item.id));
-  const tabMenuRoutes = closedRoutes.length > 0 ? closedRoutes : routes;
+  const link = (id: AnyRouteTarget) => `#/${id}`;
+  const closedRoutes = allRoutes.filter((item) => !openTabs.includes(item.id));
+  const tabMenuRoutes = closedRoutes.length > 0 ? closedRoutes : allRoutes;
 
-  function navigateTo(id: RouteId, query?: string) {
+  function navigateTo(id: AnyRouteTarget, query?: string) {
     window.location.hash = query ? `#/${id}?${query}` : `#/${id}`;
-    setActive(id);
-    setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    setSplitRoute((prev) => (prev === id ? defaultSplitFor(id) : prev));
+    const parsed = parseLocationHash();
+    const resolvedRoute = parsed.route;
+    setActive(resolvedRoute);
+    if (resolvedRoute === "data") {
+      setDataTab(parsed.dataTab);
+      setDatasetMode(parsed.datasetMode);
+      setDataSearchQuery(parsed.searchQuery);
+      setDataExportOpen(parsed.exportOpen);
+    }
+    setOpenTabs((prev) => (prev.includes(resolvedRoute) ? prev : [...prev, resolvedRoute]));
+    setSplitRoute((prev) => (prev === resolvedRoute ? defaultSplitFor(resolvedRoute) : prev));
     setTabMenuOpen(false);
     setBreadcrumbMenuOpen(false);
   }
@@ -1085,7 +1083,6 @@ function AppShell() {
     selectedFileRef.current = null;
     localIngestion.current = null;
     setProfiles([]);
-    setSourceResult(null);
     setSftImportResult(null);
     setUrlInspection(null);
     setUrlProfiles([]);
@@ -1164,7 +1161,6 @@ function AppShell() {
       setSelectedFile(selected);
       selectedFileRef.current = selected;
       localIngestion.current = null;
-      setSourceResult(null);
       const result = await desktopIpc.listProfiles();
       if (!isCurrent()) return;
       setProfiles(result.profiles);
@@ -1218,14 +1214,14 @@ function AppShell() {
     await runAction(async (isCurrent) => {
       const imported = await desktopIpc.ingestUrl(urlInspection.canonicalUrl);
       if (!isCurrent()) return;
-      setSourceResult(imported);
       await desktopIpc.submitJob(imported.materializationId, selectedUrlProfile);
       if (!isCurrent()) return;
       await refreshJobs();
       if (!isCurrent()) return;
       pushToast({ kind: "success", title: t("toast.jobSubmitted") });
       appendOutput({ level: "success", source: "jobs", message: `${t("toast.jobSubmitted")} (${selectedUrlProfile})` });
-      window.location.hash = "#/jobs";
+      setDataTab("import");
+      window.location.hash = "#/data?tab=import";
     });
   }
 
@@ -1238,14 +1234,14 @@ function AppShell() {
         : await desktopIpc.ingestSelectedFile();
       if (!isCurrent() || selectedFileRef.current !== file) return;
       localIngestion.current = { file, result: imported };
-      setSourceResult(imported);
       await desktopIpc.submitJob(imported.materializationId, selectedProfile);
       if (!isCurrent()) return;
       await refreshJobs();
       if (!isCurrent()) return;
       pushToast({ kind: "success", title: t("toast.jobSubmitted") });
       appendOutput({ level: "success", source: "jobs", message: `${t("toast.jobSubmitted")} (${selectedProfile})` });
-      window.location.hash = "#/jobs";
+      setDataTab("import");
+      window.location.hash = "#/data?tab=import";
     });
   }
 
@@ -1304,7 +1300,7 @@ function AppShell() {
     const actGroup = t("palette.groupActions");
     const readyForActions = workspace.state === "valid" && backend.state === "connected";
 
-    const items: CommandPaletteItem[] = routes.map((item) => ({
+    const items: CommandPaletteItem[] = allRoutes.map((item) => ({
       id: `nav:${item.id}`,
       group: navGroup,
       label: t(routeKeys[item.id].label),
@@ -1460,7 +1456,7 @@ function AppShell() {
   }, [active, backend.state, language, openTabs.length, paletteEntities, recentWorkspaces, showingOnboarding, t, workspace.state]);
 
   function renderRouteBody(targetRouteId: RouteId) {
-    const targetRoute = routes.find((item) => item.id === targetRouteId) ?? routes[0];
+    const targetRoute = allRoutes.find((item) => item.id === targetRouteId) ?? allRoutes[0];
     if (targetRouteId === "home") {
       if (!workspaceLoaded) {
         return <div className="empty-inline" role="status" aria-live="polite">{t("onboarding.connecting")}</div>;
@@ -1485,23 +1481,54 @@ function AppShell() {
       }
       return <HomePage go={link} backend={backend} workspace={workspace} jobs={jobs} onChooseWorkspace={chooseWorkspace} onInitializeWorkspace={initializeWorkspace} />;
     }
-    if (targetRouteId === "sources") {
-      return <SourcesPage workspace={workspace} selectedFile={selectedFile} profiles={profiles} selectedProfile={selectedProfile} sourceResult={localIngestion.current?.file === selectedFile ? localIngestion.current.result : null} sftImportResult={sftImportResult} urlDraft={urlDraft} urlInspection={urlInspection} urlProfiles={urlProfiles} selectedUrlProfile={selectedUrlProfile} busy={busy} onUrlChange={changeUrl} onInspectUrl={inspectUrl} onSelectUrlProfile={setSelectedUrlProfile} onImportUrlAndStart={importUrlAndStart} onChooseWorkspace={chooseWorkspace} onInitializeWorkspace={initializeWorkspace} onChooseSource={chooseSource} onImportSftPairs={importSftPairs} onSelectProfile={setSelectedProfile} onImportAndStart={importAndStart} />;
-    }
-    if (targetRouteId === "jobs") {
-      return <JobsPage jobs={jobs} workspace={workspace} sourceResult={sourceResult} busy={busy} onRefresh={() => runAction(async () => { await refreshWorkspace(); })} onChange={changeJob} />;
-    }
-    if (targetRouteId === "datasets") {
-      return <DatasetsPage ready={workspace.state === "valid" && backend.state === "connected"} />;
-    }
-    if (targetRouteId === "review") {
-      return <ReviewPage ready={workspace.state === "valid" && backend.state === "connected"} />;
-    }
-    if (targetRouteId === "search") {
-      return <SearchPage ready={workspace.state === "valid" && backend.state === "connected"} />;
-    }
-    if (targetRouteId === "export") {
-      return <ExportPage ready={workspace.state === "valid" && backend.state === "connected"} />;
+    if (targetRouteId === "data") {
+      return (
+        <DataHubPage
+          activeTab={dataTab}
+          onSelectTab={(tab) => {
+            setDataTab(tab);
+            if (tab === "import") {
+              window.location.hash = "#/data?tab=import";
+            } else {
+              setDatasetMode("datasets");
+              window.location.hash = "#/data?tab=datasets";
+            }
+          }}
+          datasetMode={datasetMode}
+          onChangeDatasetMode={(nextMode) => {
+            setDatasetMode(nextMode);
+            window.location.hash = nextMode === "review" ? "#/review" : "#/data?tab=datasets";
+          }}
+          initialSearchQuery={dataSearchQuery}
+          initialExportOpen={dataExportOpen}
+          ready={workspace.state === "valid" && backend.state === "connected"}
+          workspace={workspace}
+          isDraggingFile={isDraggingFile}
+          selectedFile={selectedFile}
+          profiles={profiles}
+          selectedProfile={selectedProfile}
+          sourceResult={localIngestion.current?.file === selectedFile ? localIngestion.current.result : null}
+          sftImportResult={sftImportResult}
+          urlDraft={urlDraft}
+          urlInspection={urlInspection}
+          urlProfiles={urlProfiles}
+          selectedUrlProfile={selectedUrlProfile}
+          jobs={jobs}
+          busy={busy}
+          onChooseWorkspace={() => void chooseWorkspace("open")}
+          onInitializeWorkspace={() => void initializeWorkspace()}
+          onChooseSource={() => void chooseSource()}
+          onImportSftPairs={() => void importSftPairs()}
+          onSelectProfile={setSelectedProfile}
+          onImportAndStart={() => void importAndStart()}
+          onUrlChange={changeUrl}
+          onInspectUrl={() => void inspectUrl()}
+          onSelectUrlProfile={setSelectedUrlProfile}
+          onImportUrlAndStart={() => void importUrlAndStart()}
+          onRefreshJobs={() => void runAction(async () => { await refreshWorkspace(); })}
+          onChangeJob={(jobId, op) => void changeJob(jobId, op)}
+        />
+      );
     }
     if (targetRouteId === "studio") {
       return (
@@ -1536,6 +1563,8 @@ function AppShell() {
       return (
         <SettingsPage
           pluginInstallation={pluginInstallation}
+          ready={workspace.state === "valid" && backend.state === "connected"}
+          workspaceKey={`${workspace.workspaceId}:${workspace.state}`}
           theme={theme}
           setTheme={setTheme}
           language={language}
@@ -1568,46 +1597,25 @@ function AppShell() {
         </a>
 
         <nav className="primary-nav" aria-label={t("app.mainNavigation")}>
-          {(["start", "step1", "step2", "step3", "system"] as const).map((group) => {
-            const groupRoutes = routes.filter((item) => item.stepGroup === group);
-            const title = t(stepGroupHeadings[group]);
-            return (
-              <div className="nav-group" key={group}>
-                <h2 className="nav-heading">{title}</h2>
-                {groupRoutes.map((item) => {
-                  const label = t(routeKeys[item.id].label);
-                  const tooltip = item.stepNumber
-                    ? `${t("nav.stepPrefix", { n: item.stepNumber })} · ${label}`
-                    : label;
-                  return (
-                    <a
-                      key={item.id}
-                      className={`nav-link${item.secondary ? " nav-link-secondary" : ""}${active === item.id ? " active" : ""}`}
-                      href={link(item.id)}
-                      title={tooltip}
-                      data-tooltip={sidebarCollapsed ? tooltip : undefined}
-                      aria-current={active === item.id ? "page" : undefined}
-                    >
-                      {sidebarCollapsed ? (
-                        <>
-                          <Icon name={item.icon} size={17} />
-                          {item.stepNumber && (
-                            <span className="nav-step-pill" aria-hidden="true">{item.stepNumber}</span>
-                          )}
-                        </>
-                      ) : item.stepNumber ? (
-                        <span className="nav-step-badge" aria-hidden="true">{item.stepNumber}</span>
-                      ) : (
-                        <Icon name={item.icon} />
-                      )}
-                      <span className="nav-link-label">{label}</span>
-                      {active === item.id && <span className="nav-active-mark" aria-hidden="true" />}
-                    </a>
-                  );
-                })}
-              </div>
-            );
-          })}
+          <div className="nav-group">
+            {routes.map((item) => {
+              const label = t(routeKeys[item.id].label);
+              return (
+                <a
+                  key={item.id}
+                  className={`nav-link${active === item.id ? " active" : ""}`}
+                  href={link(item.id)}
+                  title={label}
+                  data-tooltip={sidebarCollapsed ? label : undefined}
+                  aria-current={active === item.id ? "page" : undefined}
+                >
+                  <Icon name={item.icon} size={sidebarCollapsed ? 17 : 18} />
+                  <span className="nav-link-label">{label}</span>
+                  {active === item.id && <span className="nav-active-mark" aria-hidden="true" />}
+                </a>
+              );
+            })}
+          </div>
         </nav>
 
         {!sidebarCollapsed && (
@@ -1647,7 +1655,7 @@ function AppShell() {
 
           <div className="editor-tabs-list" role="tablist" aria-label={t("app.openTabs")}>
             {openTabs.map((tabId) => {
-              const tabRoute = routes.find((item) => item.id === tabId) ?? routes[0];
+              const tabRoute = allRoutes.find((item) => item.id === tabId) ?? allRoutes[0];
               const tabLabel = t(routeKeys[tabId].label);
               return (
                 <div
@@ -1789,8 +1797,6 @@ function AppShell() {
           <div className="breadcrumb" ref={breadcrumbMenuRef}>
             <span>DataForge</span>
             <Icon name="chevron" size={12} />
-            <span>{t(stepGroupHeadings[route.stepGroup])}</span>
-            <Icon name="chevron" size={12} />
             <div className="breadcrumb-jump-wrap">
               <button
                 type="button"
@@ -1805,7 +1811,7 @@ function AppShell() {
               </button>
               {breadcrumbMenuOpen && (
                 <div className="editor-tab-menu breadcrumb-jump-menu" role="menu" aria-label={t("workbench.breadcrumbJump")}>
-                  {routes.map((item) => (
+                  {allRoutes.map((item) => (
                     <button
                       key={`crumb-${item.id}`}
                       type="button"
@@ -1813,9 +1819,7 @@ function AppShell() {
                       className={`editor-tab-menu-item${active === item.id ? " active" : ""}`}
                       onClick={() => navigateTo(item.id)}
                     >
-                      {item.stepNumber
-                        ? <span className="nav-step-badge" aria-hidden="true">{item.stepNumber}</span>
-                        : <Icon name={item.icon} size={13} />}
+                      <Icon name={item.icon} size={13} />
                       <span>{t(routeKeys[item.id].label)}</span>
                     </button>
                   ))}
@@ -1830,13 +1834,32 @@ function AppShell() {
             className="page-scroll"
             style={splitRoute && !showingOnboarding ? { flex: `0 0 ${splitRatio * 100}%` } : undefined}
           >
-            <section className="page-heading">
-              <div>
-                {showingOnboarding && <div className="eyebrow">{t("onboarding.gettingStarted")}</div>}
-                <h1 ref={headingRef} tabIndex={-1}>{showingOnboarding ? onboardingStep === "welcome" ? t("onboarding.welcome") : onboardingStep === "workspace" ? t("onboarding.chooseWorkspace") : t("onboarding.systemCheck") : route.id === "home" ? t("home.title") : routeLabel}</h1>
-                <p className="page-subtitle">{showingOnboarding ? t("onboarding.subtitle") : t(routeKeys[route.id].description)}</p>
-              </div>
+            <section className={`page-heading${route.id === "home" && !showingOnboarding ? " page-heading-compact" : ""}`}>
+              {route.id === "home" && !showingOnboarding ? (
+                <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t("nav.overview")}</h1>
+              ) : (
+                <div>
+                  {showingOnboarding && <div className="eyebrow">{t("onboarding.gettingStarted")}</div>}
+                  <h1 ref={headingRef} tabIndex={-1}>{showingOnboarding ? onboardingStep === "welcome" ? t("onboarding.welcome") : onboardingStep === "workspace" ? t("onboarding.chooseWorkspace") : t("onboarding.systemCheck") : routeLabel}</h1>
+                  {showingOnboarding && <p className="page-subtitle">{t("onboarding.subtitle")}</p>}
+                  {!showingOnboarding && route.id !== "data" && <p className="page-subtitle">{t(routeKeys[route.id].description)}</p>}
+                </div>
+              )}
               <div className="page-heading-actions">
+                {route.id === "data" && !showingOnboarding && (
+                  <button
+                    type="button"
+                    className={`workspace-folder-trigger${workspace.state === "valid" ? " is-valid" : ""}`}
+                    data-testid="workspace-folder-btn"
+                    aria-label={t("data.openWorkspaceTooltip")}
+                    title={workspace.state === "valid" && workspace.displayName ? `${t("import.using", { name: workspace.displayName })} — ${t("data.openWorkspaceTooltip")}` : t("data.openWorkspaceTooltip")}
+                    disabled={busy || backend.state !== "connected"}
+                    onClick={() => void chooseWorkspace("open")}
+                  >
+                    <Icon name="folder" size={16} />
+                    {workspace.state === "valid" && <span className="workspace-folder-dot" aria-hidden="true" />}
+                  </button>
+                )}
                 <button className="help-trigger" type="button" aria-label={t("help.open")} title={t("help.open")} onClick={() => setHelpOpen(true)}>?</button>
               </div>
             </section>
@@ -1902,9 +1925,9 @@ function AppShell() {
                       setSplitRoute(nextId);
                     }}
                   >
-                    {routes.map((item) => (
+                    {allRoutes.map((item) => (
                       <option key={`split-${item.id}`} value={item.id} disabled={item.id === active}>
-                        {item.stepNumber ? `${item.stepNumber}. ` : ""}{t(routeKeys[item.id].label)}
+                        {t(routeKeys[item.id].label)}
                       </option>
                     ))}
                   </select>
@@ -2120,26 +2143,19 @@ function HomePage({
   onInitializeWorkspace: () => void;
 }) {
   const { t } = useI18n();
-  const connectionMessage = backend.state === "connected"
-    ? workspace.state === "valid"
-      ? `${workspaceStateLabel(workspace.state, t)}${workspace.displayName ? `: ${workspace.displayName}` : "."}`
-      : workspace.state === "not_selected"
-        ? t("home.chooseLocalWorkspace")
-        : `${workspaceStateLabel(workspace.state, t)}. ${t("home.noChanges")}`
-    : backend.state === "starting"
-      ? t("home.checkingService")
-      : t("home.serviceUnavailable");
+  const connectionMessage = backend.state === "starting"
+    ? t("home.checkingService")
+    : t("home.serviceUnavailable");
   return (
     <div className="home-content">
       <section className="welcome-panel" aria-labelledby="welcome-title">
         <div className="welcome-copy">
           <div className="welcome-kicker"><span className="welcome-kicker-dot" /> {t("home.localWorkspace")}</div>
           <h2 id="welcome-title">{t("home.heroTitle")}<br /><em>{t("home.heroEmphasis")}</em></h2>
-          <p>{connectionMessage}</p>
           <div className="welcome-actions-row">
             <button className="primary-action" type="button" onClick={onChooseWorkspace} disabled={backend.state !== "connected"}>{t("home.openWorkspace")}</button>
             {workspace.state === "valid" && (
-              <a className="secondary-action" href={jobs.length === 0 ? go("sources") : go("studio")}>
+              <a className="secondary-action" href={jobs.length === 0 ? "#/data?tab=import" : go("studio")}>
                 {jobs.length === 0 ? t("home.startStep1") : t("home.openStep3")}
               </a>
             )}
@@ -2154,16 +2170,16 @@ function HomePage({
           <span className="section-caption">{workspaceStateLabel(workspace.state, t)}{workspace.displayName ? ` · ${workspace.displayName}` : ""}</span>
         </div>
         <div className="workflow-grid">
-          <WorkflowCard number="01" title={t("nav.import")} body={t("home.importBody")} icon="source" href={go("sources")} />
-          <WorkflowCard number="02" title={t("nav.datasets")} body={t("home.datasetsBody")} icon="datasets" href={go("datasets")} />
-          <WorkflowCard number="03" title={t("nav.studio")} body={t("home.studioBody")} icon="spark" href={go("studio")} />
-          <WorkflowCard number="04" title={t("nav.eval")} body={t("home.evalBody")} icon="diagnostics" href={go("eval")} />
+          <WorkflowCard number="01" title={t("nav.import")} icon="source" href="#/data?tab=import" />
+          <WorkflowCard number="02" title={t("nav.datasets")} icon="datasets" href="#/data?tab=datasets" />
+          <WorkflowCard number="03" title={t("nav.studio")} icon="spark" href={go("studio")} />
+          <WorkflowCard number="04" title={t("nav.eval")} icon="diagnostics" href={go("eval")} />
         </div>
       </section>
 
       {workspace.state === "valid" && (
         <section className="recent-jobs" aria-labelledby="recent-jobs-title">
-          <div className="section-title-row"><div><div className="eyebrow">{t("home.processingActivity")}</div><h2 id="recent-jobs-title">{t("home.recentJobs")}</h2></div><a className="banner-link" href={go("jobs")}>{t("home.openList")} <Icon name="chevron" size={14} /></a></div>
+          <div className="section-title-row"><div><div className="eyebrow">{t("home.processingActivity")}</div><h2 id="recent-jobs-title">{t("home.recentJobs")}</h2></div><a className="banner-link" href="#/data?tab=import">{t("home.openList")} <Icon name="chevron" size={14} /></a></div>
           {jobs.length === 0 ? <p className="muted-copy">{t("home.noJobs")}</p> : jobs.slice(0, 3).map((job) => <JobRow key={job.jobId} job={job} />)}
         </section>
       )}
@@ -2350,141 +2366,6 @@ function OnboardingPage({
   );
 }
 
-function SourcesPage({
-  workspace,
-  selectedFile,
-  profiles,
-  selectedProfile,
-  sourceResult,
-  sftImportResult,
-  urlDraft,
-  urlInspection,
-  urlProfiles,
-  selectedUrlProfile,
-  busy,
-  onChooseWorkspace,
-  onInitializeWorkspace,
-  onChooseSource,
-  onImportSftPairs,
-  onSelectProfile,
-  onImportAndStart,
-  onUrlChange,
-  onInspectUrl,
-  onSelectUrlProfile,
-  onImportUrlAndStart,
-}: {
-  workspace: WorkspaceResult;
-  selectedFile: SelectedFile | null;
-  profiles: ProfileCapability[];
-  selectedProfile: string;
-  sourceResult: SourceIngestResult | null;
-  sftImportResult: StudioSftImportResult | null;
-  urlDraft: string;
-  urlInspection: UrlInspection | null;
-  urlProfiles: ProfileCapability[];
-  selectedUrlProfile: string;
-  busy: boolean;
-  onChooseWorkspace: () => void;
-  onInitializeWorkspace: () => void;
-  onChooseSource: () => void;
-  onImportSftPairs: () => void;
-  onSelectProfile: (profile: string) => void;
-  onImportAndStart: () => void;
-  onUrlChange: (value: string) => void;
-  onInspectUrl: () => void;
-  onSelectUrlProfile: (profile: string) => void;
-  onImportUrlAndStart: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-      <section className="workflow-surface" aria-labelledby="sources-title">
-      <div className="workflow-step"><span className="step-number">1</span><div><h2 id="sources-title">{t("import.workspace")}</h2><p>{workspace.state === "valid" ? t("import.using", { name: workspace.displayName ?? t("import.localWorkspace") }) : workspaceStateLabel(workspace.state, t)}</p></div><button className="secondary-action" type="button" onClick={onChooseWorkspace} disabled={busy}>{t("import.openWorkspace")}</button></div>
-      {workspace.state === "missing" && <div className="inline-note">{t("import.folderMissing")}</div>}
-      {workspace.state === "missing" && <button className="primary-action" type="button" onClick={onInitializeWorkspace} disabled={busy}>{t("import.createInFolder")}</button>}
-      {workspace.state === "valid" ? (
-        <>
-          <div className="drop-hint">{t("drop.importHint")}</div>
-          <div className="workflow-step sft-quick-import">
-            <span className="step-number">★</span>
-            <div>
-              <h2>{t("import.sftTitle")}</h2>
-              <p>{t("import.sftBody")}</p>
-            </div>
-            <button className="primary-action" type="button" onClick={onImportSftPairs} disabled={busy}>
-              {t("import.sftButton")}
-            </button>
-          </div>
-          {sftImportResult && (
-            <div className="source-result" role="status">
-              <strong>{t("import.sftReady")}: {sftImportResult.display_name}</strong>
-              <span>{t("import.sftSummary", { accepted: sftImportResult.accepted_count, format: sftImportResult.source_format.toUpperCase() })}</span>
-              {(sftImportResult.qa_warnings?.length ?? 0) > 0 && (
-                <div className="sft-qa-warnings">
-                  <strong>{t("import.sftQaTitle")}</strong>
-                  <ul>
-                    {sftImportResult.qa_warnings!.map((warn) => (
-                      <li key={warn.code} className={warn.severity === "warning" ? "qa-warn" : "qa-info"}>
-                        <code>{warn.code}</code>: {warn.message}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="welcome-actions-row">
-                <a
-                  className="primary-action"
-                  href={`#/studio?dataset=${encodeURIComponent(sftImportResult.manifest_artifact_id)}`}
-                >
-                  {t("import.sftGoToStudio")}
-                </a>
-              </div>
-            </div>
-          )}
-          <div className="workflow-step"><span className="step-number">2</span><div><h2>{t("import.oneFile")}</h2><p>{selectedFile ? `${selectedFile.displayName} · ${formatBytes(selectedFile.sizeBytes)} · ${selectedFile.suffix}` : t("import.fileHint")}</p></div><button className="secondary-action" type="button" onClick={onChooseSource} disabled={busy}>{t("import.chooseFile")}</button></div>
-          {selectedFile && <div className="profile-picker"><div><h2>{t("import.options")}</h2><p>{t("import.optionsHelp")}</p></div>{profiles.length === 0 ? <p className="muted-copy">{t("import.noOptions")}</p> : <div className="profile-options">{profiles.map((profile) => <label className={`profile-option${profile.available ? "" : " unavailable"}`} key={profile.id}><input type="radio" name="profile" value={profile.id} checked={selectedProfile === profile.id} disabled={!profile.available || busy} onChange={() => onSelectProfile(profile.id)} /><span><strong>{profileLabel(profile.id, t)}</strong><small>{profile.available ? t("import.ready") : profile.reason === "optional_runtime_unavailable" ? t("import.optionalNotInstalled") : t("import.notConfigured")}</small></span></label>)}</div>}</div>}
-          {sourceResult && <div className="source-result" role="status"><strong>{t("import.sourcePrepared")}</strong><span>{sourceResult.reused ? t("import.verifiedReused") : t("import.addedToWorkspace")}</span><details><summary>{t("import.technicalDetails")}</summary><dl><dt>{t("import.sourceId")}</dt><dd><code>{sourceResult.sourceAssetId}</code></dd><dt>{t("import.contentHash")}</dt><dd><code>{sourceResult.contentHash}</code></dd></dl></details></div>}
-          {selectedFile && <button className="primary-action" type="button" onClick={onImportAndStart} disabled={busy || !selectedProfile}>{busy ? t("import.sending") : t("import.start")}</button>}
-          <section className="url-import" aria-labelledby="url-import-title">
-            <div><h2 id="url-import-title">{t("import.fromUrl")}</h2><p>{t("import.urlHelp")}</p></div>
-            <label className="url-input-label" htmlFor="source-url">{t("import.urlLabel")}</label>
-            <div className="url-import-controls">
-              <input id="source-url" type="url" autoComplete="url" placeholder="https://example.com/file.txt" value={urlDraft} onChange={(event) => onUrlChange(event.currentTarget.value)} disabled={busy} />
-              <button className="secondary-action" type="button" onClick={onInspectUrl} disabled={busy || !urlDraft.trim()}>{busy ? t("import.checkingUrl") : t("import.analyzeUrl")}</button>
-            </div>
-            {urlInspection && <div className="url-inspection" role="status">
-              <strong>{t("import.urlReady", { kind: urlClassLabel(urlInspection.urlClass, t) })}</strong>
-              <code>{urlInspection.canonicalUrl}</code>
-              <span>{t("import.urlHandler", { plugin: urlInspection.pluginId, version: urlInspection.pluginVersion })}</span>
-              <span>{t("import.urlContent", { type: urlInspection.contentType, suffix: urlInspection.logicalSuffix, length: urlInspection.contentLength === null ? t("import.unknownSize") : formatBytes(urlInspection.contentLength) })}</span>
-              <span>{t("import.urlPermissions", { permissions: urlInspection.permissions.join(", ") })}</span>
-              {urlProfiles.length === 0 ? <p>{t("import.noOptions")}</p> : <div className="profile-options">{urlProfiles.map((profile) => <label className={`profile-option${profile.available ? "" : " unavailable"}`} key={profile.id}><input type="radio" name="url-profile" value={profile.id} checked={selectedUrlProfile === profile.id} disabled={!profile.available || busy} onChange={() => onSelectUrlProfile(profile.id)} /><span><strong>{profileLabel(profile.id, t)}</strong><small>{profile.available ? t("import.ready") : profile.reason === "optional_runtime_unavailable" ? t("import.optionalNotInstalled") : t("import.notConfigured")}</small></span></label>)}</div>}
-              {urlProfiles.some((profile) => profile.available) && <button className="primary-action" type="button" onClick={onImportUrlAndStart} disabled={busy || !selectedUrlProfile}>{busy ? t("import.sending") : t("import.importUrl")}</button>}
-            </div>}
-          </section>
-        </>
-      ) : <div className="empty-inline"><p>{t("import.chooseWorkspaceFirst")}</p></div>}
-    </section>
-  );
-}
-
-function JobsPage({ jobs, workspace, sourceResult, busy, onRefresh, onChange }: {
-  jobs: JobDetail[];
-  workspace: WorkspaceResult;
-  sourceResult: SourceIngestResult | null;
-  busy: boolean;
-  onRefresh: () => void;
-  onChange: (jobId: string, operation: "cancel" | "resume" | "retry") => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <section className="jobs-surface" aria-labelledby="jobs-title">
-      <div className="jobs-toolbar"><div><h2 id="jobs-title">{t("jobs.processingStatus")}</h2><p>{t("jobs.statusHelp")}</p></div><button className="secondary-action" type="button" onClick={onRefresh} disabled={busy}>{t("jobs.refresh")}</button></div>
-      {sourceResult && <div className="source-result" role="status"><strong>{t("jobs.sourceReady")}</strong><span>{sourceResult.reused ? t("import.verifiedReused") : t("import.addedToWorkspace")}</span><details><summary>{t("import.technicalDetails")}</summary><dl><dt>{t("import.sourceId")}</dt><dd><code>{sourceResult.sourceAssetId}</code></dd><dt>{t("import.contentHash")}</dt><dd><code>{sourceResult.contentHash}</code></dd></dl></details></div>}
-      {workspace.state !== "valid" ? <div className="empty-inline">{t("jobs.noWorkspace")}</div> : jobs.length === 0 ? <div className="empty-inline">{t("jobs.none")}</div> : <div className="job-list">{jobs.map((job) => <article className="job-card" key={job.jobId}><JobRow job={job} /><details className="job-technical-details"><summary>{t("jobs.workDetails")}</summary><div className="job-counts">{Object.entries(job.counts).filter(([, count]) => count > 0).map(([state, count]) => <span key={state}>{state}: {count}</span>)}</div><div className="job-tasks">{job.tasks.map((task) => <div className="task-row" key={task.taskId}><span>{task.taskKind}</span><strong>{task.state}</strong><span>{t("jobs.attempts", { count: task.attemptCount })}</span>{task.diagnosticCode && <code>{task.diagnosticCode}</code>}</div>)}</div>{job.tasksTruncated && <p>{t("jobs.onlyFirstItems")}</p>}</details><div className="job-actions">{job.canCancel && <button type="button" className="text-action danger-action" disabled={busy} onClick={() => onChange(job.jobId, "cancel")}>{t("jobs.cancel")}</button>}{job.canResume && <button type="button" className="text-action" disabled={busy} onClick={() => onChange(job.jobId, "resume")}>{t("jobs.resume")}</button>}{job.canRetry && <button type="button" className="text-action" disabled={busy} onClick={() => onChange(job.jobId, "retry")}>{t("jobs.retry")}</button>}{["COMPLETE", "SUCCEEDED", "COMPLETED"].includes(job.state) && <><a className="secondary-action" href="#/datasets">{t("jobs.openDatasets")}</a><a className="primary-action" href="#/studio">{t("jobs.openStudio")}</a></>}</div></article>)}</div>}
-    </section>
-  );
-}
-
 function JobRow({ job }: { job: JobDetail }) {
   const { t, language } = useI18n();
   const labels: Record<string, TranslationKey> = {
@@ -2501,18 +2382,13 @@ function JobRow({ job }: { job: JobDetail }) {
   return <div className="job-row"><span className={`job-state state-${job.state.toLowerCase()}`}>{t(labels[job.state] ?? "jobs.statusUnavailable")}</span><div className="job-summary"><strong>{t(job.expectedTaskCount === 1 ? "jobs.oneStep" : "jobs.manySteps", { count: job.expectedTaskCount })}</strong><span>{job.updatedAt ? t("jobs.updated", { date: new Date(job.updatedAt).toLocaleString(language === "vi" ? "vi-VN" : "en-US") }) : t("jobs.reportedByDataForge")}</span><details><summary>{t("import.technicalDetails")}</summary><dl><dt>{t("jobs.jobId")}</dt><dd><code>{job.jobId}</code></dd><dt>{t("jobs.backendState")}</dt><dd><code>{job.state}</code></dd><dt>{t("jobs.expectedWorkItems")}</dt><dd>{job.expectedTaskCount}</dd></dl></details></div></div>;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function WorkflowCard({ number, title, body, icon, href }: { number: string; title: string; body: string; icon: string; href: string }) {
+function WorkflowCard({ number, title, body, icon, href }: { number: string; title: string; body?: string; icon: string; href: string }) {
   return (
     <a className="workflow-card" href={href}>
       <span className="workflow-icon"><Icon name={icon} size={19} /></span>
       <span className="workflow-number">{number}</span>
-      <strong>{title}</strong><span className="workflow-body">{body}</span>
+      <strong>{title}</strong>
+      {body && <span className="workflow-body">{body}</span>}
       <span className="workflow-arrow" aria-hidden="true"><Icon name="chevron" size={17} /></span>
     </a>
   );
@@ -2533,8 +2409,125 @@ function EmptyPage({ route }: { route: Route }) {
   );
 }
 
+export function HfTokenSettingsCard({ ready }: { ready: boolean }) {
+  const { t } = useI18n();
+  const mounted = useRef(false);
+  const requestGeneration = useRef(0);
+  const [status, setStatus] = useState<StudioHfStatus | null>(null);
+  const [tokenInput, setTokenInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const request = ++requestGeneration.current;
+    if (!ready) {
+      setTokenInput("");
+      setStatus(null);
+      setBusy(false);
+      setErrorMsg(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const next = await desktopIpc.studioHfStatus(false);
+        if (!mounted.current || requestGeneration.current !== request) return;
+        setStatus(next);
+      } catch (error) {
+        if (!mounted.current || requestGeneration.current !== request) return;
+        if (error instanceof Error) setErrorMsg(redactSensitiveText(error.message));
+      }
+    })();
+  }, [ready]);
+
+  async function updateToken(action: "set" | "verify" | "clear", token?: string) {
+    const request = ++requestGeneration.current;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const next = await (action === "set"
+        ? desktopIpc.studioHfAuth(action, token)
+        : desktopIpc.studioHfAuth(action));
+      if (!mounted.current || requestGeneration.current !== request) return;
+      setStatus(next);
+      switch (action) {
+        case "set":
+          pushToast({ kind: "success", title: t("studio.hf.tokenSaved") });
+          break;
+        case "verify":
+          pushToast({ kind: "success", title: t("studio.hf.tokenVerified", { username: next.username || "user" }) });
+          break;
+        case "clear":
+          setTokenInput("");
+          pushToast({ kind: "info", title: t("studio.hf.tokenCleared") });
+          break;
+      }
+    } catch (error) {
+      if (!mounted.current || requestGeneration.current !== request) return;
+      const detail = (error instanceof Error && error.message) || t("common.error.action");
+      setErrorMsg(token && detail.includes(token) ? CLI_REDACTED : redactSensitiveText(detail));
+    } finally {
+      if (mounted.current && requestGeneration.current === request) setBusy(false);
+    }
+  }
+
+  async function handleSaveToken() {
+    const cleaned = tokenInput.trim();
+    if (!cleaned) return;
+    setTokenInput("");
+    await updateToken("set", cleaned);
+  }
+
+  return (
+    <article className="settings-card settings-hf-card" data-testid="settings-hf-token-card" aria-labelledby="hf-token-title">
+      <div className="settings-section-heading">
+        <div>
+          <div className="eyebrow">{t("settings.hfTokenSection")}</div>
+          <h2 id="hf-token-title">{t("settings.hfTokenTitle")}</h2>
+        </div>
+        <span className="d5-badge">
+          {status?.authenticated
+            ? t("studio.hf.authConnected", { target: status.username || status.token_masked || "Keychain" })
+            : t("studio.hf.authDisconnected")}
+        </span>
+      </div>
+      <p className="settings-intro">{t("settings.hfTokenHelp")}</p>
+      <label className="studio-field">
+        <span>{t("studio.hf.tokenLabel")}</span>
+        <input
+          type="password"
+          value={tokenInput}
+          placeholder={status?.token_masked ? `${status.token_masked} (${status.token_backend})` : "hf_..."}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy || !ready}
+          onChange={(event) => setTokenInput(event.currentTarget.value)}
+        />
+      </label>
+      <div className="d5-actions">
+        <button type="button" className="primary-action" disabled={!ready || busy || !tokenInput.trim()} onClick={() => void handleSaveToken()}>
+          {t("studio.hf.saveToken")}
+        </button>
+        <button type="button" className="secondary-action" disabled={!ready || busy || !status?.authenticated} onClick={() => void updateToken("verify")}>
+          {t("studio.hf.verifyToken")}
+        </button>
+        <button type="button" className="secondary-action" disabled={!ready || busy || !status?.authenticated} onClick={() => void updateToken("clear")}>
+          {t("studio.hf.clearToken")}
+        </button>
+      </div>
+      {errorMsg && <p className="d5-error" role="alert">{errorMsg}</p>}
+    </article>
+  );
+}
+
 function SettingsPage({
   pluginInstallation,
+  ready,
+  workspaceKey,
   theme,
   setTheme,
   language,
@@ -2544,6 +2537,8 @@ function SettingsPage({
   onToggleAutoFollow,
 }: {
   pluginInstallation: ReturnType<typeof usePluginInstallation>;
+  ready: boolean;
+  workspaceKey: string;
   theme: Theme;
   setTheme: (value: Theme) => void;
   language: "en" | "vi";
@@ -2716,6 +2711,7 @@ function SettingsPage({
         </div>
       </article>
       <PluginManagerSection installation={pluginInstallation} />
+      <HfTokenSettingsCard key={workspaceKey} ready={ready} />
       <article className="settings-card settings-cli-card" aria-labelledby="cli-sync-title">
         <div className="settings-section-heading">
           <div>
@@ -2775,6 +2771,7 @@ function SettingsPage({
           >
             {updateButtonLabel}
           </button>
+          <a className="secondary-action" href="#/diagnostics">{t("settings.openDiagnostics")}</a>
         </div>
       </div>
     </section>

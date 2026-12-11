@@ -110,20 +110,25 @@ describe("frontend medium regressions", () => {
       if (command === "studio_overview") return current === "a" && delayOverview ? oldOverview.promise : overview(current);
       if (command === "studio_hf_status") return account(current);
       if (command === "studio_hf_auth") return oldAuth.promise;
+      if (command === "plugin_list") return { plugins: [], capabilities: [], developer_mode: false };
       return baseMock(command);
     });
     render(<App />);
     fireEvent.click(await screen.findByRole("tab", { name: "All cells" }));
-    expect(await screen.findByText(/Connected: account-a/)).toBeInTheDocument();
     await screen.findByRole("option", { name: "Dataset a (4)" });
     fireEvent.change(screen.getByLabelText("Epochs"), { target: { value: "7" } });
-    fireEvent.change(screen.getByLabelText("Hugging Face Token (Keychain only)"), { target: { value: "hf-private-a" } });
-    fireEvent.click(screen.getByRole("button", { name: "Verify", hidden: true }));
     delayOverview = true;
     act(() => dispatchAgentSync({
       opId: "refresh-a", phase: "completed", actor: "test", method: "workspace.check",
       summary: "", refreshScopes: ["studio", "jobs", "workspace"], timestamp: new Date().toISOString(),
     }));
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    await screen.findByText("HF Connected: account-a");
+    const tokenLabel = "Hugging Face Token (Keychain only)";
+    fireEvent.change(screen.getByLabelText(tokenLabel), { target: { value: "hf-private-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(invokeMock).toHaveBeenCalledWith("studio_hf_auth", { action: "verify" });
+    expect(screen.getByLabelText(tokenLabel)).toHaveValue("hf-private-a");
 
     async function switchWorkspace(id: string) {
       if (via === "agent") {
@@ -143,33 +148,37 @@ describe("frontend medium regressions", () => {
         fireEvent.click(item);
         if (via === "recent") await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("workspace_select_recent", { id }));
       }
-      await screen.findByRole("option", { name: `Dataset ${id} (4)` });
     }
     await switchWorkspace("b");
-    fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
-    expect(await screen.findByText(/Connected: account-b/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Epochs")).toHaveValue(1);
-    expect(screen.getByLabelText("Hugging Face Token (Keychain only)")).toHaveValue("");
-    expect(screen.queryByRole("option", { name: "Dataset a (4)" })).not.toBeInTheDocument();
+    await screen.findByText("HF Connected: account-b");
+    expect(screen.getByLabelText(tokenLabel)).toHaveValue("");
+    await act(async () => oldAuth.resolve(account("stale-a")));
+    expect(screen.getByText("HF Connected: account-b")).toBeInTheDocument();
+    expect(screen.getByLabelText(tokenLabel)).toHaveValue("");
+    expect(screen.queryByText(/account-(a|stale-a)$/)).not.toBeInTheDocument();
+    expect(JSON.stringify(getToasts())).not.toContain("stale-a");
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
-    fireEvent.click(within(navigation).getByRole("link", { name: "Jobs" }));
+    fireEvent.click(within(navigation).getByRole("link", { name: "Data" }));
+    const progress = within(await screen.findByTestId("import-jobs-progress"));
     // Job refreshes serialize across workspace switches; the old result is discarded.
+    expect(progress.queryByRole("progressbar")).not.toBeInTheDocument();
     await act(async () => oldJobs.resolve({ jobs: [] }));
-    await screen.findByText("b-workspace-job");
+    await progress.findByRole("progressbar");
     await act(async () => {
       oldOverview.resolve(overview("stale-a"));
-      oldAuth.resolve(account("stale-a"));
-      oldJobs.resolve({ jobs: [] });
       oldCheck.resolve({ state: "valid", displayName: sameNames ? "shared" : "a", workspaceId: "a" });
     });
-    expect(screen.getByText("b-workspace-job")).toBeInTheDocument();
+    expect(progress.getByRole("progressbar")).toBeInTheDocument();
     expect(screen.queryByText(/stale-a/)).not.toBeInTheDocument();
     expect(JSON.stringify(getToasts())).not.toContain("stale-a");
     fireEvent.click(within(navigation).getByRole("link", { name: "Model Studio" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "All cells" }));
     await screen.findByRole("option", { name: "Dataset b (4)" });
     expect(screen.getByLabelText("Epochs")).toHaveValue(1);
+    expect(screen.queryByRole("option", { name: "Dataset a (4)" })).not.toBeInTheDocument();
     delayOverview = false;
     await switchWorkspace("a");
+    await screen.findByRole("option", { name: "Dataset a (4)" });
     expect(screen.getByLabelText("Epochs")).toHaveValue(7);
   });
 
