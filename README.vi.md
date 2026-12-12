@@ -7,7 +7,13 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
-**DataForge** là ứng dụng desktop và CLI hỗ trợ chuẩn bị dữ liệu huấn luyện, tinh chỉnh và điều chỉnh hành vi mô hình mã nguồn mở, đồng thời xuất mô hình độc lập — chạy trên **máy cá nhân (Apple Silicon, NVIDIA GPU, CPU)** hoặc **Google Colab**.
+**DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
+
+### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
+
+Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 câu**. Có 5 câu tiến bộ nhưng 2 câu từng đúng lại thành sai. Tỷ lệ này là **8,33%**, vượt ngưỡng 2% nên Forge Impact trả về **FAIL**. Bạn có thể xem kết quả mà không cần GPU hay tải mô hình.
+
+[Đọc báo cáo ngay trên GitHub](docs/CASE_STUDIES.md#sample) · [Tải HTML để mở ngoại tuyến](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Chạy ví dụ](examples/case_studies/README.md)
 
 [Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Kiến trúc hệ thống](docs/ARCHITECTURE.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md) · [Hướng dẫn cho AI Agent](AGENTS.md)
 
@@ -31,6 +37,14 @@
 ---
 
 ## Tính năng chính
+
+Các nhãn dưới đây mô tả mức sẵn sàng của từng thao tác trong bản 0.7.x. Giao diện lập trình vẫn có thể thay đổi trước 1.0.
+
+| Mức | Phạm vi | Cách sử dụng |
+| --- | --- | --- |
+| Stable | Khởi tạo workspace, nhập văn bản, kiểm tra và xuất dữ liệu, chấm theo quy tắc ngoại tuyến | Có thể thử với dữ liệu mẫu mà không cần GPU. |
+| Beta | Desktop, CLI nâng cao, MCP, Hub, ước tính bộ nhớ, preset, LoRA cho văn bản (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, xuất GGUF/HF | Kiểm tra trên máy đích và nạp lại đúng tệp đã xuất. |
+| Experimental | VLM, Whisper LoRA, steering, chỉnh trọng số, quét hệ số LoRA | Dùng bản sao và kiểm tra độc lập trước khi sử dụng kết quả. |
 
 - **Chuẩn bị dữ liệu:** Nhập văn bản, Markdown, phụ đề, tài liệu hoặc tệp SFT (`.jsonl`, `.csv`, `.tsv`), kiểm tra chất lượng, duyệt thủ công và xuất tập huấn luyện sạch.
 - **Chạy linh hoạt Local, MLX, SSH & Colab:** Thực thi trực tiếp trên phần cứng cá nhân (**Apple Silicon MLX**, MPS, CUDA, CPU), qua **SSH GPU từ xa**, hoặc **Google Colab** qua OAuth 2.0 và tệp `.ipynb`.
@@ -78,8 +92,11 @@ Yêu cầu **Python 3.11+** (chạy trực tiếp trên **macOS**, **Linux** và
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install .
+python -m pip install dataforge-workbench
+dforge impact --help
 ```
+
+Nếu bạn muốn cài mã nguồn hiện tại, thay lệnh cài gói bằng `python -m pip install .` từ thư mục gốc của repo.
 
 Gói mở rộng tùy chọn (chỉ cài khi cần):
 

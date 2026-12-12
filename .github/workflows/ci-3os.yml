@@ -90,6 +90,21 @@ jobs:
         with:
           python-version: "3.12.14"
 
+      - name: Smoke-test the installed wheel in a clean environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          uv build --wheel --out-dir "$tmp/dist"
+          cd "$tmp"
+          uv venv .venv
+          uv pip install --python .venv dist/dataforge_workbench-*.whl
+          bin=.venv/bin
+          if [ -d .venv/Scripts ]; then bin=.venv/Scripts; fi
+          "$bin/python" -I -c "import dataforge_workbench"
+          "$bin/dforge" impact --help
+          "$bin/dataforge" init --workspace smoke-workspace
+
       - name: Run Python tests (desktop, plugins, studio, subtitles) & native OS security probes
         shell: bash
         run: |

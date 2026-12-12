@@ -7,7 +7,13 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
-**DataForge** is a desktop app and CLI for preparing training datasets, fine-tuning and steering open-weight models, and exporting standalone checkpoints — running on your own machine (**Apple Silicon, NVIDIA GPU, CPU**) or on **Google Colab**.
+**DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
+
+### Forge Impact · Why block a model that got more answers right?
+
+In this synthetic example the score rose from **16 to 19 out of 24**. Five answers improved, but two previously correct answers failed. That is **8.33%** of all pairs, above the 2% limit, so Forge Impact returned **FAIL**. Explore the results without a GPU or model download.
+
+[Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
 [Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Architecture](docs/ARCHITECTURE.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md) · [AI Agent Guide](AGENTS.md)
 
@@ -31,6 +37,14 @@
 ---
 
 ## Features
+
+These labels describe workflows in 0.7.x. Public interfaces can still change before 1.0.
+
+| Maturity | Scope | What to expect |
+| --- | --- | --- |
+| Stable | Workspace initialization, text ingest, dataset checks and export, offline rubric scoring | Try these with the sample files without a GPU. |
+| Beta | Desktop, advanced CLI, MCP, Hub, memory estimates, presets, text LoRA (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, GGUF/HF export | Check your target environment and reload the exact exported file. |
+| Experimental | VLM, Whisper LoRA, steering, weight edits, LoRA scale sweeps | Work on copies and validate results independently. |
 
 - **Dataset preparation:** Ingest text, Markdown, subtitles, documents, or SFT files (`.jsonl`, `.csv`, `.tsv`), run quality checks and human review, and export clean training sets.
 - **Hybrid compute:** Run jobs directly on local hardware (**Apple Silicon MLX**, MPS, CUDA, CPU), over **SSH remote GPU**, or on **Google Colab** via OAuth 2.0 or exported `.ipynb` notebooks.
@@ -78,8 +92,11 @@ Requires **Python 3.11+** (works natively on **macOS**, **Linux**, and **Windows
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
-python -m pip install .
+python -m pip install dataforge-workbench
+dforge impact --help
 ```
+
+To install your checkout instead, use `python -m pip install .` from the repository root.
 
 Optional CLI extras (install only what you need):
 

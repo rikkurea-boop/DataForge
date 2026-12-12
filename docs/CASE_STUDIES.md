@@ -2,6 +2,22 @@
 
 A paired evaluation scores the same examples before and after a model change. Forge Impact records what happened to each example, then applies a release gate to the comparison. These three case studies use synthetic weights and prewritten scores to demonstrate the workflow. They require Python 3.11 or later and run without a GPU, model download, or evaluation harness.
 
+<a id="sample"></a>
+## Sample report · FAIL
+
+**Synthetic adapter comparison** · 24 paired examples · 0 unmatched · [Offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html)
+
+| Baseline | Candidate correct | Candidate incorrect |
+| --- | ---: | ---: |
+| Correct | 14 | 2 |
+| Incorrect | 5 | 3 |
+
+The pass rate rose from 66.7% to 79.2%. Two regressions (samples `held-out-14` and `held-out-15`) exceeded the allowed 2% of all pairs. That rule triggered the failure. The test does not establish an overall improvement (two-sided McNemar p = 0.453, bootstrap 95% interval for the change from −8.3 to +33.3 percentage points).
+
+**Tóm tắt:** Mô hình trả lời đúng thêm 5 câu nhưng làm sai 2 câu trước đó đã đúng. Hai câu này chiếm 8,33% tổng số câu, vượt ngưỡng cho phép. Đây là dữ liệu mô phỏng.
+
+## All examples
+
 | Case | What happens | Gate result |
 | --- | --- | --- |
 | [Unsloth regression check](../examples/case_studies/01_unsloth_regression_check/run_case_study.py) | The candidate passes 19 of 24 examples, up from 16. Two examples that previously passed now fail. The 8.3% paired regression rate exceeds the 2% limit. | `FAIL` (exit `1`) |

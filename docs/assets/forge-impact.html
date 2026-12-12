@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge Impact report</title>
+<style>
+body { font: 1rem/1.5 system-ui, sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem; color: #19212b; }
+pre { background: #f1f4f8; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge { display: inline-block; background: #e2e9f0; padding: .2rem .5rem; border-radius: .25rem; }
+.pass { background: #d8eee3; } .fail { background: #f9dada; } .inconclusive { background: #f7edcb; }
+table { border-collapse: collapse; } th, td { border: 1px solid #8793a3; padding: .4rem .75rem; text-align: left; }
+</style>
+</head>
+<body>
+<h1>Forge Impact report</h1>
+<p><strong>Offline example · Synthetic scores</strong> · No model was trained or evaluated. Local paths are shortened.</p>
+<p>The adapter passed 19 of 24 examples, up from 16. Five answers improved, but two previously correct answers failed (8.33% of all pairs). The policy allows at most 2%.</p>
+<p>Verdict <strong class="badge fail">FAIL</strong></p>
+<p>Comparison Status <strong class="badge">COMPARABLE</strong></p>
+<pre>[
+  &quot;regression_rate_outside_policy: 0.08333333333333333 violates the threshold 0.02&quot;
+]</pre>
+<h2>Paired 2×2 Matrix</h2>
+<p>Paired samples 24</p>
+<table>
+<thead><tr><th scope="col">Baseline</th><th scope="col">Candidate pass</th>
+<th scope="col">Candidate fail</th></tr></thead>
+<tbody><tr><th scope="row">Pass</th><td>pass→pass 14</td>
+<td>pass→fail 2</td></tr>
+<tr><th scope="row">Fail</th><td>fail→pass 5</td>
+<td>fail→fail 3</td></tr></tbody>
+</table>
+<p>McNemar p-value 0.453125</p>
+<p>Bootstrap 95% CI for the pass-rate change
+[-0.08333333333333333, 0.3333333333333333]</p>
+<h2>Artifact Digests &amp; Provenance</h2>
+<pre>{
+  &quot;baseline&quot;: {
+    &quot;artifact_id&quot;: &quot;imp_art_0510ca2d7242fffa&quot;,
+    &quot;content_digest&quot;: &quot;0510ca2d7242fffa6f7e2a20e05776034c7eba72932907267b99c25b6a4f34d3&quot;,
+    &quot;source_path&quot;: &quot;fixture/base&quot;,
+    &quot;artifact_kind&quot;: &quot;[REDACTED_TOKEN]&quot;,
+    &quot;model_family&quot;: &quot;text_llm&quot;,
+    &quot;trainer_source&quot;: &quot;unknown&quot;,
+    &quot;model_id&quot;: &quot;fixture/base&quot;,
+    &quot;model_revision&quot;: null,
+    &quot;base_artifact_id&quot;: null,
+    &quot;base_model_name_or_path&quot;: null,
+    &quot;base_revision&quot;: null,
+    &quot;lora_r&quot;: null,
+    &quot;lora_alpha&quot;: null,
+    &quot;target_modules&quot;: [],
+    &quot;lora_scale&quot;: 1.0,
+    &quot;adapter_enabled&quot;: true,
+    &quot;metadata&quot;: {},
+    &quot;created_at&quot;: &quot;2026-12-12T07:57:18Z&quot;,
+    &quot;schema&quot;: &quot;dataforge.impact.artifact.v1&quot;,
+    &quot;evaluation_provenance&quot;: {
+      &quot;report_format&quot;: &quot;generic_jsonl&quot;,
+      &quot;report_path&quot;: &quot;fixture/base-eval.jsonl&quot;,
+      &quot;reported_provenance&quot;: null,
+      &quot;reported_artifact_path&quot;: null,
+      &quot;reported_adapter_path&quot;: null,
+      &quot;verified_clean_provenance&quot;: true
+    }
+  },
+  &quot;candidate&quot;: {
+    &quot;artifact_id&quot;: &quot;imp_art_e98e0800495b4df5&quot;,
+    &quot;content_digest&quot;: &quot;e98e0800495b4df5e39e0e8960646f2bf540d21e54d374f690db296bb9b832ea&quot;,
+    &quot;source_path&quot;: &quot;fixture/adapter&quot;,
+    &quot;artifact_kind&quot;: &quot;peft_lora_adapter&quot;,
+    &quot;model_family&quot;: &quot;text_llm&quot;,
+    &quot;trainer_source&quot;: &quot;unsloth&quot;,
+    &quot;model_id&quot;: null,
+    &quot;model_revision&quot;: null,
+    &quot;base_artifact_id&quot;: &quot;imp_art_0510ca2d7242fffa&quot;,
+    &quot;base_model_name_or_path&quot;: &quot;fixture/base&quot;,
+    &quot;base_revision&quot;: null,
+    &quot;lora_r&quot;: 1,
+    &quot;lora_alpha&quot;: 2.0,
+    &quot;target_modules&quot;: [
+      &quot;q_proj&quot;
+    ],
+    &quot;lora_scale&quot;: 1.0,
+    &quot;adapter_enabled&quot;: true,
+    &quot;metadata&quot;: {},
+    &quot;created_at&quot;: &quot;2026-12-12T07:57:19Z&quot;,
+    &quot;schema&quot;: &quot;dataforge.impact.artifact.v1&quot;,
+    &quot;evaluation_provenance&quot;: {
+      &quot;report_format&quot;: &quot;generic_jsonl&quot;,
+      &quot;report_path&quot;: &quot;fixture/adapter-eval.jsonl&quot;,
+      &quot;reported_provenance&quot;: null,
+      &quot;reported_artifact_path&quot;: null,
+      &quot;reported_adapter_path&quot;: null,
+      &quot;verified_clean_provenance&quot;: true
+    }
+  }
+}</pre>
+<h2>X-Ray Diff Summary</h2>
+<pre>Unavailable</pre>
+<h3>Top changed tensors</h3>
+<p>Unavailable</p>
+</body>
+</html>
