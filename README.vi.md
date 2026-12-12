@@ -101,10 +101,10 @@ Nếu bạn muốn cài mã nguồn hiện tại, thay lệnh cài gói bằng `
 Gói mở rộng tùy chọn (chỉ cài khi cần):
 
 ```bash
-python -m pip install ".[docling]"        # Đọc PDF/DOCX/PPTX
-python -m pip install ".[unstructured]"   # Bộ đọc tài liệu dự phòng
-python -m pip install ".[asr]"            # Bóc băng Whisper cục bộ
-python -m pip install ".[nllb]"           # Dịch NLLB cục bộ
+python -m pip install "dataforge-workbench[docling]"        # Đọc PDF/DOCX/PPTX
+python -m pip install "dataforge-workbench[unstructured]"   # Bộ đọc tài liệu dự phòng
+python -m pip install "dataforge-workbench[asr]"            # Bóc băng Whisper cục bộ
+python -m pip install "dataforge-workbench[nllb]"           # Dịch NLLB cục bộ
 ```
 
 Để chạy huấn luyện trên GPU/MPS cục bộ trong `DataForge.app`, trỏ **Local Python Path** tới môi trường Python đã cài PyTorch, Transformers, PEFT, TRL và Safetensors.
@@ -114,6 +114,8 @@ python -m pip install ".[nllb]"           # Dịch NLLB cục bộ
 ## Bắt đầu nhanh
 
 ### Chuẩn bị & xuất dữ liệu
+
+Chạy các lệnh dưới đây từ thư mục gốc của repo. Nếu chỉ cài qua PyPI, hãy lưu [tệp mẫu](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) vào `./examples/sample_notes.txt` trước khi chạy.
 
 Thư mục [`examples/`](examples/README.md) đi kèm sẵn dữ liệu mẫu (`sample_notes.txt`, `sample_sft.jsonl`, `sample_steering_pairs.jsonl`) để chạy thử ngay:
 

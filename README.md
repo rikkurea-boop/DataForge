@@ -101,10 +101,10 @@ To install your checkout instead, use `python -m pip install .` from the reposit
 Optional CLI extras (install only what you need):
 
 ```bash
-python -m pip install ".[docling]"        # PDF/DOCX/PPTX parsing
-python -m pip install ".[unstructured]"   # Fallback document parsing
-python -m pip install ".[asr]"            # Local Whisper transcription
-python -m pip install ".[nllb]"           # Local NLLB translation
+python -m pip install "dataforge-workbench[docling]"        # PDF/DOCX/PPTX parsing
+python -m pip install "dataforge-workbench[unstructured]"   # Fallback document parsing
+python -m pip install "dataforge-workbench[asr]"            # Local Whisper transcription
+python -m pip install "dataforge-workbench[nllb]"           # Local NLLB translation
 ```
 
 For local GPU/MPS execution in `DataForge.app`, point **Local Python Path** to a Python environment with PyTorch, Transformers, PEFT, TRL, and Safetensors.
@@ -114,6 +114,8 @@ For local GPU/MPS execution in `DataForge.app`, point **Local Python Path** to a
 ## Quick Start
 
 ### Prepare & Export a Dataset
+
+Run these commands from the repository root. If you only installed the PyPI package, first save [the sample file](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) as `./examples/sample_notes.txt`.
 
 Runnable sample inputs (`sample_notes.txt`, `sample_sft.jsonl`, and `sample_steering_pairs.jsonl`) are included in [`examples/`](examples/README.md):
 
