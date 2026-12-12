@@ -75,6 +75,21 @@ def test_word_count_uses_inclusive_bounds_and_whitespace_separated_words():
     assert _grade([empty], {"output": " \n\t"}).passed_count == 1
 
 
+def test_word_count_vietnamese_whitespace_and_preserves_text():
+    rule = EvalRubricRule.from_dict({"rule_id": "length_vi", "kind": "word_count", "target": "2..4"})
+    outputs = [
+        "học sinh chăm chỉ",
+        "  học   sinh  giỏi  ",
+        "học sinh lớp chín đang ôn thi",
+    ]
+    result = _grade([rule], *({"output": output} for output in outputs))
+    assert [sample.score for sample in result.samples] == [100, 100, 0]
+    assert [sample.output for sample in result.samples] == outputs
+    assert result.samples[0].rule_scores[0]["reason"] == "Word count 4, expected 2..4"
+    assert result.samples[1].rule_scores[0]["reason"] == "Word count 3, expected 2..4"
+    assert result.samples[2].rule_scores[0]["reason"] == "Word count 7, expected 2..4"
+
+
 @pytest.mark.parametrize("target", [
     None, "", "2", "1..", "..4", "4..2", "-1..4", "1.5..4", "0..65537", "9" * 100 + "..9",
 ])
