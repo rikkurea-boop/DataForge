@@ -48,3 +48,5 @@ dataforge studio pairs-add \
 ```
 
 See [`AGENTS.md`](../AGENTS.md) if you want an AI coding or desktop agent to walk through these steps automatically.
+
+For the read-only LoRA VRAM preflight estimator (`fits`/`tight`/`exceeds`/`unknown`), see [`docs/VRAM_ESTIMATES.md`](../docs/VRAM_ESTIMATES.md).
