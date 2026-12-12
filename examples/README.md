@@ -48,3 +48,20 @@ dataforge studio pairs-add \
 ```
 
 See [`AGENTS.md`](../AGENTS.md) if you want an AI coding or desktop agent to walk through these steps automatically.
+
+## Preference Examples (DPO/ORPO)
+
+Файл `sample_preference.jsonl` содержит примеры пар предпочтений (prompt / chosen / rejected) для обучения в формате DPO/ORPO.
+
+### Как использовать
+
+1. Импортируй `sample_preference.jsonl` как preference-датасет (dataforge init -> preference import).
+2. Убедись, что формат соответствует JSONL: одна пара предпочтений на строку.
+### Формат строки
+
+Каждая строка — это JSON-объект с полями:
+
+- `prompt`: исходный запрос пользователя.
+
+- `chosen`: предпочтительный (хороший) ответ.
+- `rejected`: менее предпочтительный (плохой) ответ.
