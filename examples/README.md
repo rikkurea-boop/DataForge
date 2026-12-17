@@ -5,8 +5,8 @@ Try DataForge in under a minute using the bundled sample datasets in this direct
 | File | Purpose | Where to Use |
 | :--- | :--- | :--- |
 | [`sample_notes.txt`](sample_notes.txt) | Clean technical notes for ingestion, QA checks, and export | CLI (`dataforge run --profile text`) or Desktop **Workspace / Ingest** |
-| [`sample_sft.jsonl`](sample_sft.jsonl) | 6 chat-formatted SFT rows (`messages` schema) | Desktop **Studio → Import SFT File** |
-| [`sample_sft_vi.jsonl`](sample_sft_vi.jsonl) | 6 Vietnamese support-request classification SFT rows (`tai_khoan`, `thanh_toan`, `ky_thuat`) | Desktop **Studio → Import SFT File** |
+| [`sample_sft.jsonl`](sample_sft.jsonl) | 6 chat-formatted SFT rows (`messages` schema) | Desktop **Data → Quick import...** (Vietnamese UI: **Nhập nhanh...**) |
+| [`sample_sft_vi.jsonl`](sample_sft_vi.jsonl) | 6 Vietnamese support-request classification SFT rows (`tai_khoan`, `thanh_toan`, `ky_thuat`) | Desktop **Data → Quick import...** (Vietnamese UI: **Nhập nhanh...**) |
 | [`sample_steering_pairs.jsonl`](sample_steering_pairs.jsonl) | 4 contrastive pairs (`concise` trait) | CLI `dataforge studio pairs-add` or Desktop **Steering** tab |
 
 ---
@@ -30,7 +30,7 @@ dataforge export --workspace ./demo-workspace --run RUN_ID --output ./demo-expor
 ## 2. Import SFT Pairs in `DataForge.app`
 
 1. Open **DataForge** and select or create a workspace folder.
-2. Go to the **Studio / Fine-Tune** dataset picker and choose **Import SFT File** → select `examples/sample_sft.jsonl`.
+2. Go to **Data** and choose **Quick import...** (Vietnamese UI: **Nhập nhanh...**) → select `examples/sample_sft.jsonl` or `examples/sample_sft_vi.jsonl`.
 3. Choose either **Local Compute** (`mps` / `cuda` / `cpu` via your PyTorch Python path) or **Google Colab** (OAuth / `.ipynb` export).
 
 ---
