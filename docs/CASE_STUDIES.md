@@ -33,4 +33,35 @@ External reports are recorded as `REPORT_ONLY_UNVERIFIED`. The examples explicit
 
 Each report includes artifact identity, provenance, the paired outcomes, and two ways to judge uncertainty. McNemar's p-value summarizes the imbalance between examples that improved and examples that regressed. The bootstrap confidence interval estimates a range for the change in pass rate by resampling whole pairs.
 
+### A/A noise band and coverage thresholds
+
+Pass `--aa-noise-band` (non-negative float, `>= 0`) and `--min-coverage-ratio` (float in `[0, 1]`) to `dforge impact compare`, `gate`, or `report` to guard against repeat-run noise and incomplete evaluation coverage. Note that `--aa-noise-band` alone does not enforce the noise-band gate check—pass `--require-stat-sig-improvement` on both `gate` and `report` so both commands apply the same policy.
+
+`dforge impact calibrate-aa` runs a self-comparison check on a single evaluation; because it compares a run against itself, it cannot capture variation across independent runs. Compare independent repeat evaluations before choosing a repeat-run noise floor:
+
+```bash
+# Self-comparison sanity check (does not measure variation between independent runs)
+dforge impact calibrate-aa <baseline_eval_id> --workspace ./ws --json
+
+dforge impact compare <baseline_eval_id> <candidate_eval_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --json
+
+dforge impact gate <comparison_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --require-stat-sig-improvement \
+  --json
+
+dforge impact report <comparison_id> \
+  --workspace ./ws \
+  --aa-noise-band 0.03 \
+  --min-coverage-ratio 0.8 \
+  --require-stat-sig-improvement \
+  --json
+```
+
 [Run the case studies and find their output files](../examples/case_studies/README.md).

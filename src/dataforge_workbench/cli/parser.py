@@ -152,8 +152,16 @@ def _add_impact_commands(commands: argparse._SubParsersAction) -> None:
     report.add_argument("--output-dir", type=Path)
     report.add_argument("--stem", default="impact_report")
     for sub in (compare, gate, report):
-        sub.add_argument("--aa-noise-band", type=float)
-        sub.add_argument("--min-coverage-ratio", type=float)
+        sub.add_argument(
+            "--aa-noise-band",
+            type=float,
+            help="non-negative A/A noise floor for pass-rate delta checks (>= 0)",
+        )
+        sub.add_argument(
+            "--min-coverage-ratio",
+            type=float,
+            help="minimum completed-to-expected sample coverage ratio (0 to 1)",
+        )
     for sub in (gate, report):
         sub.add_argument("--require-stat-sig-improvement", action="store_true")
         sub.add_argument("comparison_id")

@@ -460,3 +460,74 @@ def test_gate_inference_provenance_fail_closed():
         assert result["verdict"] == "FAIL" and result["exit_code"] != 0
         assert result["status"] == "NOT_COMPARABLE" and "seed" in result["mismatched_fields"]
         assert "NOT_COMPARABLE" in result["reasons"][0]
+
+
+@pytest.fixture(scope="module")
+def _impact_cli_workspace(tmp_path_factory):
+    root = tmp_path_factory.mktemp("impact_invalid_bounds")
+    ws = root / "ws"
+    report = _report(root / "eval.jsonl")
+    with ImpactService(ws) as svc:
+        eval_ids = []
+        for name in ("baseline", "candidate"):
+            model = root / f"{name}.gguf"
+            model.write_bytes(b"GGUF" + name.encode())
+            artifact = svc.import_artifact(model)["artifact"]
+            run = svc.ingest_eval(artifact["artifact_id"], report, split="held_out", train_sample_digests=["train"])
+            eval_ids.append(run["eval_run"]["eval_id"])
+        comparison = svc.compare_evals(*eval_ids)
+    return ws, tuple(eval_ids), comparison["comparison_id"]
+
+
+@pytest.mark.parametrize("command", ["compare", "gate", "report"])
+@pytest.mark.parametrize(("flag_args", "field_name"), [
+    (("--aa-noise-band", "-0.1"), "aa_noise_band"),
+    (("--aa-noise-band", "nan"), "aa_noise_band"),
+    (("--aa-noise-band", "inf"), "aa_noise_band"),
+    (("--aa-noise-band=-inf",), "aa_noise_band"),
+    (("--min-coverage-ratio", "-0.1"), "min_coverage_ratio"),
+    (("--min-coverage-ratio", "1.1"), "min_coverage_ratio"),
+    (("--min-coverage-ratio", "nan"), "min_coverage_ratio"),
+    (("--min-coverage-ratio", "inf"), "min_coverage_ratio"),
+    (("--min-coverage-ratio=-inf",), "min_coverage_ratio"),
+])
+def test_cli_impact_rejects_invalid_noise_band_and_coverage_bounds(
+    _impact_cli_workspace, capsys, command, flag_args, field_name,
+):
+    ws, eval_ids, comparison_id = _impact_cli_workspace
+    target = list(eval_ids) if command == "compare" else [comparison_id]
+    base_argv = ["impact", command, *target, *flag_args, "--workspace", str(ws)]
+
+    code = main([*base_argv, "--json"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["ok"] is False
+    assert payload["code"] == "DF701"
+    assert field_name in payload["error"]
+
+    code = main(base_argv)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert captured.err.startswith("DF701 ")
+    assert field_name in captured.err
+
+
+@pytest.mark.parametrize("command", ["compare", "gate", "report"])
+def test_impact_parser_documents_noise_band_and_coverage_help(command):
+    parser = _build_parser()
+    impact_parser = next(
+        action.choices["impact"]
+        for action in parser._actions
+        if hasattr(action, "choices") and isinstance(action.choices, dict) and "impact" in action.choices
+    )
+    subparser = next(
+        action.choices[command]
+        for action in impact_parser._actions
+        if hasattr(action, "choices") and isinstance(action.choices, dict) and command in action.choices
+    )
+    help_text = subparser.format_help()
+    assert "--aa-noise-band" in help_text and "A/A noise floor" in help_text
+    assert "--min-coverage-ratio" in help_text and "coverage ratio" in help_text
