@@ -423,7 +423,7 @@ def build_oauth_authorize_url(
         "response_type": "code",
         "scope": scope,
         "access_type": "offline",
-        "prompt": "consent",
+        "prompt": "select_account consent",
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
         "state": state,

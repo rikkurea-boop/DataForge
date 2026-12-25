@@ -1093,14 +1093,24 @@ class StudioService:
         cfg = self.get_config()
         resolved_secret = client_secret.strip()
         saved_oauth = self.workspace / ".secrets" / "google_oauth_client.json"
+        global_oauth_env = os.environ.get("DATAFORGE_GLOBAL_OAUTH_CLIENT", "").strip()
+        global_oauth = (
+            Path(global_oauth_env).expanduser()
+            if global_oauth_env
+            else Path.home() / ".dataforge" / "google_oauth_client.json"
+        )
         if client_id_file is not None:
             resolved_id, file_secret = load_google_desktop_client_json(client_id_file)
             if not resolved_secret:
                 resolved_secret = file_secret
-            self.secret_vault.set_json(
-                SECRET_GOOGLE_OAUTH_CLIENT,
-                {"installed": {"client_id": resolved_id, "client_secret": resolved_secret}},
-            )
+            client_payload = {"installed": {"client_id": resolved_id, "client_secret": resolved_secret}}
+            self.secret_vault.set_json(SECRET_GOOGLE_OAUTH_CLIENT, client_payload)
+            try:
+                global_oauth.parent.mkdir(parents=True, exist_ok=True)
+                global_oauth.write_text(json.dumps(client_payload, indent=2) + "\n", encoding="utf-8")
+                global_oauth.chmod(0o600)
+            except OSError:
+                pass
             if self.secret_vault.backend_name != "file_fallback" and saved_oauth.is_file():
                 secure_wipe_file(saved_oauth)
         else:
@@ -1132,6 +1142,14 @@ class StudioService:
                 resolved_id = env_id
                 if not resolved_secret and env_secret:
                     resolved_secret = env_secret
+        if not resolved_id and global_oauth.is_file():
+            try:
+                global_id, global_secret = load_google_desktop_client_json(global_oauth)
+                resolved_id = global_id
+                if not resolved_secret:
+                    resolved_secret = global_secret
+            except StudioError:
+                pass
         if not resolved_id:
             raise StudioError(
                 "DF618",
