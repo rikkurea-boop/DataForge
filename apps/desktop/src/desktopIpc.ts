@@ -2018,6 +2018,7 @@ export type ImpactComparisonStatus = "COMPARABLE" | "STALE" | "NOT_COMPARABLE" |
 export type ImpactContaminationStatus = "CLEAN" | "CONTAMINATION_UNKNOWN" | "CONTAMINATED";
 export type ImpactGateVerdict = "PASS" | "FAIL" | "INCONCLUSIVE";
 export type ImpactSplit = "held_out" | "dev" | "unknown";
+export type ImpactScoreSource = "live_eval" | "machine_run" | "user_imported";
 
 export interface ImpactArtifact {
   schema: "dataforge.impact.artifact.v1";
@@ -2149,11 +2150,30 @@ export interface ImpactBootstrapInterval {
   n_resamples: number;
 }
 
+export interface ImpactSampleDetail {
+  sample_id: string;
+  bucket: "fixed" | "regressed" | "unchecked";
+  prompt?: string;
+  baseline_output?: string;
+  candidate_output?: string;
+  baseline_passed?: boolean | null;
+  candidate_passed?: boolean | null;
+  missing_side?: "baseline" | "candidate";
+}
+
 export interface ImpactPairedMetrics {
   n_clusters?: number;
   coverage_ratio?: number | null;
   aa_noise_band?: number | null;
   aggregation_mode?: "all_trials_mean";
+  score_source?: ImpactScoreSource;
+  score_provenance?: {
+    baseline: ImpactScoreSource;
+    candidate: ImpactScoreSource;
+    effective: ImpactScoreSource;
+    verified_live: boolean;
+  };
+  summary_counts?: { fixed: number; regressed: number; unchecked: number };
   status_reasons: string[];
   n_paired: number;
   unmatched_baseline_count: number;
@@ -2171,6 +2191,8 @@ export interface ImpactPairedMetrics {
   bootstrap_score: ImpactBootstrapInterval;
   regression_sample_ids: string[];
   improvement_sample_ids: string[];
+  unchecked_sample_ids?: string[];
+  sample_details?: Record<string, ImpactSampleDetail>;
 }
 
 interface ImpactComparisonIdentity {
@@ -2219,6 +2241,7 @@ export interface ImpactGateResult {
   exit_code: 0 | 1 | 2;
   reasons: string[];
   policy: ImpactGatePolicy;
+  score_source?: ImpactScoreSource;
   release_artifact_verified: boolean;
   comparison_id: string;
 }
@@ -2262,13 +2285,24 @@ export interface BehaviorCaseRecord {
 export interface BehaviorReplayDiff {
   case_id: string;
   split?: "train" | "holdout";
-  outcome: "fixed" | "still_failing" | "regressed" | "still_passing";
-  baseline: { output: string; passed?: boolean };
-  candidate: { output: string; passed?: boolean };
+  outcome: "fixed" | "still_failing" | "regressed" | "still_passing" | "not_scored";
+  rubric_source?: "case" | "explicit_suite" | "missing";
+  ai_improvement_verified?: boolean;
+  matches_saved_correction?: boolean;
+  baseline: { output: string; passed?: boolean | null; status?: "passed" | "failed" | "not_scored" };
+  candidate: { output: string; passed?: boolean | null; status?: "passed" | "failed" | "not_scored" };
 }
 
 export interface BehaviorReplayResult {
   ok: boolean;
+  replay_mode?: "saved_answer_diff" | "model_rerun";
+  verified_ai_fixed_count?: number;
+  warnings?: string[];
+  model_verification?: {
+    baseline_model_id: string | null;
+    candidate_model_id: string | null;
+    same_model_verified: boolean;
+  };
   cases: BehaviorReplayDiff[];
   config_diagnosis?: {
     checked_dimensions: Record<"prompt" | "chat_template" | "missing_context" | "tool_config",
@@ -2276,11 +2310,19 @@ export interface BehaviorReplayResult {
     config_diff: Record<string, { baseline: unknown; candidate: unknown }>;
   };
   recommendation?: {
-    action: "config_fix_sufficient" | "consider_training";
+    action: "config_fix_sufficient" | "consider_training" | "saved_diff_only" | "insufficient_evidence";
     suggest_training: boolean;
+    recommend_keep_config?: boolean;
+    verified_ai_fixed_count?: number;
     reason: string;
   };
   summary: Record<string, unknown>;
+  dev_summary?: Record<string, unknown> | null;
+  holdout_summary?: Record<string, unknown> | null;
+  splits?: {
+    dev: Record<string, unknown> | null;
+    holdout: Record<string, unknown> | null;
+  };
 }
 
 export interface BehaviorExportResult {
@@ -2289,6 +2331,33 @@ export interface BehaviorExportResult {
   count: number;
   format: "sft" | "preference";
   holdout_count: number;
+}
+
+export interface BehaviorImportResult {
+  ok: boolean;
+  count?: number;
+  case_ids?: string[];
+  redaction_count?: number;
+  error?: string;
+}
+
+export interface BehaviorHandoffResult {
+  ok: boolean;
+  status?: "ready";
+  format?: "sft" | "preference";
+  objective?: "sft" | "dpo" | "orpo";
+  dataset_path?: string;
+  dataset_count?: number;
+  accepted_count?: number;
+  skipped_count?: number;
+  holdout_count?: number;
+  manifest_artifact_id?: string;
+  dataset_id?: string;
+  display_name?: string;
+  preference_source?: "pairs" | "dataset" | null;
+  pair_trait_filter?: string | null;
+  sha256?: string;
+  error?: string;
 }
 
 type CommandPayloads = {
@@ -2317,7 +2386,18 @@ type CommandPayloads = {
     runtimeAttestation?: Record<string, unknown>;
     expectedRule?: Record<string, unknown>;
   };
+  behavior_import: {
+    transcriptPath?: string;
+    transcriptText?: string;
+    fileName?: string;
+    split?: "train" | "holdout";
+  };
   behavior_approve: { caseId: string; correctedOutput?: string };
+  behavior_review: {
+    caseId: string;
+    status: "pending" | "approved" | "rejected";
+    correctedOutput?: string;
+  };
   behavior_replay: {
     candidateOutputs: Record<string, string>;
     baselineConfig?: Record<string, unknown>;
@@ -2325,6 +2405,11 @@ type CommandPayloads = {
     rubric?: Record<string, unknown>;
   };
   behavior_export: { format?: "sft" | "preference"; outDir?: string };
+  behavior_handoff: {
+    format?: "sft" | "preference";
+    objective?: "sft" | "dpo" | "orpo";
+    displayName?: string;
+  };
   impact_list_artifacts: undefined;
   impact_import_artifact: {
     path: string;
@@ -2447,6 +2532,7 @@ type CommandPayloads = {
     runtimeSpec?: string;
     timeoutS?: number;
     resetRuntime?: boolean;
+    allowCreate?: boolean;
   };
   studio_colab_disconnect: { suppressErrors?: boolean };
   studio_notebook_export: StudioFinetuneOptions & {
@@ -2809,12 +2895,21 @@ export const desktopIpc = {
     ),
   behaviorCapture: (payload: CommandPayloads["behavior_capture"]) =>
     call<"behavior_capture", BehaviorCaseRecord & { ok: boolean }>("behavior_capture", payload),
+  behaviorImport: (payload: CommandPayloads["behavior_import"]) =>
+    call<"behavior_import", BehaviorImportResult>("behavior_import", payload),
   behaviorApprove: (payload: CommandPayloads["behavior_approve"]) =>
     call<"behavior_approve", BehaviorCaseRecord & { ok: boolean }>("behavior_approve", payload),
+  behaviorReview: (payload: CommandPayloads["behavior_review"]) =>
+    call<"behavior_review", (BehaviorCaseRecord & { ok: boolean }) | { ok: false; error: string }>(
+      "behavior_review",
+      payload,
+    ),
   behaviorReplay: (payload: CommandPayloads["behavior_replay"]) =>
     call<"behavior_replay", BehaviorReplayResult>("behavior_replay", payload),
   behaviorExport: (payload?: CommandPayloads["behavior_export"]) =>
     call<"behavior_export", BehaviorExportResult>("behavior_export", payload ?? {}),
+  behaviorHandoff: (payload?: CommandPayloads["behavior_handoff"]) =>
+    call<"behavior_handoff", BehaviorHandoffResult>("behavior_handoff", payload ?? {}),
   impactListArtifacts: async () => {
     const inventory = await call<"impact_list_artifacts", ImpactInventory>("impact_list_artifacts", undefined);
     if (!Array.isArray(inventory?.artifacts) || !Array.isArray(inventory.eval_runs) || !Array.isArray(inventory.comparisons)) {

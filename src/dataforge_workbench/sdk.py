@@ -90,8 +90,29 @@ class DataForgeSDK:
         *,
         work_dir: Path | str,
         source_artifact: Path | str,
+        merge_weights: bool = False,
+        adapter_paths: dict[str, Path | str] | None = None,
+        merge_method: str = "iso_c",
+        merge_alpha: float = 1.0,
     ) -> dict[str, Any]:
-        return compose_adapters(adapters, work_dir=work_dir, source_artifact=source_artifact)
+        """Validate adapter compatibility and write a provenance manifest with an isolated copy.
+
+        In default mode (``merge_weights=False``), this does NOT mathematically merge
+        adapter weights; it returns ``mode="manifest_and_copy"`` and
+        ``weights_merged=False``. Pass ``merge_weights=True`` with real PEFT LoRA
+        ``.safetensors`` files in ``adapter_paths`` to delegate weight merging to
+        ``dataforge_workbench.studio.lora_surgery.merge_lora_safetensors_adapters``,
+        producing a dense F32 LoRA delta file (distinct from a full merged base model).
+        """
+        return compose_adapters(
+            adapters,
+            work_dir=work_dir,
+            source_artifact=source_artifact,
+            merge_weights=merge_weights,
+            adapter_paths=adapter_paths,
+            merge_method=merge_method,
+            merge_alpha=merge_alpha,
+        )
 
     def build_recipe(self, **kwargs: Any) -> dict[str, Any]:
         return build_adapter_comparison_spec(**kwargs)
@@ -130,9 +151,23 @@ class DataForgeSDK:
         return verify_package_access(package, registry)
 
     def export_notebook(self, workspace_state: dict[str, Any], path: Path | str) -> Path:
+        """Export sanitized config, logs, and results to a ``state_sync_notebook`` snapshot.
+
+        This writes a portable JSON-state snapshot (not a Colab training notebook)
+        whose code cell decodes ``DATAFORGE_SNAPSHOT`` safely via ``json.loads(...)``.
+        Secrets are stripped at all nesting levels while model fields such as
+        ``max_tokens`` and ``tokenizer`` are preserved.
+        """
         return export_workspace_to_notebook(workspace_state, path)
 
     def import_notebook(self, path: Path | str) -> dict[str, Any]:
+        """Statically import config, logs, and results from a ``state_sync_notebook``.
+
+        Reads ``metadata.dataforge_state`` as JSON only (never executes notebook
+        cells), re-scrubs secrets at all nesting levels while preserving model
+        config fields (``max_tokens``, ``tokenizer``, etc.), and returns provenance
+        metadata distinguishing this snapshot from a Colab training notebook.
+        """
         return import_notebook_to_workspace(path)
 
 

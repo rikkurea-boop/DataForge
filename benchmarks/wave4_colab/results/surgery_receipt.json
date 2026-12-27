@@ -1,0 +1,377 @@
+{
+  "method": "Iso-C mean of two updates, equalize nonzero spectrum then retain top r",
+  "rank": 16,
+  "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "guard": [
+    {
+      "name": "model.layers.0.mlp.down_proj.weight",
+      "row": 0,
+      "col": 1491,
+      "peak": 0.56640625,
+      "delta": -0.0004250830097589642,
+      "z": 24.71098281969333,
+      "ratio": 24.710929189204823,
+      "warning": true
+    },
+    {
+      "name": "model.layers.1.mlp.down_proj.weight",
+      "row": 0,
+      "col": 235,
+      "peak": 0.71484375,
+      "delta": 5.570909343077801e-05,
+      "z": 44.037828454093436,
+      "ratio": 44.039339256326414,
+      "warning": true
+    },
+    {
+      "name": "model.layers.10.mlp.down_proj.weight",
+      "row": 0,
+      "col": 2,
+      "peak": -1.015625,
+      "delta": 0.0001902233634609729,
+      "z": 46.20795201343282,
+      "ratio": 46.20947965327705,
+      "warning": true
+    },
+    {
+      "name": "model.layers.11.mlp.down_proj.weight",
+      "row": 0,
+      "col": 16,
+      "peak": -0.875,
+      "delta": -0.00012000360584352165,
+      "z": 38.918392696277984,
+      "ratio": 38.91964828467559,
+      "warning": true
+    },
+    {
+      "name": "model.layers.12.mlp.down_proj.weight",
+      "row": 0,
+      "col": 49,
+      "peak": 0.9609375,
+      "delta": 0.00024050453794188797,
+      "z": 42.24880855508604,
+      "ratio": 42.25015514309802,
+      "warning": true
+    },
+    {
+      "name": "model.layers.13.mlp.down_proj.weight",
+      "row": 425,
+      "col": 3,
+      "peak": -0.953125,
+      "delta": 6.308632146101445e-05,
+      "z": 41.6667563914418,
+      "ratio": 41.668322616547336,
+      "warning": true
+    },
+    {
+      "name": "model.layers.14.mlp.down_proj.weight",
+      "row": 0,
+      "col": 697,
+      "peak": -1.0546875,
+      "delta": 4.209065082250163e-05,
+      "z": 46.635182861872885,
+      "ratio": 46.63722528633998,
+      "warning": true
+    },
+    {
+      "name": "model.layers.15.mlp.down_proj.weight",
+      "row": 0,
+      "col": 4,
+      "peak": 0.82421875,
+      "delta": -0.0002995523391291499,
+      "z": 36.75568363272504,
+      "ratio": 36.75679712409204,
+      "warning": true
+    },
+    {
+      "name": "model.layers.16.mlp.down_proj.weight",
+      "row": 4,
+      "col": 103,
+      "peak": -1.2265625,
+      "delta": -8.470328612020239e-05,
+      "z": 55.59600010769573,
+      "ratio": 55.59941540384193,
+      "warning": true
+    },
+    {
+      "name": "model.layers.17.mlp.down_proj.weight",
+      "row": 293,
+      "col": 3248,
+      "peak": 0.7421875,
+      "delta": -0.0001398107415298,
+      "z": 33.5328514287342,
+      "ratio": 33.53366886993564,
+      "warning": true
+    },
+    {
+      "name": "model.layers.18.mlp.down_proj.weight",
+      "row": 196,
+      "col": 367,
+      "peak": -0.75390625,
+      "delta": 0.00035015514004044235,
+      "z": 34.094906260168216,
+      "ratio": 34.09542213728475,
+      "warning": true
+    },
+    {
+      "name": "model.layers.19.mlp.down_proj.weight",
+      "row": 293,
+      "col": 5927,
+      "peak": -0.9765625,
+      "delta": 0.0002820657682605088,
+      "z": 44.18095466181011,
+      "ratio": 44.182802978518176,
+      "warning": true
+    },
+    {
+      "name": "model.layers.2.mlp.down_proj.weight",
+      "row": 0,
+      "col": 1145,
+      "peak": 0.7734375,
+      "delta": 0.00040512721170671284,
+      "z": 47.43546671687828,
+      "ratio": 47.437560944383954,
+      "warning": true
+    },
+    {
+      "name": "model.layers.20.mlp.down_proj.weight",
+      "row": 43,
+      "col": 3454,
+      "peak": 0.451171875,
+      "delta": 0.00021251865837257355,
+      "z": 20.259237036913856,
+      "ratio": 20.25904279932515,
+      "warning": true
+    },
+    {
+      "name": "model.layers.21.mlp.down_proj.weight",
+      "row": 196,
+      "col": 427,
+      "peak": 0.7578125,
+      "delta": -0.00039114037645049393,
+      "z": 33.78283963059631,
+      "ratio": 33.78367405367232,
+      "warning": true
+    },
+    {
+      "name": "model.layers.22.mlp.down_proj.weight",
+      "row": 196,
+      "col": 1553,
+      "peak": 0.875,
+      "delta": -0.0007224824512377381,
+      "z": 38.819556628732734,
+      "ratio": 38.820591565098226,
+      "warning": true
+    },
+    {
+      "name": "model.layers.23.mlp.down_proj.weight",
+      "row": 4,
+      "col": 3,
+      "peak": -0.52734375,
+      "delta": 0.00016452386626042426,
+      "z": 23.253619552338005,
+      "ratio": 23.253949048684103,
+      "warning": true
+    },
+    {
+      "name": "model.layers.24.mlp.down_proj.weight",
+      "row": 0,
+      "col": 34,
+      "peak": 0.625,
+      "delta": -0.0004111699527129531,
+      "z": 27.320545433387533,
+      "ratio": 27.320915369656138,
+      "warning": true
+    },
+    {
+      "name": "model.layers.25.mlp.down_proj.weight",
+      "row": 0,
+      "col": 0,
+      "peak": 0.46484375,
+      "delta": -0.00038514856714755297,
+      "z": 20.228823262744108,
+      "ratio": 20.228866610300607,
+      "warning": true
+    },
+    {
+      "name": "model.layers.26.mlp.down_proj.weight",
+      "row": 293,
+      "col": 106,
+      "peak": -0.71484375,
+      "delta": -0.00023385493841487914,
+      "z": 30.72970948190365,
+      "ratio": 30.730101747437914,
+      "warning": true
+    },
+    {
+      "name": "model.layers.27.mlp.down_proj.weight",
+      "row": 777,
+      "col": 1962,
+      "peak": 0.49609375,
+      "delta": -0.0002692250709515065,
+      "z": 21.081485785117295,
+      "ratio": 21.081704806699054,
+      "warning": true
+    },
+    {
+      "name": "model.layers.28.mlp.down_proj.weight",
+      "row": 0,
+      "col": 13,
+      "peak": 0.74609375,
+      "delta": -0.00022941864153835922,
+      "z": 31.338366033865114,
+      "ratio": 31.338935177367212,
+      "warning": true
+    },
+    {
+      "name": "model.layers.29.mlp.down_proj.weight",
+      "row": 67,
+      "col": 153,
+      "peak": -0.53515625,
+      "delta": -0.0007815235876478255,
+      "z": 22.108601323716027,
+      "ratio": 22.10888295736745,
+      "warning": true
+    },
+    {
+      "name": "model.layers.3.mlp.down_proj.weight",
+      "row": 0,
+      "col": 1540,
+      "peak": -0.7265625,
+      "delta": -5.887436418561265e-05,
+      "z": 38.56308362295981,
+      "ratio": 38.564241868277726,
+      "warning": true
+    },
+    {
+      "name": "model.layers.30.mlp.down_proj.weight",
+      "row": 851,
+      "col": 155,
+      "peak": 0.765625,
+      "delta": -0.0001900541828945279,
+      "z": 31.22479265259776,
+      "ratio": 31.225419785943718,
+      "warning": true
+    },
+    {
+      "name": "model.layers.31.mlp.down_proj.weight",
+      "row": 4,
+      "col": 48,
+      "peak": -0.73828125,
+      "delta": -0.00012923261965624988,
+      "z": 29.532104951221257,
+      "ratio": 29.53264514660164,
+      "warning": true
+    },
+    {
+      "name": "model.layers.32.mlp.down_proj.weight",
+      "row": 0,
+      "col": 6,
+      "peak": -0.69921875,
+      "delta": 0.0002892094198614359,
+      "z": 27.93431993864564,
+      "ratio": 27.93466526687658,
+      "warning": true
+    },
+    {
+      "name": "model.layers.33.mlp.down_proj.weight",
+      "row": 100,
+      "col": 1521,
+      "peak": 0.6953125,
+      "delta": 0.00012454463285394013,
+      "z": 28.091563522297548,
+      "ratio": 28.091912982966416,
+      "warning": true
+    },
+    {
+      "name": "model.layers.34.mlp.down_proj.weight",
+      "row": 4,
+      "col": 60,
+      "peak": 0.765625,
+      "delta": 0.0003912190441042185,
+      "z": 32.72248004586325,
+      "ratio": 32.72324382348002,
+      "warning": true
+    },
+    {
+      "name": "model.layers.35.mlp.down_proj.weight",
+      "row": 4,
+      "col": 716,
+      "peak": 0.78515625,
+      "delta": 0.00026393961161375046,
+      "z": 35.136169707227225,
+      "ratio": 35.137002246546054,
+      "warning": true
+    },
+    {
+      "name": "model.layers.4.mlp.down_proj.weight",
+      "row": 0,
+      "col": 5040,
+      "peak": -0.65625,
+      "delta": -0.0003193413431290537,
+      "z": 32.20397443963253,
+      "ratio": 32.20423344513543,
+      "warning": true
+    },
+    {
+      "name": "model.layers.5.mlp.down_proj.weight",
+      "row": 0,
+      "col": 838,
+      "peak": -0.68359375,
+      "delta": 0.0007083058590069413,
+      "z": 32.48484266402779,
+      "ratio": 32.485552772552545,
+      "warning": true
+    },
+    {
+      "name": "model.layers.6.mlp.down_proj.weight",
+      "row": 4,
+      "col": 1226,
+      "peak": 0.99609375,
+      "delta": -0.00031426019268110394,
+      "z": 45.6199845681067,
+      "ratio": 45.622112892809625,
+      "warning": true
+    },
+    {
+      "name": "model.layers.7.mlp.down_proj.weight",
+      "row": 0,
+      "col": 0,
+      "peak": 0.94921875,
+      "delta": 0.0003087721124757081,
+      "z": 43.17603008425303,
+      "ratio": 43.17763013840555,
+      "warning": true
+    },
+    {
+      "name": "model.layers.8.mlp.down_proj.weight",
+      "row": 0,
+      "col": 5,
+      "peak": 0.91796875,
+      "delta": -1.1325158993713558e-05,
+      "z": 40.5555792263725,
+      "ratio": 40.55707664432482,
+      "warning": true
+    },
+    {
+      "name": "model.layers.9.mlp.down_proj.weight",
+      "row": 0,
+      "col": 778,
+      "peak": 0.66015625,
+      "delta": 0.0003332571068312973,
+      "z": 30.795467797545754,
+      "ratio": 30.796085446291464,
+      "warning": true
+    }
+  ],
+  "peak_rss_KiB": 1469892,
+  "sha256": {
+    "M1_LLaMAFactory_SFT/adapter_model.safetensors": "b830ba38e370529093026e0b054d8c5162b15bacc9da881a3ee5b082cd7cbe31",
+    "M2_DataForge_SFT/adapter_model.safetensors": "9d88b1c095d41e627d43f9bf30d8b606c00f68e0eb15a0bc661c4605cbbe003c",
+    "M3_DataForge_IsoC_Surgery/adapter_model.safetensors": "4bc61e24645386a373fa4966f764187491390033287503b02b773533de43da95",
+    "gguf_tensor_types.txt": "42552bace3ebbfd8f1af857f8fca99e839ab8f7bda1d6fa6d10440b0fde5a557",
+    "M1_LLaMAFactory_SFT/adapter_config.json": "84f1eeb171dffad050b9422be54c9f0c6d91101bc18aed026894a56cf73fb191",
+    "M2_DataForge_SFT/adapter_config.json": "9deef8e31499f9415fc4703a6d2ebbe517ba4805d1695f1d987a7bf74ae9b46d",
+    "M3_DataForge_IsoC_Surgery/adapter_config.json": "9deef8e31499f9415fc4703a6d2ebbe517ba4805d1695f1d987a7bf74ae9b46d"
+  }
+}

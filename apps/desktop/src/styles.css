@@ -3836,6 +3836,25 @@ summary.impact-tui-legend::-webkit-details-marker { display: none; }
 .impact-verdict > .d5-badge { color: var(--verdict); }
 .impact-page .impact-step-body .impact-warning { color: var(--warning-strong); }
 .impact-page .impact-step-body .impact-success, .impact-output code { color: var(--success-strong); }
+.impact-counters-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.impact-counter-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.impact-provenance-badge {
+  margin-left: auto;
+  font-size: 11px;
+}
+.impact-drilldown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
 /* DataHubPage supplies an inline auto-fit fallback. */
 .import-hub-surface.data-tui-grid {

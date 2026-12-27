@@ -448,6 +448,20 @@ def main() -> None:
     max_len = int(CONFIG["max_seq_length"])
 
     def tokenize_batch(batch):
+        has_flores_tags = resolve_flores_lang_tag_ids(tokenizer, CONFIG["src_lang"], CONFIG["tgt_lang"]) is not None
+        if has_flores_tags:
+            src_ids = [
+                encode_tagged_seq2seq_source(tokenizer, s, CONFIG["src_lang"], CONFIG["tgt_lang"], max_len)
+                for s in batch["source"]
+            ]
+            tgt_ids = [
+                [
+                    *tokenizer.encode(t, add_special_tokens=False, truncation=True, max_length=max(1, max_len - 1)),
+                    tokenizer.eos_token_id,
+                ]
+                for t in batch["target"]
+            ]
+            return {{"input_ids": src_ids, "labels": tgt_ids}}
         try:
             model_inputs = tokenizer(
                 batch["source"],
@@ -480,8 +494,23 @@ def main() -> None:
         "report_to": "none",
         "remove_unused_columns": False,
     }}
-    if "dataloader_pin_memory" in args_sig and device != "cuda":
-        train_kwargs["dataloader_pin_memory"] = False
+    if "dataloader_pin_memory" in args_sig:
+        train_kwargs["dataloader_pin_memory"] = device == "cuda"
+    if device == "cuda":
+        _backends = getattr(torch, "backends", None)
+        _cuda_matmul = getattr(getattr(_backends, "cuda", None), "matmul", None)
+        if _cuda_matmul is not None:
+            _cuda_matmul.allow_tf32 = True
+        _cudnn = getattr(_backends, "cudnn", None)
+        if _cudnn is not None:
+            _cudnn.allow_tf32 = True
+            _cudnn.benchmark = True
+        if "optim" in args_sig and not quantized:
+            train_kwargs["optim"] = "adamw_torch_fused"
+        if "dataloader_num_workers" in args_sig:
+            train_kwargs["dataloader_num_workers"] = 2
+        if "group_by_length" in args_sig:
+            train_kwargs["group_by_length"] = True
     if "use_cpu" in args_sig and device == "cpu":
         train_kwargs["use_cpu"] = True
     if "predict_with_generate" in args_sig:
@@ -833,13 +862,26 @@ def main() -> None:
         "learning_rate": CONFIG["learning_rate"],
         "fp16": bool(device == "cuda" and not cuda_bf16),
         "bf16": cuda_bf16,
-        "optim": "paged_adamw_8bit" if used_4bit else "adamw_torch",
+        "optim": "paged_adamw_8bit" if used_4bit else ("adamw_torch_fused" if device == "cuda" else "adamw_torch"),
         "logging_steps": 1,
         "output_dir": str(out_dir / "checkpoints"),
         "report_to": "none",
     }}
     if device != "cuda":
         common_args["dataloader_pin_memory"] = False
+    else:
+        _backends = getattr(torch, "backends", None)
+        _cuda_matmul = getattr(getattr(_backends, "cuda", None), "matmul", None)
+        if _cuda_matmul is not None:
+            _cuda_matmul.allow_tf32 = True
+        _cudnn = getattr(_backends, "cudnn", None)
+        if _cudnn is not None:
+            _cudnn.allow_tf32 = True
+            _cudnn.benchmark = True
+        common_args["dataloader_pin_memory"] = True
+        common_args["dataloader_num_workers"] = 2
+        if objective == "sft":
+            common_args["group_by_length"] = True
     if objective == "dpo":
         trainer_class, config_class = trl.DPOTrainer, trl.DPOConfig
     elif objective == "orpo":

@@ -119,18 +119,35 @@ def test_df035_config_only_fix_removes_json_preamble(tmp_path):
     candidate = {"system_prompt": "JSON only", "chat_template": "raw", "response_format": "json_object"}
 
     def infer(prompt, config):
-        assert prompt == "Report status"
         return valid if all(config[k] == v for k, v in candidate.items()) else bad
 
     with BehaviorStore(tmp_path) as store:
         store.capture("Report status", bad, expected_rule={"kind": "json_valid"})
-        result = replay_cases(store, adapter=infer, baseline_config=baseline, candidate_config=candidate)
-        unchanged = replay_cases(store, adapter=infer, baseline_config=baseline)
+        unchanged = replay_cases(store, adapter=infer, baseline_config=baseline, model_id="local-demo")
+        dev_only = replay_cases(
+            store, adapter=infer, baseline_config=baseline, candidate_config=candidate
+        )
+        for i in range(3):
+            store.capture(f"Holdout status {i}", bad, split="holdout", expected_rule={"kind": "json_valid"})
+        result = replay_cases(
+            store,
+            adapter=infer,
+            baseline_config=baseline,
+            candidate_config=candidate,
+            include_holdout=True,
+            model_id="local-demo",
+        )
     assert unchanged["recommendation"]["action"] == "consider_training"
+    assert dev_only["recommendation"]["action"] == "insufficient_evidence"
+    assert dev_only["recommendation"]["recommend_keep_config"] is False
+    assert result["replay_mode"] == "model_rerun"
+    assert result["verified_ai_fixed_count"] == 1
     assert result["summary"]["baseline_pass_rate"] == 0.0
     assert result["summary"]["candidate_pass_rate"] == 1.0
+    assert result["holdout_summary"]["fixed"] == 3
     assert result["recommendation"]["action"] == "config_fix_sufficient"
     assert result["recommendation"]["suggest_training"] is False
+    assert result["recommendation"]["recommend_keep_config"] is True
     diagnosis = result["config_diagnosis"]
     checked = diagnosis["checked_dimensions"]
     assert set(checked) == {"prompt", "chat_template", "missing_context", "tool_config"}

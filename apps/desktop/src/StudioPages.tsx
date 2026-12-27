@@ -39,8 +39,8 @@ import { useI18n } from "./i18n";
 import { flushStudioDraft, loadStudioDraft, saveStudioDraft, type StudioCellTab } from "./studioDrafts";
 import { isActiveStudioStatus } from "./runStatus";
 import { appendOutput, pushToast, subscribeAgentPageSync, subscribeRefreshScopes } from "./workbenchBus";
-import { buildGpuTargetOptions, defaultGpuTargetKey, ResourceMonitorStrip } from "./ColabLiveView";
-import { ColabCell, NotebookToolbar, formatStudioError } from "./studio/NotebookWidgets";
+import { buildGpuTargetOptions, defaultGpuTargetKey, ResourceMonitorStrip, type ColabLiveTelemetry } from "./ColabLiveView";
+import { ColabCell, NotebookToolbar, formatStudioError, readQueryParamFromHash } from "./studio/NotebookWidgets";
 import { FineTuneComputeTabs } from "./studio/FineTuneComputeTabs";
 import { KaggleConfig } from "./studio/KaggleConfig";
 import {
@@ -119,9 +119,12 @@ function ModelStudioContent({
   const [cloudProviderChoice, setCloudProviderChoice] = useState<"colab" | "kaggle" | null>(null);
   const [colabNeedsClientId, setColabNeedsClientId] = useState(false);
   const [colabConnecting, setColabConnecting] = useState(false);
-  const [activeCell, setActiveCell] = useState<StudioCellTab>(() =>
-    new URLSearchParams(window.location.hash.split("?")[1]).get("tab") === "models" ? "models" :
-    (initialDraft.activeCell && initialDraft.activeCell !== "runtime" ? initialDraft.activeCell : "finetune"));
+  const [activeCell, setActiveCell] = useState<StudioCellTab>(() => {
+    const params = new URLSearchParams(window.location.hash.split("?")[1]);
+    if (params.get("tab") === "models") return "models";
+    if (params.get("dataset") || params.get("objective")) return "finetune";
+    return initialDraft.activeCell && initialDraft.activeCell !== "runtime" ? initialDraft.activeCell : "finetune";
+  });
   const [gpuPowerOn, setGpuPowerOn] = useState<boolean>(() => initialDraft.gpuPowerOn ?? true);
   const [preferredGpuTarget, setPreferredGpuTarget] = useState<string>(
     () => initialDraft.preferredGpuTarget ?? "",
@@ -172,6 +175,9 @@ function ModelStudioContent({
   const [localProbe, setLocalProbe] = useState<StudioLocalProbeResult | null>(null);
   const [probingLocal, setProbingLocal] = useState(false);
   const localAutoProbedRef = useRef(false);
+  const [colabTelemetry, setColabTelemetry] = useState<ColabLiveTelemetry | null>(null);
+  const [probingColab, setProbingColab] = useState(false);
+  const probingColabRef = useRef(false);
 
   // SSH Remote GPU & OS Keychain state (never persisted in draft storage)
   const [sshHostId, setSshHostId] = useState("default");
@@ -202,14 +208,26 @@ function ModelStudioContent({
   const customModelSelectedRef = useRef(customModelSelected);
   customModelSelectedRef.current = customModelSelected;
   const libraryRequestSeq = useRef(0);
-  const [manifestId, setManifestId] = useState(() => initialDraft.manifestId ?? "");
+  const [manifestId, setManifestId] = useState(() => readDatasetParamFromHash() || initialDraft.manifestId || "");
   const [epochs, setEpochs] = useState(() => initialDraft.epochs ?? MODEL_STUDIO_DEFAULTS.epochs);
   const [loraR, setLoraR] = useState(() => initialDraft.loraR ?? MODEL_STUDIO_DEFAULTS.loraRank);
   const [learningRate, setLearningRate] = useState(() => initialDraft.learningRate ?? MODEL_STUDIO_DEFAULTS.learningRate);
-  const [trainingObjective, setTrainingObjective] = useState(() => initialDraft.trainingObjective);
+  const [trainingObjective, setTrainingObjective] = useState(() => {
+    const raw = readQueryParamFromHash("objective");
+    if (raw === "sft" || raw === "dpo" || raw === "orpo") return raw;
+    return initialDraft.trainingObjective;
+  });
   const [draftBeta, setBeta] = useState(() => initialDraft.beta);
-  const [preferenceSource, setPreferenceSource] = useState(() => initialDraft.preferenceSource ?? MODEL_STUDIO_DEFAULTS.preferenceSource);
-  const [pairTraitFilter, setPairTraitFilter] = useState(() => initialDraft.pairTraitFilter ?? "");
+  const [preferenceSource, setPreferenceSource] = useState(() => {
+    const raw = readQueryParamFromHash("preference_source");
+    if (raw === "pairs" || raw === "dataset") return raw;
+    return initialDraft.preferenceSource ?? MODEL_STUDIO_DEFAULTS.preferenceSource;
+  });
+  const [pairTraitFilter, setPairTraitFilter] = useState(() => {
+    const raw = readQueryParamFromHash("trait");
+    if (raw && raw.length <= 128) return raw;
+    return initialDraft.pairTraitFilter ?? "";
+  });
   const [resumeFromCheckpoint, setResumeFromCheckpoint] = useState(() => initialDraft.resumeFromCheckpoint ?? "");
   const [qaResult, setPreferenceQa] = useState<StudioPreferenceExportResult | null>(null);
   const betaHintId = useId();
@@ -460,7 +478,14 @@ function ModelStudioContent({
   useEffect(() => {
     const syncHashDataset = () => {
       const ds = readDatasetParamFromHash();
+      const obj = readQueryParamFromHash("objective");
+      const prefSrc = readQueryParamFromHash("preference_source");
+      const trait = readQueryParamFromHash("trait");
       if (ds) setManifestId(ds);
+      if (obj === "sft" || obj === "dpo" || obj === "orpo") setTrainingObjective(obj);
+      if (prefSrc === "pairs" || prefSrc === "dataset") setPreferenceSource(prefSrc);
+      if (trait && trait.length <= 128) setPairTraitFilter(trait);
+      if (ds || obj) setActiveCell("finetune");
     };
     window.addEventListener("hashchange", syncHashDataset);
     return () => window.removeEventListener("hashchange", syncHashDataset);
@@ -627,6 +652,73 @@ function ModelStudioContent({
       .catch((err) => setErrorMsg(formatStudioError(err, t)))
       .finally(() => setProbingSsh(false));
   }, [savedSshConfigKey, sshConfigKey, sshHostId, t]);
+
+  const colabRuntimeActive = Boolean(overview?.colab.active_runtime?.active && !overview?.colab.active_runtime?.expired);
+
+  const probeColabHardware = useCallback(() => {
+    if (!colabRuntimeActive || probingColabRef.current) return;
+    probingColabRef.current = true;
+    setProbingColab(true);
+    const probeCode = [
+      "import json, shutil, subprocess",
+      "out = {}",
+      "try:",
+      "    du = shutil.disk_usage('/')",
+      "    out['disk_free_gb'] = round(du.free / (1024**3), 1)",
+      "    out['disk_total_gb'] = round(du.total / (1024**3), 1)",
+      "except Exception: pass",
+      "try:",
+      "    mem = {}",
+      "    for line in open('/proc/meminfo'):",
+      "        p = line.split()",
+      "        if len(p) >= 2: mem[p[0].rstrip(':')] = int(p[1])",
+      "    if 'MemTotal' in mem:",
+      "        out['ram_total_gb'] = round(mem['MemTotal'] / (1024**2), 2)",
+      "        if 'MemAvailable' in mem:",
+      "            out['ram_used_gb'] = round(max(0, mem['MemTotal'] - mem['MemAvailable']) / (1024**2), 2)",
+      "except Exception: pass",
+      "try:",
+      "    r = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.used,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5)",
+      "    if r.returncode == 0 and r.stdout.strip():",
+      "        parts = [x.strip() for x in r.stdout.strip().splitlines()[0].split(',')]",
+      "        out['gpu_name'] = parts[0]",
+      "        out['vram_used_gb'] = round(float(parts[1]) / 1024.0, 2)",
+      "        out['vram_total_gb'] = round(float(parts[2]) / 1024.0, 2)",
+      "except Exception: pass",
+      "print('DF_COLAB_HW:' + json.dumps(out))",
+    ].join("\n");
+    void desktopIpc
+      .studioColabExecCell({ code: probeCode, allowCreate: false, timeoutS: 20 })
+      .then((res) => {
+        const line = (res.stdout || "").split("\n").find((l) => l.startsWith("DF_COLAB_HW:"));
+        if (!line) return;
+        const parsed = JSON.parse(line.slice("DF_COLAB_HW:".length)) as ColabLiveTelemetry;
+        setColabTelemetry((prev) => {
+          const hist = [...(prev?.vram_history ?? [])];
+          if (typeof parsed.vram_used_gb === "number" && Number.isFinite(parsed.vram_used_gb)) {
+            hist.push(parsed.vram_used_gb);
+          }
+          return { ...parsed, vram_history: hist.slice(-16) };
+        });
+      })
+      .catch(() => {
+        // Silent probe failure: avoid interrupting UI when runtime just expired/disconnected.
+      })
+      .finally(() => {
+        probingColabRef.current = false;
+        setProbingColab(false);
+      });
+  }, [colabRuntimeActive]);
+
+  useEffect(() => {
+    if (!ready || executionMode !== "colab_api" || !colabRuntimeActive) {
+      if (!colabRuntimeActive) setColabTelemetry(null);
+      return;
+    }
+    probeColabHardware();
+    const timer = window.setInterval(probeColabHardware, 15000);
+    return () => window.clearInterval(timer);
+  }, [ready, executionMode, colabRuntimeActive, probeColabHardware]);
 
   useEffect(() => {
     if (!ready || !isLocalExecutionMode(executionMode) || localProbe || probingLocal || localAutoProbedRef.current) return;
@@ -1291,8 +1383,24 @@ function ModelStudioContent({
             onToggleGpuPower={(nextOn) => void handleToggleGpuPower(nextOn)}
             sshProbe={sshProbe}
             sshTarget={overview?.colab.ssh?.target}
-            onReprobeLocal={isLocalExecutionMode(executionMode) ? probeLocalHardware : executionMode === "ssh_remote" ? probeSshHardware : undefined}
-            busy={busy || (isLocalExecutionMode(executionMode) ? probingLocal : executionMode === "ssh_remote" && probingSsh)}
+            colabTelemetry={colabTelemetry}
+            onReprobeLocal={
+              isLocalExecutionMode(executionMode)
+                ? probeLocalHardware
+                : executionMode === "ssh_remote"
+                  ? probeSshHardware
+                  : executionMode === "colab_api" && colabRuntimeActive
+                    ? probeColabHardware
+                    : undefined
+            }
+            busy={busy}
+            reprobeBusy={
+              isLocalExecutionMode(executionMode)
+                ? probingLocal
+                : executionMode === "ssh_remote"
+                  ? probingSsh
+                  : executionMode === "colab_api" && probingColab
+            }
           />
         </div>
       )}

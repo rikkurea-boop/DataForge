@@ -27,43 +27,46 @@ python_tests() {
     PY=".venv/Scripts/python.exe"
   fi
   "$PY" scripts/generate_contracts.py --check
-  SUITE_ARGS=(
-    -m "not integration"
-    tests/desktop
-    tests/plugins
-    tests/studio
-    tests/subtitles
-    tests/test_audio_stt_bundles.py
-    tests/test_pro_text_runners.py
-    tests/test_pro_training_config.py
-    tests/test_speech_metrics.py
-    tests/test_v06_security_contracts.py
-    tests/test_v06_service_integration.py
-    tests/test_vlm_pro_recipe.py
-    tests/test_whisper_lora_recipe.py
-    tests/test_v061_remediation.py
-    tests/test_v061_hardware_e2e.py
-    tests/test_v061_architecture_2pc.py
-    tests/test_v062_runtime_hw.py
-    tests/test_v062_cuda_e2e.py
-    tests/test_v062_win_appcontainer.py
-    tests/test_v062_multimodal_lineage.py
-    tests/test_v062_vqa_audio_preview.py
-    tests/test_v062_packaging_modularization.py
-    tests/test_v070_impact_import_sweep.py
-    tests/test_v070_impact_xray.py
-    tests/test_v070_impact_eval_stats.py
-    tests/test_v070_impact_gate_report_cli.py
-    tests/test_v070_case_studies.py
-    tests/test_v070_hf_model_browser.py
-    tests/test_v080_pre_freeze_hardening.py
-    tests/test_v100_contract_freeze.py
-    tests/test_v100_live_text_and_impact_e2e.py
-    tests/test_v120_trust_root_df082.py
-    tests/test_v120_benchmark_df043.py
-    tests/test_v120_behavior_lab_df033_037.py
-    tests/test_v120_agent_sandbox_df032.py
+  # Auto-collect all non-integration tests under tests/ (DF-097).
+  # Never revert to a hardcoded file allowlist.
+  #
+  # Explicit exclusions (private-only legacy milestone directories, also
+  # excluded from public releases by release hygiene):
+  # - tests/m0..tests/m12_tools: legacy M0-M12 suites; m0/m1 carry stale
+  #   pre-v1.0 assertions (sqlite3 isolation, zero-byte lock init), m4/m5
+  #   require optional asr/docling/unstructured extras, and m3 uses unguarded
+  #   symlinks on Windows.
+  #
+  # Hardware, network, external-service, and OS-specific separation:
+  # - `-m "not integration"` deselects live ffmpeg/ffprobe and faster-whisper
+  #   model-weight tests.
+  # - `-rs` prints every skipped test reason so skips are never silent passes.
+  # - `test_local_serving_v11_*.py` runs cross-platform unit tests here and
+  #   guards Linux-only / loopback (`DATAFORGE_V11_LOOPBACK_TESTS=1`) /
+  #   real-client (`DATAFORGE_V11_CLIENT_FIXTURES=1`) cases via skipUnless;
+  #   private Linux CI runs the loopback subset below.
+  # - OS-specific live sandbox/credential checks run in dedicated commands below.
+  EXCLUDED_TEST_PATHS=(
+    tests/m0
+    tests/m1
+    tests/m2
+    tests/m3
+    tests/m4
+    tests/m5
+    tests/m6
+    tests/m7
+    tests/m8
+    tests/m11
+    tests/m12_tools
   )
+  SUITE_ARGS=(
+    -rs
+    -m "not integration"
+    tests
+  )
+  for excluded in "${EXCLUDED_TEST_PATHS[@]}"; do
+    SUITE_ARGS+=(--ignore="$excluded")
+  done
   if [[ ${RUNNER_OS:-} == Windows ]]; then
     uv pip install --python .venv pytest pytest-xdist==3.8.0
     "$PY" -m pytest -q -n 4 --dist=loadfile "${SUITE_ARGS[@]}"

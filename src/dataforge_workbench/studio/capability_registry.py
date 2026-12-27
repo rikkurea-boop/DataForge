@@ -8,7 +8,8 @@ from typing import Any, Literal
 CAPABILITY_REGISTRY_SCHEMA = "dataforge.capability_registry.v1"
 
 VerificationStatus = Literal["planned", "synthetic_verified", "measured_on_target"]
-ReleaseTier = Literal["ga", "preview", "experimental_opt_in", "blocked"]
+ReleaseTier = Literal["ga", "preview", "planned", "experimental_opt_in", "blocked"]
+ExecutionSupport = Literal["executable", "plan_only", "blocked"]
 
 FORBIDDEN_LICENSE_TOKENS: frozenset[str] = frozenset(
     {
@@ -92,6 +93,7 @@ class CapabilityEntry:
     requires_grad_cache: bool = False
     requires_espeak_ng: bool = False
     prefers_mlx_on_apple_silicon: bool = False
+    execution_support: ExecutionSupport = "executable"
     license_spdx_allowlist: tuple[str, ...] = DEFAULT_PERMISSIVE_SPDX
     notes: str = ""
     tags: tuple[str, ...] = field(default_factory=tuple)
@@ -196,6 +198,14 @@ class CapabilityRegistry:
                 raise ValueError(f"{entry.recipe_id} must enforce requires_trust_remote_code=False")
             if entry.requires_safetensors is not True:
                 raise ValueError(f"{entry.recipe_id} must enforce requires_safetensors=True")
+            if entry.release_tier == "ga" and entry.verification_status == "planned":
+                raise ValueError(
+                    f"{entry.recipe_id} cannot declare release_tier='ga' with verification_status='planned'"
+                )
+            if entry.release_tier == "ga" and entry.execution_support != "executable":
+                raise ValueError(
+                    f"{entry.recipe_id} cannot declare release_tier='ga' with execution_support={entry.execution_support!r}"
+                )
             if entry.recipe_id in by_id:
                 raise ValueError(f"Duplicate capability recipe_id: {entry.recipe_id}")
             by_id[entry.recipe_id] = entry
@@ -260,6 +270,11 @@ class CapabilityRegistry:
         if entry.release_tier == "experimental_opt_in" and not allow_experimental:
             reasons.append(
                 f"Recipe '{recipe_id}' is experimental_opt_in and requires allow_experimental=True"
+            )
+        if entry.execution_support == "plan_only":
+            warnings.append(
+                f"Recipe '{recipe_id}' is plan_only (no verified training executor yet); "
+                "compiled output is a configuration plan only."
             )
 
         if trust_remote_code:
@@ -399,37 +414,61 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         recipe_id="llm.sft_dora_rslora.v1",
         modality="text",
         model_family="text_llm",
-        release_tier="ga",
+        release_tier="planned",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=3072,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         prefers_mlx_on_apple_silicon=True,
-        notes="DoRA/rsLoRA adapter recipe (wire recipes_advanced.py in Phase 2).",
+        notes=(
+            "Plan-only default/DoRA configuration compiler; no verified DoRA executor wired yet. "
+            "Opt-in rsLoRA variant ('rslora') is tracked separately under llm.sft_rslora.v1."
+        ),
+    ),
+    CapabilityEntry(
+        recipe_id="llm.sft_rslora.v1",
+        modality="text",
+        model_family="text_llm",
+        release_tier="experimental_opt_in",
+        verification_status="synthetic_verified",
+        execution_support="executable",
+        min_vram_mb=3072,
+        recommended_dtype="fp16",
+        recommended_attn="sdpa",
+        prefers_mlx_on_apple_silicon=True,
+        notes=(
+            "DF-106 opt-in rsLoRA (use_rslora=True, scaling alpha/sqrt(r)) executor for "
+            "llm.sft_dora_rslora.v1 variant='rslora'. Contract-tested with mocked ML stack only; "
+            "pending real PyTorch/GPU training, reload, and holdout hardware run before GA."
+        ),
+        tags=("rslora", "rank_stabilized", "pending_hardware_run"),
     ),
     CapabilityEntry(
         recipe_id="llm.pref_kto_simpo.v1",
         modality="text",
         model_family="text_llm",
-        release_tier="ga",
+        release_tier="planned",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=3584,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         prefers_mlx_on_apple_silicon=True,
-        notes="KTO/SimPO preference tuning recipe (wire recipes_advanced.py in Phase 2).",
+        notes="Plan-only KTO/SimPO configuration compiler; no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="llm.cpt.v1",
         modality="text",
         model_family="text_llm",
-        release_tier="ga",
+        release_tier="planned",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=3584,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         prefers_mlx_on_apple_silicon=True,
-        notes="Continued pre-training recipe (wire recipes_advanced.py in Phase 2).",
+        notes="Plan-only CPT configuration compiler; no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="llm.rl_grpo.v1",
@@ -437,24 +476,26 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="text_llm",
         release_tier="preview",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=5120,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         prefers_mlx_on_apple_silicon=True,
-        notes="GRPO preview: prioritize 0.5B-1B before 1.5B on 8 GB with fp32 log-prob safeguard + NaN guard.",
+        notes="Plan-only GRPO preview compiler (0.5B-1B recommended on 8 GB, fp32 log-prob + NaN guards); no verified training executor wired yet.",
         tags=("fp32_logprob_guard", "nan_fail_fast"),
     ),
     CapabilityEntry(
         recipe_id="embedding.contrastive.v1",
         modality="embedding",
         model_family="embedding",
-        release_tier="ga",
+        release_tier="planned",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=1536,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         requires_grad_cache=True,
-        notes="DF-060 bi-encoder contrastive LoRA (GradCache + hard-negative filtering required).",
+        notes="DF-060 plan-only bi-encoder contrastive LoRA compiler (GradCache + hard-negative filtering); no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="audio.tts_style_adapt.v1",
@@ -462,11 +503,12 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="tts",
         release_tier="preview",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=1536,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
         requires_espeak_ng=True,
-        notes="DF-062 Kokoro-82M (Apache-2.0, StyleTTS2+iSTFTNet) voice/style & guarded predictor adaptation.",
+        notes="DF-062 plan-only Kokoro-82M (Apache-2.0, StyleTTS2+iSTFTNet) voice/style compiler; no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="image.diffusers_lora.v1",
@@ -474,10 +516,11 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="image_diffusion",
         release_tier="experimental_opt_in",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=4096,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
-        notes="DF-061 SD 1.5 512x512 opt-in experimental LoRA.",
+        notes="DF-061 plan-only SD 1.5 512x512 opt-in experimental LoRA compiler; no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="video.vlm_sft_lora.v1",
@@ -485,10 +528,11 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="video_vlm",
         release_tier="experimental_opt_in",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=6144,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
-        notes="DF-063 Video QA SFT LoRA (4-8 frames, motion threshold required for temporal checks).",
+        notes="DF-063 plan-only Video QA SFT LoRA compiler (4-8 frames); no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="video.diffusers_motion_lora.v1",
@@ -496,10 +540,11 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="video_diffusion",
         release_tier="experimental_opt_in",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=6656,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
-        notes="DF-061/DF-063 AnimateDiff + SD 1.5 256x256 8-frame experimental motion LoRA.",
+        notes="DF-061/DF-063 plan-only AnimateDiff + SD 1.5 256x256 8-frame compiler; no verified training executor wired yet.",
     ),
     CapabilityEntry(
         recipe_id="obs.nnsight_trace.v1",
@@ -507,6 +552,7 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="text_llm",
         release_tier="experimental_opt_in",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=3072,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
@@ -518,6 +564,7 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="text_llm",
         release_tier="experimental_opt_in",
         verification_status="planned",
+        execution_support="plan_only",
         min_vram_mb=3072,
         recommended_dtype="fp16",
         recommended_attn="sdpa",
@@ -529,6 +576,7 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="image_diffusion",
         release_tier="blocked",
         verification_status="planned",
+        execution_support="blocked",
         min_vram_mb=24576,
         recommended_dtype="bf16",
         recommended_attn="sdpa",
@@ -540,6 +588,7 @@ _DEFAULT_CAPABILITIES: tuple[CapabilityEntry, ...] = (
         model_family="video_diffusion",
         release_tier="blocked",
         verification_status="planned",
+        execution_support="blocked",
         min_vram_mb=24576,
         recommended_dtype="bf16",
         recommended_attn="sdpa",

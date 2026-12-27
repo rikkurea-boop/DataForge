@@ -58,6 +58,7 @@ WRITE_LANE_METHODS: frozenset[str] = frozenset(
         "studio.bundles.register_asset",
         "studio.colab.configure",
         "studio.colab.disconnect",
+        "studio.colab.download_file",
         "studio.colab.exec_cell",
         "studio.colab.login",
         "studio.kaggle.configure",

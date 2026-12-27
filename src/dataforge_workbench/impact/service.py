@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from dataforge_workbench.studio.models import _workspace_dir
 
-from .eval_contract import redact_provenance
+from .eval_contract import SCORE_SOURCES, redact_provenance, score_source_for_tier
 from .gate import ImpactGatePolicy, evaluate_impact_gate
 from .importer import artifact_content_issue, import_external_artifact
 from .lm_eval_adapter import run_lm_eval_harness
@@ -123,9 +123,17 @@ def _legacy_unapplied_lora(run: ImpactEvalRun, artifact: ImpactArtifact) -> bool
 
 
 def _paired_run(run: ImpactEvalRun) -> dict[str, Any]:
+    raw_source = run.metadata.get("score_source")
+    if run.verification_tier == "REPORT_ONLY_UNVERIFIED":
+        score_source = "user_imported"
+    elif isinstance(raw_source, str) and raw_source in SCORE_SOURCES:
+        score_source = raw_source
+    else:
+        score_source = score_source_for_tier(run.verification_tier)
     return {
         "metrics": run.metrics,
         "eval_id": run.eval_id, "split": run.split, "verification_tier": run.verification_tier, "stale": run.stale,
+        "score_source": score_source,
         "artifact_digest": run.metadata.get("artifact_digest"),
         "suite_digest": run.metadata.get("suite_digest", run.dataset_digest),
         "contamination_status": run.metadata.get("contamination_status"),
@@ -264,6 +272,7 @@ class ImpactService:
                 "artifact_digest": artifact.content_digest, "suite_digest": payload["suite_digest"],
                 "contamination_status": payload["contamination_status"], "lora_scale": artifact.lora_scale,
                 "adapter_enabled": artifact.adapter_enabled, "provenance": provenance,
+                "score_source": score_source_for_tier(payload["verification_tier"]),
                 "verified_clean_provenance": provenance.get("verified_clean_provenance") is True,
                 "source_eval_id": redact_provenance(payload["eval_id"]), "source_kind": payload["source_kind"],
                 "source_platform": payload.get("source_platform"), "eval_params_digest": payload["eval_params_digest"],

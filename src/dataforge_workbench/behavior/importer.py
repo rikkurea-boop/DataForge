@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +14,8 @@ from dataforge_workbench.security.secrets import redact_secret_text
 
 if TYPE_CHECKING:
     from .store import BehaviorStore
+
+MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
 _PRIVATE = re.compile(
     r"""(?i)(?:[a-z]:)?[/\\]+(?:users|home)[/\\]+[^"'\r\n<>]*"""
@@ -54,6 +58,8 @@ def _failures(data: Any):
         if not isinstance(row, dict):
             raise TypeError("Expected transcript objects")
         metadata = {key: row[key] for key in ("model_id", "model_sha256", "runtime_attestation") if key in row}
+        if "task" in row and row["task"] is not None:
+            metadata["task"] = row["task"]
         metadata["expected_rule"] = row.get("expected_rule", row.get("rubric"))
         row_tool_calls = _extract_list_of_dicts(row.get("tool_calls"), "tool_calls")
         row_tool_results = _extract_list_of_dicts(row.get("tool_results"), "tool_results")
@@ -107,10 +113,82 @@ def _failures(data: Any):
             raise ValueError("No user/assistant pair in transcript")
 
 
-def import_transcript(store: BehaviorStore, path: str | Path, *, split: str = "train"):
-    text = Path(path).read_text(encoding="utf-8-sig")
+def _read_bounded_text(path: Path, max_bytes: int) -> str:
+    st = path.lstat()
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError("Transcript must be a regular non-symlink file")
+    limit_mib = max(1, max_bytes // (1024 * 1024))
+    if st.st_size > max_bytes:
+        raise ValueError(f"Transcript file exceeds {limit_mib} MiB limit")
+    with path.open("rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Transcript file exceeds {limit_mib} MiB limit")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Malformed UTF-8 transcript: {exc}") from None
+
+
+def _parse_jsonl_lines(text: str) -> list[tuple[str, Any]]:
+    rows: list[tuple[str, Any]] = []
+    for line_no, raw_line in enumerate(io.StringIO(text), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            rows.append((f"line {line_no}", json.loads(line)))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed JSONL at line {line_no}: {exc.msg}") from None
+    return rows
+
+
+def _parse_transcript_rows(text: str, suffix: str) -> list[tuple[str, Any]]:
+    if suffix == ".jsonl":
+        tagged = _parse_jsonl_lines(text)
+        if tagged and isinstance(tagged[0][1], dict) and "role" in tagged[0][1]:
+            return [(tagged[0][0], {"messages": [item for _, item in tagged]})]
+        return tagged
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
-        data = [json.loads(line) for line in text.splitlines() if line.strip()]
-    return store.capture_many(dict(row, split=split, source="hermes_import") for row in _failures(data))
+    except json.JSONDecodeError as json_err:
+        first_line = next((line.strip() for line in io.StringIO(text) if line.strip()), "")
+        looks_like_jsonl = False
+        if first_line:
+            try:
+                json.loads(first_line)
+                looks_like_jsonl = True
+            except json.JSONDecodeError:
+                looks_like_jsonl = False
+        if looks_like_jsonl:
+            tagged = _parse_jsonl_lines(text)
+            if tagged and isinstance(tagged[0][1], dict) and "role" in tagged[0][1]:
+                return [(tagged[0][0], {"messages": [item for _, item in tagged]})]
+            return tagged
+        raise ValueError(f"Malformed JSON at line {json_err.lineno}: {json_err.msg}") from None
+    rows = data if isinstance(data, list) else [data]
+    if rows and isinstance(rows[0], dict) and "role" in rows[0]:
+        return [("line 1", {"messages": rows})]
+    return [(f"row {idx}", row) for idx, row in enumerate(rows, 1)]
+
+
+def import_transcript(
+    store: BehaviorStore,
+    path: str | Path,
+    *,
+    split: str = "train",
+    max_bytes: int = MAX_TRANSCRIPT_BYTES,
+):
+    target = Path(path)
+    text = _read_bounded_text(target, max_bytes)
+    tagged_rows = _parse_transcript_rows(text, target.suffix.lower())
+    # Parse, validate, and redact every row BEFORE opening the SQLite transaction.
+    cases = []
+    for label, row in tagged_rows:
+        try:
+            extracted = list(_failures([row]))
+            for item in extracted:
+                cases.append(store._prepare(**item, split=split, source="hermes_import"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid transcript at {label}: {exc}") from None
+    return store._insert_cases(cases)

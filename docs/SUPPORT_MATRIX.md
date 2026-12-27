@@ -48,8 +48,41 @@ These checks verify `v1.1.0` software gates and 3-OS reference Local Serving run
 | Linux x64 · VLM | Not tested | CPU, synthetic base and LoRA | Image inference not tested | CPU, 4 LoRA tensors matched | Separate synthetic image processor and tokenizer passed |
 | Linux x64 · Whisper | Not tested | CPU, synthetic base and LoRA | Saved transcript WER/CER only | CPU, 6 LoRA tensors matched | Separate synthetic audio processor and tokenizer passed |
 | [Apple Silicon](#release-candidate-record) · Text | CPU / MLX route listed; specific run not documented | Not tested | Not tested | Not tested | Not tested |
-| Apple Silicon · VLM | Not tested | Not tested | Not tested | Not tested | Not tested |
-| Apple Silicon · Whisper | Not tested | Not tested | Not tested | Not tested | Not tested |
+| Apple Silicon · VLM | Not tested via `vlm.trl_sft.v1` (`local_mlx` rejected as Preview-only; CUDA required for Unsloth & 4-bit/8-bit) | Not tested | Not tested | Not tested | Not tested |
+| Apple Silicon · Whisper | **Unsupported** via `audio.whisper_lora.v1` (`recipes_whisper.py` requires CUDA and rejects `local_mlx`) | Not tested | Not tested | Not tested | Not tested |
+
+### Device/OS cross-check for Whisper and VLM (`DF-106`)
+
+- **Whisper (`audio.whisper_lora.v1`, `src/dataforge_workbench/studio/recipes_whisper.py`):** Explicitly rejects `execution_mode="local_mlx"` (`DF618`) and raises at runtime when `torch.cuda.is_available()` is false (`"Whisper LoRA is CUDA Preview only and requires a CUDA-enabled PyTorch runtime"`). Recorded training evidence exists only on **Windows `x64` CUDA** (`openai/whisper-tiny`, manifest + PEFT/processor reload only; **no generated-transcript WER/CER inference run**). Linux `x64` has synthetic CPU reload/scorer fixtures only. Historical `V140_PHASE3_PRE_RELEASE_QA.md` notes an isolated MPS smoke (`openai/whisper-small`) outside `recipes_whisper.py`'s CUDA-only compiler path with no committed adapter/WER receipt in this repo, so Apple Silicon remains **unsupported/unverified**.
+- **VLM (`vlm.trl_sft.v1`, `src/dataforge_workbench/studio/recipes_vlm.py`):** Rejects `local_mlx` as Preview-only; requires CUDA for `4bit`/`8bit` quantization and the Unsloth fast path. Unquantized TRL+PEFT has no hard CUDA check, but recorded `vlm.trl_sft.v1` evidence exists only on **Windows `x64` CUDA** (`HuggingFaceTB/SmolVLM-256M-Instruct`, PEFT + processor reload only; **no image-QA inference run**). Linux `x64` has synthetic CPU reload fixtures only. Apple Silicon has no committed `vlm.trl_sft.v1` receipt (`V140_PHASE3_PRE_RELEASE_QA.md` references an isolated MPS smoke on `video.vlm_sft_lora.v1` only).
+
+## Experimental opt-in rsLoRA executor (`DF-106`)
+
+| Recipe / Variant | Capability ID | Release tier | Execution support | Verification status | Hardware run status |
+| --- | --- | --- | --- | --- | --- |
+| `llm.sft_dora_rslora.v1` (`variant="rslora"`) | `llm.sft_rslora.v1` | `experimental_opt_in` | `executable` | `synthetic_verified` | **Pending real PyTorch/GPU run** (no `torch`/CUDA on local DF-106 host) |
+
+The `rslora` variant compiles a real PEFT/Transformers runner (`LoraConfig(use_rslora=True, use_dora=False)`, scaling `alpha / sqrt(r)`) that fails closed on missing ML dependencies, 0 training steps, zero weight update, missing `adapter_config.json` / `adapter_model.safetensors`, invalid `use_rslora` metadata, or failed reload/smoke checks, and passes artifacts through `training_acceptance.py` (keeping `reload_status` / `inference_status` / `holdout_status` strictly `"not_checked"` when omitted). Contract-tested end-to-end with mocked lightweight PyTorch/PEFT modules in `tests/test_df106_rslora_e2e.py` (**synthetic test only — not real GPU/torch evidence**). Prior repo note: `V140_PHASE3_PRE_RELEASE_QA.md` references an isolated dual-OS QA row (`DoRA+rsLoRA`), but no standalone rsLoRA executor script, saved adapter artifact, SHA-256 receipt, or holdout evaluation file exists in the repository; `benchmarks/wave4_colab/results/worker.py` explicitly rejects `use_rslora` in `surgery()`.
+
+## Plan-only recipes (no verified training executor yet)
+
+These 9 recipe tasks (including `llm.sft_dora_rslora.v1` default / `variant="dora"`) compile validated configuration plans only (`execution_support: "plan_only"`). Running their generated script writes `plan_manifest.json` with `trained: false`, `steps_completed: 0`, and `verification_status: "plan_only"` (no `job.done` completion event); passing `--execute` fails closed with exit code `2` and `job.error` (`DF618`).
+
+| Recipe ID | Task | Release tier | Execution support | Verification status |
+| --- | --- | --- | --- | --- |
+| `llm.sft_dora_rslora.v1` (default / `dora`) | `text_dora_rslora` | `planned` | `plan_only` | `planned` |
+| `llm.pref_kto_simpo.v1` | `text_kto_simpo` | `planned` | `plan_only` | `planned` |
+| `llm.cpt.v1` | `text_cpt` | `planned` | `plan_only` | `planned` |
+| `llm.rl_grpo.v1` | `text_grpo` | `preview` | `plan_only` | `planned` |
+| `embedding.contrastive.v1` | `embedding_contrastive` | `planned` | `plan_only` | `planned` |
+| `audio.tts_style_adapt.v1` | `audio_tts_style_adapt` | `preview` | `plan_only` | `planned` |
+| `image.diffusers_lora.v1` | `image_diffusion_lora` | `experimental_opt_in` | `plan_only` | `planned` |
+| `video.vlm_sft_lora.v1` | `video_qa_lora` | `experimental_opt_in` | `plan_only` | `planned` |
+| `video.diffusers_motion_lora.v1` | `video_motion_lora` | `experimental_opt_in` | `plan_only` | `planned` |
+
+**Verification dimensions (`training_acceptance.py`):** structural checks (`structure_status`), actual adapter/processor reload (`reload_status`), and smoke inference (`inference_status`) are recorded separately. Omitting a loader reports `reload_status: "not_checked"` and `*_reload_ok: false`; legacy acceptance dicts without explicit dimension keys normalize to `verification_level: "unverified"` / `reload_status: "not_checked"`.
+
+**Sandbox descriptors (`runner_sandbox.py`):** `build_sandbox_launch_spec()` returns a declarative descriptor (`enforced: false`, `descriptor_only: true`). Active local subprocess isolation uses `dataforge_workbench.security.sandbox` via `studio/local.py`.
 
 The Windows results are historical release-candidate reports, not new measurements. The Linux results below are a new **CPU-only** check. No Linux CUDA, Apple MLX/MPS, Windows CPU, remote SSH or Colab training was run for this review. A structural pass does not show that a base and adapter are compatible or that an end-to-end model will work.
 

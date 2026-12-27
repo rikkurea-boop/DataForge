@@ -74,6 +74,7 @@ NEW_RPC = frozenset({
     "studio.import_training_preset", "studio.whisper.finetune.launch",
     "studio.kaggle.configure", "studio.kaggle.probe",
     "studio.kaggle.poll_run", "studio.kaggle.reattach_run",
+    "studio.colab.download_file",
 })
 MCP_TOOLS = [
     "dataforge_status", "dataforge_workspace", "dataforge_ui", "dataforge_source", "dataforge_job",
@@ -201,15 +202,15 @@ def _rust_catalog(filename, name, entry_pattern):
 def test_live_ipc_preserves_all_legacy_methods_and_adds_exactly_four():
     live = _rust_catalog("live_ipc.rs", "RPC_METHODS", r'^\s*spec\(\s*"([^"]+)"')
     assert len(LEGACY_RPC) == 87
-    assert len(NEW_RPC) == 8
+    assert len(NEW_RPC) == 9
     assert set(live) == LEGACY_RPC | NEW_RPC
-    assert len(live) == 95
+    assert len(live) == 96
 
 
 def test_python_protocol_adds_only_shutdown_to_live_ipc():
     expected = LEGACY_RPC | NEW_RPC | {"shutdown"}
     assert protocol._REQUEST_METHODS == expected
-    assert len(protocol._REQUEST_METHODS) == 96
+    assert len(protocol._REQUEST_METHODS) == 97
 
 
 def test_default_mcp_tool_names_locked_to_exact_fifteen():

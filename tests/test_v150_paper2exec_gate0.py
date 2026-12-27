@@ -22,7 +22,7 @@ def test_contract_baseline_and_isolated_research_profile():
     rust = root / "apps/desktop/src-tauri/src"
     live = json.loads((root / "contracts/live/methods.json").read_text(encoding="utf-8"))
     methods = {row["method"] for row in live["methods"]}
-    assert len(methods) == 96 and "shutdown" in methods
+    assert len(methods) == 97 and "shutdown" in methods
     assert "mod mcp_research;" in (rust / "lib.rs").read_text(encoding="utf-8")
     profile = (rust / "mcp_research.rs").read_text(encoding="utf-8")
     assert 'RESEARCH_PROFILE: &str = "paper2exec"' in profile

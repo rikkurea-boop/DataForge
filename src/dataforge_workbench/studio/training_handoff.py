@@ -90,3 +90,128 @@ def run_handoff_with_preservation(handoff: dict, train_fn: Callable) -> dict:
         "original_sha256": digest,
         "original_size_bytes": size,
     }
+
+
+def handoff_behavior_dataset_to_studio(
+    workspace: str | Path,
+    *,
+    out_dir: str | Path | None = None,
+    format: str = "sft",
+    objective: str | None = None,
+    display_name: str | None = None,
+    trait: str | None = None,
+) -> dict:
+    """Export approved Behavior Lab train cases (excluding holdout) and register them in Studio."""
+    import json
+    from uuid import uuid4
+
+    from dataforge_workbench.behavior.dataset_builder import build_dataset
+    from dataforge_workbench.behavior.store import BehaviorStore
+
+    from .pairs import (
+        ContrastivePair,
+        StudioPairStore,
+        export_preference_from_dataset_rows,
+        import_sft_pairs_file,
+    )
+    from .models import stable_digest
+
+    if format not in ("sft", "preference"):
+        raise StudioError("DF618", "Expected sft or preference format")
+    resolved_objective = (
+        ("sft" if format == "sft" else "dpo")
+        if objective is None
+        else objective.strip().lower()
+    )
+    if format == "sft" and resolved_objective != "sft":
+        raise StudioError("DF618", "SFT export format requires objective='sft'")
+    if format == "preference" and resolved_objective not in ("dpo", "orpo"):
+        raise StudioError("DF618", "Preference export format requires objective='dpo' or 'orpo'")
+
+    ws = Path(workspace)
+    export_dir = Path(out_dir) if out_dir is not None else ws / "behavior" / "exports" / uuid4().hex
+    with BehaviorStore(ws) as store:
+        export = build_dataset(store, export_dir, format=format)
+
+    export_path = Path(export["path"])
+    with export_path.open("rb") as stream:
+        raw_bytes = stream.read()
+        stream.seek(0)
+        dataset_sha256 = file_digest(stream, "sha256").hexdigest()
+    nonempty_lines = [line for line in raw_bytes.decode("utf-8").splitlines() if line.strip()]
+    if len(nonempty_lines) != export["count"]:
+        raise StudioError("DF618", "Approved dataset count mismatch")
+
+    if format == "sft":
+        label = (display_name or "").strip() or f"Behavior Lab SFT ({export['count']})"
+        imported = import_sft_pairs_file(ws, export_path, display_name=label)
+        accepted = int(imported["accepted_count"])
+        if accepted <= 0:
+            raise StudioError("DF812", "No accepted SFT training pairs remained after QA filtering")
+        return {
+            "status": "ready",
+            "format": "sft",
+            "objective": "sft",
+            "dataset_path": str(export_path),
+            "dataset_count": export["count"],
+            "accepted_count": accepted,
+            "skipped_count": int(imported["skipped_count"]),
+            "holdout_count": export["holdout_count"],
+            "manifest_artifact_id": imported["manifest_artifact_id"],
+            "dataset_id": imported["dataset_id"],
+            "display_name": imported["display_name"],
+            "preference_source": None,
+            "pair_trait_filter": None,
+            "sha256": dataset_sha256,
+        }
+
+    pair_trait = (trait or "").strip() or f"behavior_lab_{dataset_sha256[:12]}"
+    rows = [json.loads(line) for line in nonempty_lines]
+    pref_report = export_preference_from_dataset_rows(
+        ws, rows, trait=pair_trait, output_name=pair_trait,
+    )
+    if pref_report["valid_count"] != len(rows):
+        raise StudioError(
+            "DF618",
+            "Preference handoff rejected conflicting or invalid rows",
+        )
+    pair_store = StudioPairStore(ws)
+    pending_pairs = [
+        ContrastivePair(
+            pair_id=stable_digest(
+                "pair",
+                {
+                    "trait": pair_trait,
+                    "prompt": row["prompt"].strip(),
+                    "positive_response": row["chosen"].strip(),
+                    "negative_response": row["rejected"].strip(),
+                },
+            ),
+            trait=pair_trait,
+            prompt=row["prompt"].strip(),
+            positive_response=row["chosen"].strip(),
+            negative_response=row["rejected"].strip(),
+            source_dataset_id=pair_trait,
+            source_record_id=f"behavior-{idx:06d}",
+            tags=("behavior_lab", resolved_objective, "train"),
+        )
+        for idx, row in enumerate(rows)
+    ]
+    pair_store.add_pairs(pending_pairs)
+    label = (display_name or "").strip() or f"Behavior Lab {resolved_objective.upper()} ({pref_report['valid_count']})"
+    return {
+        "status": "ready",
+        "format": "preference",
+        "objective": resolved_objective,
+        "dataset_path": pref_report["path"],
+        "dataset_count": export["count"],
+        "accepted_count": int(pref_report["valid_count"]),
+        "skipped_count": int(pref_report["dropped_count"]),
+        "holdout_count": export["holdout_count"],
+        "manifest_artifact_id": "",
+        "dataset_id": pair_trait,
+        "display_name": label,
+        "preference_source": "pairs",
+        "pair_trait_filter": pair_trait,
+        "sha256": pref_report["sha256"],
+    }

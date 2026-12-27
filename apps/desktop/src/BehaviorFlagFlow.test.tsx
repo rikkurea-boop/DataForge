@@ -135,10 +135,10 @@ afterEach(() => {
 describe("DF-035 config replay", () => {
   it.each([
     ["en", "Check config before training", "System prompt", "Chat template", "Context", "Tool config",
-      "Preview replay", "No training suggested"],
+      "Compare saved answers", "0 confirmed AI improvements"],
     ["vi", "Kiểm tra cấu hình trước khi huấn luyện", "Chỉ dẫn hệ thống", "Mẫu hội thoại", "Ngữ cảnh",
-      "Cấu hình công cụ", "Xem kết quả thử lại", "Không cần huấn luyện"],
-  ])("compares configs and shows the saved replay recommendation in %s", async (
+      "Cấu hình công cụ", "So đáp án lưu sẵn", "0 trường hợp xác nhận AI tiến bộ"],
+  ])("compares configs honestly in saved-answer mode in %s", async (
     language, heading, system, template, context, tools, replay, message,
   ) => {
     function LanguageSwitch() {
@@ -150,8 +150,13 @@ describe("DF-035 config replay", () => {
         case_id: "one", prompt: "Status?", bad_output: "Here: {}", corrected_output: "{}",
         split: "train", status: "approved", redaction_count: 0, expected_rule: { kind: "json_valid" },
       }] };
-      if (cmd === "behavior_replay") return { ok: true, cases: [],
-        recommendation: { action: "config_fix_sufficient", suggest_training: false } };
+      if (cmd === "behavior_replay") return {
+        ok: true,
+        replay_mode: "saved_answer_diff",
+        verified_ai_fixed_count: 0,
+        cases: [],
+        recommendation: { action: "saved_diff_only", suggest_training: false, recommend_keep_config: false, reason: "saved" },
+      };
       return { ok: true };
     });
     render(<LanguageProvider><LanguageSwitch /><BehaviorLabWorkspace /></LanguageProvider>);

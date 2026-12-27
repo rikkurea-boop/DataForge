@@ -604,7 +604,7 @@ def export_unsloth_sft_jsonl(
             if not count:
                 raise StudioError(
                     "DF812",
-                    "No records with both non-empty input and output were found for Unsloth SFT export. Import an SFT pairs file (.jsonl/.csv/.tsv) or paired dataset.",
+                    "No records with both non-empty input and output were found for Unsloth SFT export. Plain-text notes cannot be used for SFT; import an SFT instruction-target file (.jsonl/.csv/.tsv) via Quick SFT Import or import_sft_pairs_file, or use a paired dataset.",
                 )
             out_path = target_dir / f"sft_{safe_slug}_{digest.hexdigest()}.jsonl"
             temp_path.replace(out_path)
@@ -735,10 +735,63 @@ _UNACCENTED_VI_WORDS: frozenset[str] = frozenset(
 )
 
 
+_VALID_SFT_TASK_TYPES: frozenset[str] = frozenset({"general", "translation", "classification"})
+
+
+def _normalize_sft_task_type(task_type: str | None) -> str | None:
+    if task_type is None:
+        return None
+    if not isinstance(task_type, str):
+        raise StudioError(
+            "DF618",
+            "Unsupported task_type; expected 'auto', 'general', 'translation', or 'classification'.",
+        )
+    cleaned = task_type.strip().lower()
+    if not cleaned or cleaned == "auto":
+        return None
+    if cleaned in _VALID_SFT_TASK_TYPES:
+        return cleaned
+    raise StudioError(
+        "DF618",
+        f"Unsupported task_type '{cleaned}'; expected 'auto', 'general', 'translation', or 'classification'.",
+    )
+
+
+def _resolve_sft_task_and_labels(
+    pairs: Sequence[tuple[str, str]],
+    task_type: str | None,
+) -> tuple[str, dict[str, int]]:
+    normalized = _normalize_sft_task_type(task_type)
+    counts: dict[str, int] = {}
+    for _, out in pairs:
+        label = out.strip()
+        if label:
+            counts[label] = counts.get(label, 0) + 1
+    sorted_counts = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+    if normalized == "classification":
+        return "classification", sorted_counts
+    if normalized in {"general", "translation"}:
+        return normalized, {}
+
+    # Conservative auto-detection: short, whitespace-free, repeated class labels.
+    total = len(pairs)
+    if (
+        total >= 4
+        and sorted_counts
+        and len(sorted_counts) <= max(2, total // 2)
+        and all(len(label) <= 32 and not any(ch.isspace() for ch in label) for label in sorted_counts)
+    ):
+        return "classification", sorted_counts
+    return "general", {}
+
+
 def _compute_sft_qa_warnings(
     pairs: Sequence[tuple[str, str]],
     *,
     skipped_count: int,
+    task_type: str | None = None,
+    eval_count: int | None = None,
 ) -> list[dict[str, Any]]:
     """Run deterministic pre-flight QA checks on imported (input, output) pairs."""
     warnings: list[dict[str, Any]] = []
@@ -752,63 +805,112 @@ def _compute_sft_qa_warnings(
             }
         )
 
-    length_outliers: list[int] = []
-    for idx, (inp, out) in enumerate(pairs, start=1):
-        in_len = len(inp.strip())
-        out_len = len(out.strip())
-        short_len = max(1, min(in_len, out_len))
-        long_len = max(in_len, out_len)
-        if long_len / short_len >= 5.0 and abs(in_len - out_len) >= 20:
-            length_outliers.append(idx)
-    if length_outliers:
+    effective_task, label_counts = _resolve_sft_task_and_labels(pairs, task_type)
+    total = len(pairs)
+
+    if effective_task == "classification":
+        if label_counts:
+            preview = ", ".join(
+                f"{label}={count}" for label, count in list(label_counts.items())[:10]
+            )
+            if len(label_counts) > 10:
+                preview += f", +{len(label_counts) - 10} more"
+            warnings.append(
+                {
+                    "code": "CLASSIFICATION_LABEL_DISTRIBUTION",
+                    "severity": "info",
+                    "count": len(label_counts),
+                    "label_counts": dict(list(label_counts.items())[:50]),
+                    "message": (
+                        f"Detected classification task with {len(label_counts)} label(s) "
+                        f"across {total} pair(s): {preview}."
+                    ),
+                }
+            )
+    else:
+        length_outliers: list[int] = []
+        for idx, (inp, out) in enumerate(pairs, start=1):
+            in_len = len(inp.strip())
+            out_len = len(out.strip())
+            short_len = max(1, min(in_len, out_len))
+            long_len = max(in_len, out_len)
+            if long_len / short_len >= 5.0 and abs(in_len - out_len) >= 20:
+                length_outliers.append(idx)
+        if length_outliers:
+            warnings.append(
+                {
+                    "code": "LENGTH_RATIO_OUTLIER",
+                    "severity": "warning",
+                    "count": len(length_outliers),
+                    "sample_rows": length_outliers[:3],
+                    "message": (
+                        f"{len(length_outliers)} pair(s) have >=5x input/output length imbalance "
+                        f"(e.g. rows {length_outliers[:3]})."
+                    ),
+                }
+            )
+
+        if total > 0:
+            vi_diacritic_count = sum(1 for _, out in pairs if _VI_DIACRITIC_RE.search(out))
+            if vi_diacritic_count / total >= 0.25:
+                unaccented_rows: list[int] = []
+                for idx, (_, out) in enumerate(pairs, start=1):
+                    if not out.isascii():
+                        continue
+                    tokens = _WORD_TOKEN_RE.findall(out.lower())
+                    if len(tokens) >= 3 and sum(1 for tok in tokens if tok in _UNACCENTED_VI_WORDS) >= 2:
+                        unaccented_rows.append(idx)
+                if unaccented_rows:
+                    warnings.append(
+                        {
+                            "code": "SUSPECTED_MISSING_VI_DIACRITICS",
+                            "severity": "warning",
+                            "count": len(unaccented_rows),
+                            "sample_rows": unaccented_rows[:3],
+                            "message": (
+                                f"{len(unaccented_rows)} target output(s) look like unaccented Vietnamese "
+                                f"without tone diacritics (e.g. rows {unaccented_rows[:3]})."
+                            ),
+                        }
+                    )
+
+    if eval_count is not None and eval_count == 0:
         warnings.append(
             {
-                "code": "LENGTH_RATIO_OUTLIER",
+                "code": "NO_EVAL_SPLIT",
                 "severity": "warning",
-                "count": len(length_outliers),
-                "sample_rows": length_outliers[:3],
+                "count": total,
+                "eval_count": 0,
                 "message": (
-                    f"{len(length_outliers)} pair(s) have >=5x input/output length imbalance "
-                    f"(e.g. rows {length_outliers[:3]})."
+                    "No validation or test holdout split was created (eval_count=0; "
+                    "datasets with fewer than 20 pairs allocate 100% to train). "
+                    "Provide 20+ diverse pairs to hold out eval data."
                 ),
             }
         )
 
-    total = len(pairs)
-    if total > 0:
-        vi_diacritic_count = sum(1 for _, out in pairs if _VI_DIACRITIC_RE.search(out))
-        if vi_diacritic_count / total >= 0.25:
-            unaccented_rows: list[int] = []
-            for idx, (_, out) in enumerate(pairs, start=1):
-                if not out.isascii():
-                    continue
-                tokens = _WORD_TOKEN_RE.findall(out.lower())
-                if len(tokens) >= 3 and sum(1 for tok in tokens if tok in _UNACCENTED_VI_WORDS) >= 2:
-                    unaccented_rows.append(idx)
-            if unaccented_rows:
-                warnings.append(
-                    {
-                        "code": "SUSPECTED_MISSING_VI_DIACRITICS",
-                        "severity": "warning",
-                        "count": len(unaccented_rows),
-                        "sample_rows": unaccented_rows[:3],
-                        "message": (
-                            f"{len(unaccented_rows)} target output(s) look like unaccented Vietnamese "
-                            f"without tone diacritics (e.g. rows {unaccented_rows[:3]})."
-                        ),
-                    }
-                )
-
     if total < 200:
+        if effective_task == "classification":
+            small_msg = (
+                f"Dataset has {total} classification pairs across {len(label_counts)} label(s); "
+                "add more labeled examples per class (typically 20–50+ per label) for reliable evaluation and generalization."
+            )
+        elif effective_task == "translation":
+            small_msg = (
+                f"Dataset has {total} pairs; 500–2,000+ clean pairs are recommended "
+                "for natural translation generalization."
+            )
+        else:
+            small_msg = (
+                f"Dataset has {total} pairs; consider adding more clean examples "
+                "(200+ for general SFT, 500–2,000+ for translation) for reliable generalization."
+            )
         warnings.append(
             {
                 "code": "SMALL_DATASET",
                 "severity": "info",
                 "count": total,
-                "message": (
-                    f"Dataset has {total} pairs; 500–2,000+ clean pairs are recommended "
-                    "for natural translation generalization."
-                ),
+                "message": small_msg,
             }
         )
     return warnings
@@ -886,7 +988,7 @@ def _read_sft_pairs(source_path: str | Path) -> tuple[list[tuple[str, str]], int
     if not pairs:
         raise StudioError(
             "DF812",
-            "No valid (input, output) pairs found in source file",
+            "No valid (input, output) pairs found in source file. Provide .jsonl/.csv/.tsv rows with non-empty instruction/input and output/response fields (or messages ending with an assistant reply).",
         )
 
     return pairs, skipped_count
@@ -897,8 +999,10 @@ def import_sft_pairs_file(
     source_path: str | Path,
     *,
     display_name: str | None = None,
+    task_type: str | None = None,
 ) -> dict[str, Any]:
     """Import a .jsonl, .csv, or .tsv SFT pairs file directly into a verified M11 dataset."""
+    normalized_task_type = _normalize_sft_task_type(task_type)
     ws = Path(workspace)
     target = Path(source_path)
     pairs, skipped_count = _read_sft_pairs(target)
@@ -969,7 +1073,10 @@ def import_sft_pairs_file(
         M11DeterministicQAStage(store).process([M11CandidateInput(candidates, evidence)], None)
     )
     if int(training.artifact.metadata.get("record_count") or 0) == 0:
-        raise StudioError("DF812", "No accepted training pairs remained after QA filtering")
+        raise StudioError(
+            "DF812",
+            "No accepted training pairs remained after QA filtering. Check that imported SFT rows have non-empty instruction/input and output/response fields.",
+        )
     split_cfg = DatasetSplitConfig(
         seed="studio-sft-v1",
         train_basis_points=9000 if len(pairs) >= 20 else 10000,
@@ -1011,7 +1118,15 @@ def import_sft_pairs_file(
     except DesktopDataError:
         detail = review_service.dataset_get(manifest_artifact_id=manifest_artifact_id)
 
-    qa_warnings = _compute_sft_qa_warnings(pairs, skipped_count=skipped_count)
+    split_counts = detail.get("split_counts") or {}
+    eval_count = int(split_counts.get("validation") or 0) + int(split_counts.get("test") or 0)
+    effective_task, label_counts = _resolve_sft_task_and_labels(pairs, normalized_task_type)
+    qa_warnings = _compute_sft_qa_warnings(
+        pairs,
+        skipped_count=skipped_count,
+        task_type=normalized_task_type,
+        eval_count=eval_count,
+    )
 
     return {
         "manifest_artifact_id": manifest_artifact_id,
@@ -1020,7 +1135,10 @@ def import_sft_pairs_file(
         "record_count": len(pairs),
         "accepted_count": int((detail.get("counts") or {}).get("accepted") or training.artifact.metadata.get("record_count") or len(pairs)),
         "skipped_count": skipped_count,
-        "split_counts": detail.get("split_counts") or {},
+        "split_counts": split_counts,
+        "eval_count": eval_count,
+        "task_type": effective_task,
+        "label_counts": label_counts,
         "source_format": suffix.lstrip("."),
         "qa_warnings": qa_warnings,
     }

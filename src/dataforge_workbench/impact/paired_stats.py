@@ -9,9 +9,38 @@ from collections.abc import Mapping
 from statistics import mean
 from sys import float_info
 
-from dataforge_workbench.impact.eval_contract import _digest, _finite_score
+from dataforge_workbench.impact.eval_contract import (
+    SCORE_SOURCES,
+    _digest,
+    _finite_score,
+    redact_provenance,
+    score_source_for_tier,
+)
 
 _MAX_REPORTED_SAMPLE_IDS = 100
+_MAX_PREVIEW_CHARS = 500
+
+
+def _resolve_run_score_source(run) -> str:
+    tier = _field(run, "verification_tier")
+    if tier == "REPORT_ONLY_UNVERIFIED":
+        return "user_imported"
+    explicit = _field(run, "score_source")
+    if explicit is None:
+        explicit = _field(_field(run, "metadata"), "score_source")
+    if isinstance(explicit, str) and explicit in SCORE_SOURCES:
+        return explicit
+    return score_source_for_tier(tier if isinstance(tier, str) else None)
+
+
+def _preview_text(sample, key: str) -> str:
+    value = _field(sample, key)
+    if value is None:
+        value = _field(_field(sample, "metadata"), key)
+    if not isinstance(value, str) or not value:
+        return ""
+    cleaned = redact_provenance(value)
+    return cleaned if len(cleaned) <= _MAX_PREVIEW_CHARS else cleaned[:_MAX_PREVIEW_CHARS] + "…"
 
 
 def mcnemar_exact_test(n01: int, n10: int) -> dict:
@@ -287,10 +316,15 @@ def compare_eval_runs(
     baseline_samples, candidate_samples = list(baseline_samples), list(candidate_samples)
     baseline = _index_samples(baseline_samples)
     candidate = _index_samples(candidate_samples)
+    baseline_raw = {_field(sample, "sample_id"): sample for sample in baseline_samples}
+    candidate_raw = {_field(sample, "sample_id"): sample for sample in candidate_samples}
     paired = sorted(baseline.keys() & candidate.keys())
+    unmatched_baseline = sorted(baseline.keys() - candidate.keys())
+    unmatched_candidate = sorted(candidate.keys() - baseline.keys())
+    unchecked_ids = sorted({*unmatched_baseline, *unmatched_candidate})[:_MAX_REPORTED_SAMPLE_IDS]
     count = len(paired)
-    unmatched_baseline_count = len(baseline) - count
-    unmatched_candidate_count = len(candidate) - count
+    unmatched_baseline_count = len(unmatched_baseline)
+    unmatched_candidate_count = len(unmatched_candidate)
     pass_to_pass = fail_to_pass = pass_to_fail = fail_to_fail = 0
     groups = defaultdict(list)
     regressions, improvements = [], []
@@ -368,6 +402,44 @@ def compare_eval_runs(
         if speeds:
             evidence["speed_delta"] = speeds
 
+    baseline_source = _resolve_run_score_source(baseline_run)
+    candidate_source = _resolve_run_score_source(candidate_run)
+    if "user_imported" in (baseline_source, candidate_source):
+        effective_source = "user_imported"
+    elif "machine_run" in (baseline_source, candidate_source):
+        effective_source = "machine_run"
+    else:
+        effective_source = "live_eval"
+    score_provenance = {
+        "baseline": baseline_source,
+        "candidate": candidate_source,
+        "effective": effective_source,
+        "verified_live": effective_source in ("live_eval", "machine_run"),
+    }
+
+    sample_details = {}
+    for bucket_name, ids in (
+        ("regressed", regressions),
+        ("fixed", improvements),
+        ("unchecked", unchecked_ids),
+    ):
+        for sample_id in ids:
+            base_row = baseline_raw.get(sample_id)
+            cand_row = candidate_raw.get(sample_id)
+            prompt = _preview_text(cand_row, "prompt") or _preview_text(base_row, "prompt")
+            detail = {
+                "sample_id": sample_id,
+                "bucket": bucket_name,
+                "prompt": prompt,
+                "baseline_output": _preview_text(base_row, "output") if base_row is not None else "",
+                "candidate_output": _preview_text(cand_row, "output") if cand_row is not None else "",
+                "baseline_passed": baseline[sample_id][0] if sample_id in baseline else None,
+                "candidate_passed": candidate[sample_id][0] if sample_id in candidate else None,
+            }
+            if bucket_name == "unchecked":
+                detail["missing_side"] = "candidate" if sample_id in baseline else "baseline"
+            sample_details[sample_id] = detail
+
     baseline_eval_id = _field(baseline_run, "eval_id")
     candidate_eval_id = _field(candidate_run, "eval_id")
     seed = int(_digest([baseline_eval_id, candidate_eval_id]), 16)
@@ -377,6 +449,8 @@ def compare_eval_runs(
         "weighting_mode": weighting_mode,
         "status": status,
         "status_reasons": reasons,
+        "score_source": effective_source,
+        "score_provenance": score_provenance,
         "baseline_eval_id": baseline_eval_id,
         "candidate_eval_id": candidate_eval_id,
         "n_paired": count,
@@ -385,6 +459,11 @@ def compare_eval_runs(
         "matrix": {
             "pass_to_pass": pass_to_pass, "fail_to_pass": fail_to_pass,
             "pass_to_fail": pass_to_fail, "fail_to_fail": fail_to_fail,
+        },
+        "summary_counts": {
+            "fixed": fail_to_pass,
+            "regressed": pass_to_fail,
+            "unchecked": unmatched_baseline_count + unmatched_candidate_count,
         },
         "baseline_pass_rate": mean(baseline_rates) if count else None,
         "candidate_pass_rate": mean(candidate_rates) if count else None,
@@ -398,4 +477,6 @@ def compare_eval_runs(
         "bootstrap_score": paired_bootstrap_ci(score_deltas, seed=seed, n_resamples=n_resamples, alpha=alpha),
         "regression_sample_ids": regressions,
         "improvement_sample_ids": improvements,
+        "unchecked_sample_ids": unchecked_ids,
+        "sample_details": sample_details,
     }

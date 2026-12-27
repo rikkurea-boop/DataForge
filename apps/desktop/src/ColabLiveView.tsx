@@ -219,6 +219,17 @@ function formatRunEventLine(ev: Record<string, unknown>): string {
   return redactSensitiveText(parts.length > 0 ? `[${stage}] ${parts.join(" · ")}` : `[${stage}]`);
 }
 
+export type ColabLiveTelemetry = {
+  ram_used_gb?: number;
+  ram_total_gb?: number;
+  disk_free_gb?: number;
+  disk_total_gb?: number;
+  vram_used_gb?: number;
+  vram_total_gb?: number;
+  gpu_name?: string;
+  vram_history?: number[];
+};
+
 export function ResourceMonitorStrip({
   executionMode,
   localDevice,
@@ -227,6 +238,7 @@ export function ResourceMonitorStrip({
   specs,
   sshProbe,
   sshTarget,
+  colabTelemetry,
   latestRun,
   gpuPowerOn,
   preferredGpuTarget,
@@ -234,6 +246,7 @@ export function ResourceMonitorStrip({
   onToggleGpuPower,
   onReprobeLocal,
   busy = false,
+  reprobeBusy = false,
 }: {
   executionMode: StudioExecutionMode;
   localDevice: StudioLocalDevicePreference;
@@ -242,6 +255,7 @@ export function ResourceMonitorStrip({
   specs: StudioColabSpec[];
   sshProbe?: StudioSshProbeResult | null;
   sshTarget?: string;
+  colabTelemetry?: ColabLiveTelemetry | null;
   latestRun?: StudioRun | null;
   gpuPowerOn: boolean;
   preferredGpuTarget: string;
@@ -249,6 +263,7 @@ export function ResourceMonitorStrip({
   onToggleGpuPower: (nextOn: boolean) => void;
   onReprobeLocal?: () => void;
   busy?: boolean;
+  reprobeBusy?: boolean;
 }) {
   const { t } = useI18n();
   const options = useMemo(
@@ -270,29 +285,48 @@ export function ResourceMonitorStrip({
   const runEvents = Array.isArray(latestRun?.events) ? latestRun.events : [];
   const isLocal = executionMode === "local" || executionMode === "local_mlx";
   const isSsh = executionMode === "ssh_remote";
-  const ramUsedGb = numFromEvents(runEvents, "ram_used_gb");
-  const ramTotalGb = numFromEvents(runEvents, "ram_total_gb") ?? (isLocal ? localProbe?.system_ram_gb : undefined);
-  const diskFreeGb = numFromEvents(runEvents, "disk_free_gb") ?? (isLocal ? localProbe?.disk_free_gb : isSsh ? sshProbe?.disk_free_gb : undefined);
-  const diskTotalGb = numFromEvents(runEvents, "disk_total_gb");
+  const isColabApi = executionMode === "colab_api";
+  const ramUsedGb = numFromEvents(runEvents, "ram_used_gb") ?? (isColabApi ? colabTelemetry?.ram_used_gb : undefined);
+  const ramTotalGb =
+    numFromEvents(runEvents, "ram_total_gb") ??
+    (isLocal ? localProbe?.system_ram_gb : isColabApi ? colabTelemetry?.ram_total_gb : undefined);
+  const diskFreeGb =
+    numFromEvents(runEvents, "disk_free_gb") ??
+    (isLocal ? localProbe?.disk_free_gb : isSsh ? sshProbe?.disk_free_gb : isColabApi ? colabTelemetry?.disk_free_gb : undefined);
+  const diskTotalGb = numFromEvents(runEvents, "disk_total_gb") ?? (isColabApi ? colabTelemetry?.disk_total_gb : undefined);
 
-  const vramHistory = useMemo(
+  const eventVramHistory = useMemo(
     () =>
       runEvents
         .map((ev) => ev.vram_used_gb)
         .filter((v): v is number => typeof v === "number" && Number.isFinite(v)),
     [runEvents],
   );
+  const vramHistory =
+    eventVramHistory.length > 0
+      ? eventVramHistory
+      : isColabApi && Array.isArray(colabTelemetry?.vram_history)
+        ? colabTelemetry.vram_history
+        : isColabApi && typeof colabTelemetry?.vram_used_gb === "number"
+          ? [colabTelemetry.vram_used_gb]
+          : [];
   const vramUsedGb = vramHistory.length > 0 ? vramHistory[vramHistory.length - 1] : undefined;
   const vramTotalGb =
     numFromEvents(runEvents, "vram_total_gb") ??
     (isSsh
       ? sshProbe?.gpu_vram_gb || undefined
-      : isLocal && selectedTarget?.localDevice === "cuda" && localProbe?.cuda_vram_gb
-        ? localProbe.cuda_vram_gb
-        : selectedTarget?.vramGb);
+      : isColabApi && colabTelemetry?.vram_total_gb
+        ? colabTelemetry.vram_total_gb
+        : isLocal && selectedTarget?.localDevice === "cuda" && localProbe?.cuda_vram_gb
+          ? localProbe.cuda_vram_gb
+          : selectedTarget?.vramGb);
   const gpuName =
     strFromEvents(runEvents, "gpu_name") ??
-    (isSsh && sshProbe?.gpu_name ? sshProbe.gpu_name : selectedTarget?.label ?? defaultSpec);
+    (isSsh && sshProbe?.gpu_name
+      ? sshProbe.gpu_name
+      : isColabApi && colabTelemetry?.gpu_name
+        ? colabTelemetry.gpu_name
+        : selectedTarget?.label ?? defaultSpec);
 
   const ramPct =
     ramUsedGb !== undefined && ramTotalGb && ramTotalGb > 0
@@ -350,7 +384,7 @@ export function ResourceMonitorStrip({
           <button
             type="button"
             className="resource-reprobe-btn"
-            disabled={busy}
+            disabled={busy || reprobeBusy}
             title={t("studio.reprobeHardware")}
             onClick={onReprobeLocal}
           >

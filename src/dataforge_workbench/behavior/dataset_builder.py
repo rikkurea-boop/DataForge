@@ -42,7 +42,17 @@ def build_dataset(store: BehaviorStore, out_dir: str | Path, *, format: str = "s
     assert_disjoint_splits(prompts, holdout)
     if set(map(_digest, prompts)).intersection(map(_digest, holdout)):
         raise StudioError("DF618", "Train/holdout leakage detected after prompt normalization")
-    records = [_record(c, format) for c in train if c.status == "approved"]
+    seen: set[str] = set()
+    records: list[dict] = []
+    for c in train:
+        if c.status != "approved":
+            continue
+        rec = _record(c, format)
+        key = json.dumps(rec, sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            continue
+        seen.add(key)
+        records.append(rec)
     if not records:
         raise ValueError("No approved training cases")
     path = Path(out_dir) / "train.jsonl"

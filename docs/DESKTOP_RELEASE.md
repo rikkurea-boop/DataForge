@@ -3,7 +3,7 @@
 ## Product & Support Scope
 
 - **Application:** `DataForge` (`com.dataforge.desktop`)
-- **Current version:** `1.4.0` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
+- **Current version:** `1.4.1` (defined in `apps/desktop/src-tauri/tauri.conf.json`)
 - **Published release installers (`.github/workflows/desktop-release.yml`):**
   - **macOS (`arm64`, minimum macOS `11.0`):** `.app` & `.dmg`
   - **Windows (`x64`):** NSIS `.exe` setup & `.msi` installer (WebView2 bootstrapper configured)
@@ -50,7 +50,7 @@ What `npm run build:release` executes:
 5. Verifies signing/structure (`codesign --verify --deep --strict` + `.dmg` SHA-256 parity on macOS) and scans packaged binaries for leaked local build paths.
 
 Generated outputs appear under `apps/desktop/src-tauri/target/release/bundle/`:
-- **macOS:** `macos/DataForge.app` & `dmg/DataForge_1.4.0_aarch64.dmg`
+- **macOS:** `macos/DataForge.app` & `dmg/DataForge_1.4.1_aarch64.dmg`
 - **Windows:** `nsis/*.exe` & `msi/*.msi`
 - **Linux:** `deb/*.deb` & `appimage/*.AppImage`
 

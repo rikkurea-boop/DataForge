@@ -154,7 +154,10 @@ function EvalLabContent({
     if (showBehavior) setBehaviorOpened(true);
   }, [showBehavior]);
   useEffect(() => {
-    if (pendingBehaviorFlag) setActiveCell("behavior");
+    if (pendingBehaviorFlag) {
+      setActiveCell("behavior");
+      setCollapsedCells((prev) => prev.filter((item) => item !== "behavior"));
+    }
   }, [pendingBehaviorFlag]);
   const showRubrics = activeCell === "all" || activeCell === "rubrics";
   const [rubricsOpened, setRubricsOpened] = useState(showRubrics);

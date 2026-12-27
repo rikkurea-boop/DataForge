@@ -93,6 +93,7 @@ _REQUEST_METHODS = frozenset(
         "studio.vector.inspect",
         "studio.vector.edit",
         "studio.colab.exec_cell",
+        "studio.colab.download_file",
         "studio.colab.disconnect",
         "studio.notebook.export",
         "studio.runs.list",
@@ -212,6 +213,7 @@ _PAYLOAD_KEYS = {
     "studio.vector.inspect": frozenset({"workspace", "vector_id"}),
     "studio.vector.edit": frozenset({"workspace", "vector_id", "scale", "normalize"}),
     "studio.colab.exec_cell": frozenset({"workspace", "code"}),
+    "studio.colab.download_file": frozenset({"workspace", "remote_path", "destination"}),
     "studio.colab.disconnect": frozenset({"workspace"}),
     "studio.notebook.export": frozenset({"workspace", "base_model"}),
     "studio.runs.list": frozenset({"workspace"}),
@@ -249,7 +251,8 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
             "colab_gpu_fallback_order",
         }
     ),
-    "studio.colab.exec_cell": frozenset({"execution_mode", "runtime_spec", "timeout_s", "reset_runtime"}),
+    "studio.colab.exec_cell": frozenset({"execution_mode", "runtime_spec", "timeout_s", "reset_runtime", "allow_create"}),
+    "studio.colab.download_file": frozenset({"expected_sha256", "expected_size_bytes", "timeout_s"}),
     "studio.colab.disconnect": frozenset({"suppress_errors"}),
     "studio.notebook.export": frozenset(
         {
@@ -671,6 +674,299 @@ def parse_stream_bake_options(
     return preserve == "true", heads, directions
 
 
+def _is_optional_empty_field(
+    method: str,
+    key: str,
+    request_payload: dict[str, object],
+    optional_keys: frozenset[str],
+) -> bool:
+    return (
+        key in {"cursor", "state"}
+        or (key == "display_name" and method == "dataset.rename")
+        or (
+            method == "studio.colab.configure"
+            and key in {"client_id", "local_python", "local_device", "idle_timeout_minutes"}
+        )
+        or (
+            method == "studio.colab.exec_cell"
+            and key in {"execution_mode", "runtime_spec", "timeout_s", "reset_runtime", "allow_create"}
+        )
+        or (
+            method == "studio.colab.download_file"
+            and key in {"expected_sha256", "expected_size_bytes", "timeout_s"}
+        )
+        or (method == "studio.colab.disconnect" and key == "suppress_errors")
+        or (
+            method == "studio.notebook.export"
+            and key
+            in {
+                "manifest_artifact_id",
+                "epochs",
+                "lora_r",
+                "learning_rate",
+                "lisa_layers",
+                "scratchpad_code",
+            }
+        )
+        or (method == "studio.local.probe" and key == "python_executable")
+        or (method == "studio.finetune.launch" and key == "lisa_layers")
+        or (method == "studio.export_training_preset" and key in {"name", "notes"})
+        or (
+            method == "studio.whisper.finetune.launch"
+            and key in {"output_name", "language", "model_revision"}
+        )
+        or key in _FINETUNE_PHASE_ONE_KEYS
+        or (
+            method == "studio.finetune.launch"
+            and key == "manifest_artifact_id"
+            and request_payload.get("training_objective") in ("dpo", "orpo")
+            and request_payload.get("preference_source", "") in ("", "pairs")
+        )
+        or (
+            method in {
+                "studio.pairs.export_preference", "studio.eval.diff_runs",
+                "studio.eval.run_rubric", "studio.eval.results.list",
+                "studio.bundles.list", "studio.bundles.get",
+                "studio.bundles.register_asset", "studio.bundles.build",
+                "studio.vlm.finetune.launch",
+            }
+            and key in optional_keys and key != "limit"
+        )
+        or (method == "studio.colab.login" and key in {"client_id", "client_id_file"})
+        or (method == "studio.dataset.import_pairs" and key == "display_name")
+        or (method == "studio.pairs.list" and key == "trait")
+        or (
+            method in {"studio.weights.inspect", "studio.weights.edit"}
+            and key in {"run_id", "path", "layer_scales", "zero_modules"}
+        )
+        or (
+            method == "studio.weights.stream_bake"
+            and key in optional_keys
+        )
+        or (
+            method == "studio.vector.edit"
+            and key in {"new_trait_name", "clamp_abs", "zero_neuron_indices", "keep_top_k"}
+        )
+        or (
+            method in {"studio.steering.compare", "studio.adapter.compare"}
+            and (
+                key == "prompts"
+                or (key == "prompt" and bool(request_payload.get("prompts")))
+            )
+        )
+        or (
+            method == "studio.model.export"
+            and key in {"run_id", "vector_id", "output_name"}
+        )
+        or (method == "studio.hf.status" and key == "verify")
+        or (method == "studio.hf.auth" and key == "token")
+        or (method == "studio.hf.search" and key in {"kind", "safetensors_only"})
+        or (method == "studio.hf.pull" and key in {"kind", "files"})
+        or (
+            method == "studio.hf.push"
+            and key
+            in {"run_id", "vector_id", "source_path", "private", "license", "commit_message", "branch"}
+        )
+        or (
+            method.startswith("studio.")
+            and key in {"vaccine_vector_id", "runtime_spec", "execution_mode"}
+        )
+        or (
+            method == "studio.ssh.configure"
+            and key
+            in {
+                "host_id",
+                "hostname",
+                "port",
+                "username",
+                "remote_work_dir",
+                "remote_python",
+                "host_key_policy",
+                "known_hosts_path",
+                "connect_timeout_s",
+                "set_as_default_mode",
+            }
+        )
+        or (method == "studio.ssh.probe" and key == "host_id")
+        or (method == "secrets.status" and key == "slot")
+    )
+
+
+def _validate_studio_field(method: str, key: str, item: str) -> None:
+    if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote", "kaggle_api"}:
+        raise ProtocolFault("DF618")
+    if key == "local_device" and item and item not in {"auto", "cuda", "mps", "cpu"}:
+        raise ProtocolFault("DF618")
+    if key == "lisa_layers" and item and (not item.isdecimal() or not 0 <= _decimal_int(item, 2) <= 64):
+        raise ProtocolFault("DF618")
+    if key == "idle_timeout_minutes" and item and (not item.isdecimal() or not 0 <= _decimal_int(item, 3) <= 240):
+        raise ProtocolFault("DF618")
+    if key == "timeout_s" and item and (not item.isdecimal() or not 5 <= _decimal_int(item, 3) <= 600):
+        raise ProtocolFault("DF618")
+    if key in {"reset_runtime", "suppress_errors"} and item and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if key == "bake_mode" and item not in {"none", "orthogonalize", "bias_shift"}:
+        raise ProtocolFault("DF618")
+    if method == "studio.weights.stream_bake" and key == "mode" and item not in {"orthogonalize", "bias_shift", "layer_scale"}:
+        raise ProtocolFault("DF618")
+    if key == "epochs" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or not 1 <= _decimal_int(item, 2) <= 20):
+        raise ProtocolFault("DF618")
+    if key == "lora_r" and method != "studio.estimate_vram" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or _decimal_int(item, 3) not in {4, 8, 16, 32, 64, 128}):
+        raise ProtocolFault("DF618")
+    if key in {"learning_rate", "layer_fraction", "alpha", "global_scale", "scale", "layer_scale"} and item:
+        try:
+            if not math.isfinite(float(item)):
+                raise ProtocolFault("DF618")
+        except ValueError:
+            raise ProtocolFault("DF618") from None
+    if key == "layer_indices" and item:
+        try:
+            loaded_layers = json.loads(item)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raise ProtocolFault("DF618") from None
+        if not isinstance(loaded_layers, list) or not all(
+            isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in loaded_layers
+        ):
+            raise ProtocolFault("DF618")
+    if key == "target_submodules" and item:
+        try:
+            loaded_subs = json.loads(item)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raise ProtocolFault("DF618") from None
+        if not isinstance(loaded_subs, list) or not loaded_subs or not all(
+            isinstance(s, str) and bool(s.strip()) for s in loaded_subs
+        ):
+            raise ProtocolFault("DF618")
+    if key == "normalize" and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if key == "clamp_abs" and item:
+        try:
+            if float(item) <= 0:
+                raise ProtocolFault("DF618")
+        except ValueError:
+            raise ProtocolFault("DF618") from None
+    if key == "keep_top_k" and item and (not item.isdecimal() or _decimal_int(item, 10) < 1):
+        raise ProtocolFault("DF618")
+    if method == "studio.hf.status" and key == "verify" and item and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if method == "studio.hf.auth" and key == "action" and item not in {"set", "clear", "verify"}:
+        raise ProtocolFault("DF618")
+    if method == "studio.hf.search" and key == "safetensors_only" and item and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if method == "studio.hf.push":
+        if key == "artifact_kind" and item not in {"lora_adapter", "steering_vector", "gguf", "hf_merged"}:
+            raise ProtocolFault("DF618")
+        if key == "private" and item and item not in {"true", "false"}:
+            raise ProtocolFault("DF618")
+    if method == "studio.ssh.configure":
+        if key == "host_key_policy" and item and item not in {"strict", "accept_new"}:
+            raise ProtocolFault("DF618")
+        if key == "port" and item and (not item.isdecimal() or not 1 <= _decimal_int(item, 5) <= 65535):
+            raise ProtocolFault("DF618")
+        if key == "connect_timeout_s" and item and (not item.isdecimal() or not 3 <= _decimal_int(item, 3) <= 120):
+            raise ProtocolFault("DF618")
+        if key == "set_as_default_mode" and item and item not in {"true", "false"}:
+            raise ProtocolFault("DF618")
+        if key == "known_hosts_path" and item and not Path(item).is_absolute():
+            raise ProtocolFault("DF618")
+        if key in {"hostname", "username"} and item and item.startswith("-"):
+            raise ProtocolFault("DF618")
+
+
+def _validate_request_field(method: str, key: str, item: str) -> None:
+    if ((key in _PATH_FIELDS and item) or (key == "client_id_file" and item)) and not Path(item).is_absolute():
+        raise ProtocolFault("DF618")
+    if key in _IDENTIFIER_FIELDS and len(item) > 256:
+        raise ProtocolFault("DF618")
+    if key == "profile" and item not in {"text", "subtitle", "document", "media"}:
+        raise ProtocolFault("DF618")
+    if key == "suffix" and (len(item) > 12 or not item.startswith(".")):
+        raise ProtocolFault("DF618")
+    if key == "limit":
+        if method in {"studio.eval.results.list", "studio.bundles.list"}:
+            if not 1 <= _decimal_int(item, 3) <= 200:
+                raise ProtocolFault("DF618")
+        elif _decimal_int(item, 2) > (50 if method in {"dataset.page", "studio.hf.search"} else 20):
+            raise ProtocolFault("DF618")
+    if key == "cursor" and len(item) > (2048 if method == "search.query" else 512):
+        raise ProtocolFault("DF618")
+    if key == "state" and item not in {"", "OPEN", "CLAIMED", "DECIDED", "CANCELLED", "INVALID"}:
+        raise ProtocolFault("DF618")
+    if key == "split" and item not in {"train", "validation", "test"}:
+        raise ProtocolFault("DF618")
+    if key == "expected_version" and (not item.isdecimal() or len(item) > 10):
+        raise ProtocolFault("DF618")
+    if key == "reason_code" and len(item) > 128:
+        raise ProtocolFault("DF618")
+    if key == "input" and len(item.encode("utf-8")) > 65536:
+        raise ProtocolFault("DF618")
+    if (
+        method == "studio.colab.configure"
+        and key == "allow_gpu_fallback"
+        and item not in {"true", "false"}
+    ):
+        raise ProtocolFault("DF618")
+    if key == "query" and len(item) > 512:
+        raise ProtocolFault("DF618")
+    if key == "kind":
+        if method in {"studio.hf.search", "studio.hf.pull"}:
+            if item and item not in {"model", "dataset"}:
+                raise ProtocolFault("DF618")
+        elif item not in {"run", "artifact"}:
+            raise ProtocolFault("DF618")
+    if key == "identifier" and len(item) > 256:
+        raise ProtocolFault("DF618")
+    if key == "install_id" and _CANONICAL_UUID.fullmatch(item) is None:
+        raise ProtocolFault("DF618")
+    if key == "capability" and item not in {"documents", "asr"}:
+        raise ProtocolFault("DF618")
+    if key == "key" and item not in {"docling_artifacts", "asr_model"}:
+        raise ProtocolFault("DF618")
+    if key == "confirmation" and item != _CONFIRMATIONS.get(method):
+        raise ProtocolFault("DF618")
+    if key == "expected_count" and (not item.isdecimal() or len(item) > 2 or not 1 <= _decimal_int(item, 2) <= 10):
+        raise ProtocolFault("DF618")
+    if key == "manifest_artifact_id" and len(item) > 256:
+        raise ProtocolFault("DF618")
+    if key == "display_name" and len(item) > 120:
+        raise ProtocolFault("DF618")
+    if key == "manifest_content_hash" and len(item) > 128:
+        raise ProtocolFault("DF618")
+    if key == "repository_url" and (len(item) > 2048 or not item.startswith("https://")):
+        raise ProtocolFault("DF618")
+    if key == "plugin_id" and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", item):
+        raise ProtocolFault("DF618")
+    if key == "revision":
+        if method == "studio.hf.pull":
+            if not re.fullmatch(r"[0-9a-f]{40}", item):
+                raise ProtocolFault("DF618")
+        elif not re.fullmatch(r"[0-9a-f]{40,64}", item):
+            raise ProtocolFault("DF618")
+    if key in {"manifest_sha256", "tree_sha256"} and not re.fullmatch(r"[0-9a-f]{64}", item):
+        raise ProtocolFault("DF618")
+    if key == "enabled" and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if key == "network_consent" and item not in {"true", "false"}:
+        raise ProtocolFault("DF618")
+    if key == "confirmation" and method == "plugin.developer_mode.set" and item != "OWNER_CONFIRMED_DEVELOPER_MODE":
+        raise ProtocolFault("DF618")
+    if key == "confirmation" and method == "plugin.repository.install" and item != "INSTALL_PINNED_PLUGIN_REVISION":
+        raise ProtocolFault("DF618")
+    if key == "confirmation" and method == "plugin.trust_revision" and item != "TRUST_EXACT_PLUGIN_REVISION":
+        raise ProtocolFault("DF618")
+    if key == "confirmation" and method == "plugin.remove" and item != "REMOVE_PLUGIN_RUNTIME_ONLY":
+        raise ProtocolFault("DF618")
+    if method == "studio.estimate_vram" and key == "objective" and item not in ("sft", "dpo", "orpo"):
+        raise ProtocolFault("DF618")
+    if method.startswith("studio."):
+        _validate_studio_field(method, key, item)
+    if method.startswith("secrets."):
+        if key == "slot" and item and not is_allowed_secret_slot(item):
+            raise ProtocolFault("DF618")
+        if method == "secrets.set" and key == "value" and not item.strip():
+            raise ProtocolFault("DF618")
+
+
 def parse_request(payload: bytes) -> DesktopRequest:
     value = decode_payload(payload)
     if value.get("protocol") != PROTOCOL_VERSION:
@@ -721,112 +1017,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
             continue
         if key == "workspace" and method == "workspace.check" and item is None:
             continue
-        optional_empty = (
-            key in {"cursor", "state"}
-            or (key == "display_name" and method == "dataset.rename")
-            or (
-                method == "studio.colab.configure"
-                and key in {"client_id", "local_python", "local_device", "idle_timeout_minutes"}
-            )
-            or (
-                method == "studio.colab.exec_cell"
-                and key in {"execution_mode", "runtime_spec", "timeout_s", "reset_runtime"}
-            )
-            or (method == "studio.colab.disconnect" and key == "suppress_errors")
-            or (
-                method == "studio.notebook.export"
-                and key
-                in {
-                    "manifest_artifact_id",
-                    "epochs",
-                    "lora_r",
-                    "learning_rate",
-                    "lisa_layers",
-                    "scratchpad_code",
-                }
-            )
-            or (method == "studio.local.probe" and key == "python_executable")
-            or (method == "studio.finetune.launch" and key == "lisa_layers")
-            or (method == "studio.export_training_preset" and key in {"name", "notes"})
-            or (
-                method == "studio.whisper.finetune.launch"
-                and key in {"output_name", "language", "model_revision"}
-            )
-            or key in _FINETUNE_PHASE_ONE_KEYS
-            or (
-                method == "studio.finetune.launch"
-                and key == "manifest_artifact_id"
-                and request_payload.get("training_objective") in ("dpo", "orpo")
-                and request_payload.get("preference_source", "") in ("", "pairs")
-            )
-            or (
-                method in {
-                    "studio.pairs.export_preference", "studio.eval.diff_runs",
-                    "studio.eval.run_rubric", "studio.eval.results.list",
-                    "studio.bundles.list", "studio.bundles.get",
-                    "studio.bundles.register_asset", "studio.bundles.build",
-                    "studio.vlm.finetune.launch",
-                }
-                and key in optional_keys and key != "limit"
-            )
-            or (method == "studio.colab.login" and key in {"client_id", "client_id_file"})
-            or (method == "studio.dataset.import_pairs" and key == "display_name")
-            or (method == "studio.pairs.list" and key == "trait")
-            or (
-                method in {"studio.weights.inspect", "studio.weights.edit"}
-                and key in {"run_id", "path", "layer_scales", "zero_modules"}
-            )
-            or (
-                method == "studio.weights.stream_bake"
-                and key in optional_keys
-            )
-            or (
-                method == "studio.vector.edit"
-                and key in {"new_trait_name", "clamp_abs", "zero_neuron_indices", "keep_top_k"}
-            )
-            or (
-                method in {"studio.steering.compare", "studio.adapter.compare"}
-                and (
-                    key == "prompts"
-                    or (key == "prompt" and bool(request_payload.get("prompts")))
-                )
-            )
-            or (
-                method == "studio.model.export"
-                and key in {"run_id", "vector_id", "output_name"}
-            )
-            or (method == "studio.hf.status" and key == "verify")
-            or (method == "studio.hf.auth" and key == "token")
-            or (method == "studio.hf.search" and key in {"kind", "safetensors_only"})
-            or (method == "studio.hf.pull" and key in {"kind", "files"})
-            or (
-                method == "studio.hf.push"
-                and key
-                in {"run_id", "vector_id", "source_path", "private", "license", "commit_message", "branch"}
-            )
-            or (
-                method.startswith("studio.")
-                and key in {"vaccine_vector_id", "runtime_spec", "execution_mode"}
-            )
-            or (
-                method == "studio.ssh.configure"
-                and key
-                in {
-                    "host_id",
-                    "hostname",
-                    "port",
-                    "username",
-                    "remote_work_dir",
-                    "remote_python",
-                    "host_key_policy",
-                    "known_hosts_path",
-                    "connect_timeout_s",
-                    "set_as_default_mode",
-                }
-            )
-            or (method == "studio.ssh.probe" and key == "host_id")
-            or (method == "secrets.status" and key == "slot")
-        )
+        optional_empty = _is_optional_empty_field(method, key, request_payload, optional_keys)
         if key == "samples":
             max_item_len = 524_288
         else:
@@ -840,174 +1031,7 @@ def parse_request(payload: bytes) -> DesktopRequest:
             or "\x00" in item
         ):
             raise ProtocolFault("DF618")
-        if ((key in _PATH_FIELDS and item) or (key == "client_id_file" and item)) and not Path(item).is_absolute():
-            raise ProtocolFault("DF618")
-        if key in _IDENTIFIER_FIELDS and len(item) > 256:
-            raise ProtocolFault("DF618")
-        if key == "profile" and item not in {"text", "subtitle", "document", "media"}:
-            raise ProtocolFault("DF618")
-        if key == "suffix" and (len(item) > 12 or not item.startswith(".")):
-            raise ProtocolFault("DF618")
-        if key == "limit":
-            if method in {"studio.eval.results.list", "studio.bundles.list"}:
-                if not 1 <= _decimal_int(item, 3) <= 200:
-                    raise ProtocolFault("DF618")
-            elif _decimal_int(item, 2) > (50 if method in {"dataset.page", "studio.hf.search"} else 20):
-                raise ProtocolFault("DF618")
-        if key == "cursor" and len(item) > (2048 if method == "search.query" else 512):
-            raise ProtocolFault("DF618")
-        if key == "state" and item not in {"", "OPEN", "CLAIMED", "DECIDED", "CANCELLED", "INVALID"}:
-            raise ProtocolFault("DF618")
-        if key == "split" and item not in {"train", "validation", "test"}:
-            raise ProtocolFault("DF618")
-        if key == "expected_version" and (not item.isdecimal() or len(item) > 10):
-            raise ProtocolFault("DF618")
-        if key == "reason_code" and len(item) > 128:
-            raise ProtocolFault("DF618")
-        if key == "input" and len(item.encode("utf-8")) > 65536:
-            raise ProtocolFault("DF618")
-        if (
-            method == "studio.colab.configure"
-            and key == "allow_gpu_fallback"
-            and item not in {"true", "false"}
-        ):
-            raise ProtocolFault("DF618")
-        if key == "query" and len(item) > 512:
-            raise ProtocolFault("DF618")
-        if key == "kind":
-            if method in {"studio.hf.search", "studio.hf.pull"}:
-                if item and item not in {"model", "dataset"}:
-                    raise ProtocolFault("DF618")
-            elif item not in {"run", "artifact"}:
-                raise ProtocolFault("DF618")
-        if key == "identifier" and len(item) > 256:
-            raise ProtocolFault("DF618")
-        if key == "install_id" and _CANONICAL_UUID.fullmatch(item) is None:
-            raise ProtocolFault("DF618")
-        if key == "capability" and item not in {"documents", "asr"}:
-            raise ProtocolFault("DF618")
-        if key == "key" and item not in {"docling_artifacts", "asr_model"}:
-            raise ProtocolFault("DF618")
-        if key == "confirmation" and item != _CONFIRMATIONS.get(method):
-            raise ProtocolFault("DF618")
-        if key == "expected_count" and (not item.isdecimal() or len(item) > 2 or not 1 <= _decimal_int(item, 2) <= 10):
-            raise ProtocolFault("DF618")
-        if key == "manifest_artifact_id" and len(item) > 256:
-            raise ProtocolFault("DF618")
-        if key == "display_name" and len(item) > 120:
-            raise ProtocolFault("DF618")
-        if key == "manifest_content_hash" and len(item) > 128:
-            raise ProtocolFault("DF618")
-        if key == "repository_url" and (len(item) > 2048 or not item.startswith("https://")):
-            raise ProtocolFault("DF618")
-        if key == "plugin_id" and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", item):
-            raise ProtocolFault("DF618")
-        if key == "revision":
-            if method == "studio.hf.pull":
-                if not re.fullmatch(r"[0-9a-f]{40}", item):
-                    raise ProtocolFault("DF618")
-            elif not re.fullmatch(r"[0-9a-f]{40,64}", item):
-                raise ProtocolFault("DF618")
-        if key in {"manifest_sha256", "tree_sha256"} and not re.fullmatch(r"[0-9a-f]{64}", item):
-            raise ProtocolFault("DF618")
-        if key == "enabled" and item not in {"true", "false"}:
-            raise ProtocolFault("DF618")
-        if key == "network_consent" and item not in {"true", "false"}:
-            raise ProtocolFault("DF618")
-        if key == "confirmation" and method == "plugin.developer_mode.set" and item != "OWNER_CONFIRMED_DEVELOPER_MODE":
-            raise ProtocolFault("DF618")
-        if key == "confirmation" and method == "plugin.repository.install" and item != "INSTALL_PINNED_PLUGIN_REVISION":
-            raise ProtocolFault("DF618")
-        if key == "confirmation" and method == "plugin.trust_revision" and item != "TRUST_EXACT_PLUGIN_REVISION":
-            raise ProtocolFault("DF618")
-        if key == "confirmation" and method == "plugin.remove" and item != "REMOVE_PLUGIN_RUNTIME_ONLY":
-            raise ProtocolFault("DF618")
-        if method == "studio.estimate_vram" and key == "objective" and item not in ("sft", "dpo", "orpo"):
-            raise ProtocolFault("DF618")
-        if method.startswith("studio."):
-            if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote", "kaggle_api"}:
-                raise ProtocolFault("DF618")
-            if key == "local_device" and item and item not in {"auto", "cuda", "mps", "cpu"}:
-                raise ProtocolFault("DF618")
-            if key == "lisa_layers" and item and (not item.isdecimal() or not 0 <= _decimal_int(item, 2) <= 64):
-                raise ProtocolFault("DF618")
-            if key == "idle_timeout_minutes" and item and (not item.isdecimal() or not 0 <= _decimal_int(item, 3) <= 240):
-                raise ProtocolFault("DF618")
-            if key == "timeout_s" and item and (not item.isdecimal() or not 5 <= _decimal_int(item, 3) <= 600):
-                raise ProtocolFault("DF618")
-            if key in {"reset_runtime", "suppress_errors"} and item and item not in {"true", "false"}:
-                raise ProtocolFault("DF618")
-            if key == "bake_mode" and item not in {"none", "orthogonalize", "bias_shift"}:
-                raise ProtocolFault("DF618")
-            if method == "studio.weights.stream_bake" and key == "mode" and item not in {"orthogonalize", "bias_shift", "layer_scale"}:
-                raise ProtocolFault("DF618")
-            if key == "epochs" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or not 1 <= _decimal_int(item, 2) <= 20):
-                raise ProtocolFault("DF618")
-            if key == "lora_r" and method != "studio.estimate_vram" and (item or method not in {"studio.notebook.export", "studio.vlm.finetune.launch"}) and (not item.isdecimal() or _decimal_int(item, 3) not in {4, 8, 16, 32, 64, 128}):
-                raise ProtocolFault("DF618")
-            if key in {"learning_rate", "layer_fraction", "alpha", "global_scale", "scale", "layer_scale"} and item:
-                try:
-                    if not math.isfinite(float(item)):
-                        raise ProtocolFault("DF618")
-                except ValueError:
-                    raise ProtocolFault("DF618") from None
-            if key == "layer_indices" and item:
-                try:
-                    loaded_layers = json.loads(item)
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                if not isinstance(loaded_layers, list) or not all(
-                    isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in loaded_layers
-                ):
-                    raise ProtocolFault("DF618")
-            if key == "target_submodules" and item:
-                try:
-                    loaded_subs = json.loads(item)
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                if not isinstance(loaded_subs, list) or not loaded_subs or not all(
-                    isinstance(s, str) and bool(s.strip()) for s in loaded_subs
-                ):
-                    raise ProtocolFault("DF618")
-            if key == "normalize" and item not in {"true", "false"}:
-                raise ProtocolFault("DF618")
-            if key == "clamp_abs" and item:
-                try:
-                    if float(item) <= 0:
-                        raise ProtocolFault("DF618")
-                except ValueError:
-                    raise ProtocolFault("DF618") from None
-            if key == "keep_top_k" and item and (not item.isdecimal() or _decimal_int(item, 10) < 1):
-                raise ProtocolFault("DF618")
-            if method == "studio.hf.status" and key == "verify" and item and item not in {"true", "false"}:
-                raise ProtocolFault("DF618")
-            if method == "studio.hf.auth" and key == "action" and item not in {"set", "clear", "verify"}:
-                raise ProtocolFault("DF618")
-            if method == "studio.hf.search" and key == "safetensors_only" and item and item not in {"true", "false"}:
-                raise ProtocolFault("DF618")
-            if method == "studio.hf.push":
-                if key == "artifact_kind" and item not in {"lora_adapter", "steering_vector", "gguf", "hf_merged"}:
-                    raise ProtocolFault("DF618")
-                if key == "private" and item and item not in {"true", "false"}:
-                    raise ProtocolFault("DF618")
-            if method == "studio.ssh.configure":
-                if key == "host_key_policy" and item and item not in {"strict", "accept_new"}:
-                    raise ProtocolFault("DF618")
-                if key == "port" and item and (not item.isdecimal() or not 1 <= _decimal_int(item, 5) <= 65535):
-                    raise ProtocolFault("DF618")
-                if key == "connect_timeout_s" and item and (not item.isdecimal() or not 3 <= _decimal_int(item, 3) <= 120):
-                    raise ProtocolFault("DF618")
-                if key == "set_as_default_mode" and item and item not in {"true", "false"}:
-                    raise ProtocolFault("DF618")
-                if key == "known_hosts_path" and item and not Path(item).is_absolute():
-                    raise ProtocolFault("DF618")
-                if key in {"hostname", "username"} and item and item.startswith("-"):
-                    raise ProtocolFault("DF618")
-        if method.startswith("secrets."):
-            if key == "slot" and item and not is_allowed_secret_slot(item):
-                raise ProtocolFault("DF618")
-            if method == "secrets.set" and key == "value" and not item.strip():
-                raise ProtocolFault("DF618")
+        _validate_request_field(method, key, item)
     if actual_keys & _FINETUNE_PHASE_ONE_KEYS or method in {
         "studio.eval.diff_runs", "studio.eval.run_rubric",
     }:

@@ -1,14 +1,17 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { flagBehaviorResponse, type NewBehaviorFlagDraft } from "./behaviorFlagStore";
 import {
   desktopIpc,
   type ImpactArtifactKind,
   type ImpactBootstrapInterval,
   type ImpactComparison,
+  type ImpactEvalRun,
   type ImpactGateResult,
   type ImpactInventory,
   type ImpactModelFamily,
   type ImpactPairedMetrics,
   type ImpactReportResult,
+  type ImpactScoreSource,
   type ImpactSplit,
   type ImpactSweepResult,
   type ImpactTrainer,
@@ -259,7 +262,163 @@ function ImpactStep({ number, title, hasArtifacts, forceOpen, prerequisite, chil
   );
 }
 
-export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
+type DecisionBucket = "fixed" | "regressed" | "unchecked";
+
+function tierToScoreSource(evalRun?: ImpactEvalRun): ImpactScoreSource | null {
+  if (!evalRun) return null;
+  if (evalRun.verification_tier === "REPORT_ONLY_UNVERIFIED") return "user_imported";
+  const raw = evalRun.metadata?.score_source;
+  if (raw === "live_eval" || raw === "machine_run" || raw === "user_imported") return raw;
+  if (evalRun.verification_tier === "VERIFIED_LOCAL") return "live_eval";
+  if (evalRun.verification_tier === "VERIFIED_HARNESS") return "machine_run";
+  return "user_imported";
+}
+
+function resolveScoreSource(
+  metrics: ImpactPairedMetrics | null,
+  gate: ImpactGateResult | null,
+  baselineEval?: ImpactEvalRun,
+  candidateEval?: ImpactEvalRun,
+): ImpactScoreSource {
+  const baseSrc = tierToScoreSource(baselineEval);
+  const candSrc = tierToScoreSource(candidateEval);
+  if (baseSrc === "user_imported" || candSrc === "user_imported") return "user_imported";
+  const explicit = metrics?.score_source ?? metrics?.score_provenance?.effective ?? gate?.score_source;
+  if (explicit === "live_eval" || explicit === "machine_run" || explicit === "user_imported") return explicit;
+  if (baseSrc === "machine_run" || candSrc === "machine_run") return "machine_run";
+  if (baseSrc === "live_eval" && candSrc === "live_eval") return "live_eval";
+  return "user_imported";
+}
+
+function DecisionCounters({
+  copy,
+  metrics,
+  scoreSource,
+  activeBucket,
+  onSelectBucket,
+}: {
+  copy: ImpactCopy;
+  metrics: ImpactPairedMetrics;
+  scoreSource: ImpactScoreSource;
+  activeBucket: DecisionBucket | null;
+  onSelectBucket: (bucket: DecisionBucket) => void;
+}) {
+  const fixedCount = metrics.summary_counts?.fixed ?? metrics.matrix.fail_to_pass;
+  const regressedCount = metrics.summary_counts?.regressed ?? metrics.matrix.pass_to_fail;
+  const uncheckedCount =
+    metrics.summary_counts?.unchecked
+    ?? ((metrics.unmatched_baseline_count ?? 0) + (metrics.unmatched_candidate_count ?? 0));
+  const buttons: { id: DecisionBucket; label: string; count: number; tone: string }[] = [
+    { id: "fixed", label: copy.fixedCount, count: fixedCount, tone: "impact-success" },
+    { id: "regressed", label: copy.regressedCount, count: regressedCount, tone: "impact-warning" },
+    { id: "unchecked", label: copy.uncheckedCount, count: uncheckedCount, tone: "" },
+  ];
+  return (
+    <div className="impact-counters-bar" role="group" aria-label={copy.impactCountersLabel}>
+      {buttons.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className={`secondary-action impact-counter-btn ${item.tone}`.trim()}
+          aria-pressed={activeBucket === item.id}
+          data-bucket={item.id}
+          onClick={() => onSelectBucket(item.id)}
+        >
+          <span>{item.label}</span>{" "}
+          <strong>{item.count}</strong>
+        </button>
+      ))}
+      <span
+        className={`d5-badge impact-provenance-badge${scoreSource === "user_imported" ? " impact-warning" : " impact-success"}`}
+        data-score-source={scoreSource}
+      >
+        {copy.scoreSourceLabel}: {copy[`scoreSource_${scoreSource}`]} (<code>{scoreSource}</code>)
+      </span>
+    </div>
+  );
+}
+
+function CaseDrilldown({
+  copy,
+  bucket,
+  metrics,
+  onClose,
+  onSendCase,
+}: {
+  copy: ImpactCopy;
+  bucket: DecisionBucket;
+  metrics: ImpactPairedMetrics;
+  onClose: () => void;
+  onSendCase: (sampleId: string, bucket: DecisionBucket) => void;
+}) {
+  const sampleIds =
+    bucket === "fixed"
+      ? (metrics.improvement_sample_ids ?? [])
+      : bucket === "regressed"
+        ? (metrics.regression_sample_ids ?? [])
+        : (metrics.unchecked_sample_ids ?? []);
+  const bucketLabel =
+    bucket === "fixed" ? copy.fixedCount : bucket === "regressed" ? copy.regressedCount : copy.uncheckedCount;
+  const allowSend = bucket === "regressed" || bucket === "unchecked";
+  return (
+    <section className="wvi-kpi-card impact-drilldown" aria-label={copy.drilldownTitle}>
+      <div className="d5-toolbar">
+        <h4>{copy.drilldownTitle} — {bucketLabel} ({sampleIds.length})</h4>
+        <button type="button" className="secondary-action" onClick={onClose}>{copy.closeDrilldown}</button>
+      </div>
+      {sampleIds.length === 0 ? (
+        <p className="d5-subcopy">{copy.drilldownEmpty}</p>
+      ) : (
+        <ImpactTable label={copy.drilldownTitle}>
+          <thead><tr>
+            <th scope="col">{copy.caseIdCol}</th>
+            <th scope="col">{copy.promptCol}</th>
+            <th scope="col">{copy.outcomeCol}</th>
+            {allowSend && <th scope="col">{copy.sendToBehaviorLab}</th>}
+          </tr></thead>
+          <tbody>
+            {sampleIds.map((sampleId) => {
+              const detail = metrics.sample_details?.[sampleId];
+              const promptText = detail?.prompt?.trim() || copy.noPromptRecorded;
+              const outcomeText =
+                bucket === "unchecked"
+                  ? (detail?.missing_side === "baseline" ? copy.missingBaseline : copy.missingCandidate)
+                  : bucket === "regressed"
+                    ? copy.pass_to_fail
+                    : copy.fail_to_pass;
+              return (
+                <tr key={sampleId}>
+                  <th scope="row"><code>{sampleId}</code></th>
+                  <td>{promptText}</td>
+                  <td>{outcomeText}</td>
+                  {allowSend && (
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-action"
+                        onClick={() => onSendCase(sampleId, bucket)}
+                      >
+                        {copy.sendToBehaviorLab}
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </ImpactTable>
+      )}
+    </section>
+  );
+}
+
+export function ForgeImpactPanel({
+  clearNonce = 0,
+  onSendToBehaviorLab,
+}: {
+  clearNonce?: number;
+  onSendToBehaviorLab?: (draft: NewBehaviorFlagDraft) => void;
+}) {
   const { language, t } = useI18n();
   const copy = impactStrings(language);
   const artifactTargets = useId();
@@ -284,6 +443,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
   const [sweepEnabled, setSweepEnabled] = useState(true);
   const [sweep, setSweep] = useState<ImpactSweepResult["sweep"] | null>(null);
   const [report, setReport] = useState<ImpactReportResult | null>(null);
+  const [activeBucket, setActiveBucket] = useState<DecisionBucket | null>(null);
   const [activeStep, setActiveStep] = useState<"all" | "import" | "xray" | "regression" | "sweep" | "report">("all");
 
   useEffect(() => {
@@ -303,6 +463,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
     setGate(null);
     setSweep(null);
     setReport(null);
+    setActiveBucket(null);
     setError(null);
     setInputError(null);
   }, [clearNonce]);
@@ -385,6 +546,7 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
     setComparisonId(id);
     setGate(null);
     setReport(null);
+    setActiveBucket(null);
   }
 
   async function compare(data: FormData) {
@@ -461,6 +623,52 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
     item.stale && (item.eval_id === selected.baseline_eval_id || item.eval_id === selected.candidate_eval_id));
   const status = isStale && selected.status !== "NOT_COMPARABLE" ? "STALE" : selected?.status;
   const metrics = recent ?? (selected && "metrics" in selected ? selected.metrics : null);
+  const baselineEval = selected ? evals.find((item) => item.eval_id === selected.baseline_eval_id) : undefined;
+  const candidateEval = selected ? evals.find((item) => item.eval_id === selected.candidate_eval_id) : undefined;
+  const candidateArtifact = candidateEval ? artifacts.find((item) => item.artifact_id === candidateEval.artifact_id) : undefined;
+  const scoreSource = resolveScoreSource(metrics, gate, baselineEval, candidateEval);
+
+  function toggleBucket(bucket: DecisionBucket) {
+    setActiveBucket((prev) => (prev === bucket ? null : bucket));
+  }
+
+  function handleSendCaseToBehaviorLab(sampleId: string, bucket: DecisionBucket) {
+    if (!selected || !metrics) return;
+    const detail = metrics.sample_details?.[sampleId];
+    const promptText = detail?.prompt?.trim() || sampleId;
+    const badOutput =
+      detail?.candidate_output?.trim()
+      || (bucket === "unchecked"
+        ? (detail?.missing_side === "baseline" ? copy.missingBaseline : copy.missingCandidate)
+        : copy.pass_to_fail);
+    const modelId = candidateArtifact?.artifact_id ?? candidateEval?.artifact_id ?? "unknown-candidate";
+    const metaDigest = candidateEval?.metadata?.artifact_digest;
+    const modelSha256 =
+      candidateArtifact?.content_digest
+      ?? (typeof metaDigest === "string" && metaDigest ? metaDigest : "unknown");
+    const draft: NewBehaviorFlagDraft = {
+      origin: "forge_impact",
+      prompt: promptText,
+      badOutput,
+      task: sampleId,
+      modelId,
+      modelSha256,
+      runtimeAttestation: {
+        origin: "forge_impact",
+        comparison_id: selected.comparison_id,
+        baseline_eval_id: selected.baseline_eval_id,
+        candidate_eval_id: selected.candidate_eval_id,
+        score_source: scoreSource,
+        bucket,
+        sample_id: sampleId,
+      },
+    };
+    if (onSendToBehaviorLab) {
+      onSendToBehaviorLab(draft);
+    } else {
+      flagBehaviorResponse(draft);
+    }
+  }
   const artifactOptions = artifacts.map((item) => <option key={item.artifact_id} value={item.artifact_id}>{item.artifact_id}</option>);
   const evalOptions = evals.map((item) => (
     <option key={item.eval_id} value={item.eval_id}>{item.eval_id} · {item.artifact_id}{item.stale ? ` (${copy.STALE})` : ""}</option>
@@ -614,6 +822,25 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
           </div>
         </form>
         {metrics && <>
+          <DecisionCounters
+            copy={copy}
+            metrics={metrics}
+            scoreSource={scoreSource}
+            activeBucket={activeBucket}
+            onSelectBucket={toggleBucket}
+          />
+          {scoreSource === "user_imported" && (
+            <p className="d5-subcopy" role="note">{copy.scoreSourceNoteImported}</p>
+          )}
+          {activeBucket && (
+            <CaseDrilldown
+              copy={copy}
+              bucket={activeBucket}
+              metrics={metrics}
+              onClose={() => setActiveBucket(null)}
+              onSendCase={handleSendCaseToBehaviorLab}
+            />
+          )}
           {metrics.status_reasons.length > 0 && <ul className="d5-subcopy">
             {metrics.status_reasons.map((reason, index) => <li key={index}>{reason}</li>)}
           </ul>}
@@ -633,6 +860,13 @@ export function ForgeImpactPanel({ clearNonce = 0 }: { clearNonce?: number }) {
         </div>
         {gate && <div className={`impact-verdict impact-verdict-${gate.verdict === "INCONCLUSIVE" ? "warn" : gate.verdict.toLowerCase()}`} role="status">
           <strong>{copy.gateTitle}</strong> <span className="d5-badge">{copy[gate.verdict]}</span>
+          {" "}
+          <span
+            className={`d5-badge impact-provenance-badge${scoreSource === "user_imported" ? " impact-warning" : " impact-success"}`}
+            data-score-source={scoreSource}
+          >
+            {copy.scoreSourceLabel}: {copy[`scoreSource_${scoreSource}`]} (<code>{scoreSource}</code>)
+          </span>
           <div>{gate.release_artifact_verified ? copy.releaseVerified : copy.releaseUnverified}</div>
           {gate.reasons.length > 0 && <ul>{gate.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>}
         </div>}

@@ -7,7 +7,7 @@ import contextlib
 import json
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -41,7 +41,7 @@ from .recipe_io import (
     export_training_preset,
     parse_training_preset_json,
 )
-from .recipes import JobPlan, RecipeCapabilities
+from .recipes import JobPlan, OutputManifestSpec, RecipeCapabilities, verify_output_manifest
 from .training_config import ProTrainingConfig, parse_pro_training_config
 
 if TYPE_CHECKING:
@@ -279,3 +279,55 @@ def service_export_colab_notebook(
         **dataset_metadata,
         **effective_settings_metadata(effective),
     }
+
+
+def verify_rslora_training_output(
+    output_dir: str | Path,
+    *,
+    expected_bundle_digest: str | None = None,
+    expected_plan_digest: str | None = None,
+    adapter_loader: Callable[[Path], Any] | None = None,
+    processor_loader: Callable[[Path], Any] | None = None,
+    smoke_runner: Callable[[Any, Any], Any] | None = None,
+    holdout_evaluator: Callable[[Path], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Verify an rsLoRA output directory fail-closed without fabricating reload/inference/holdout status."""
+    root = Path(output_dir)
+    spec = OutputManifestSpec(required_files=("adapter_config.json", "adapter_model.safetensors"))
+    summary = verify_output_manifest(
+        root,
+        spec,
+        expected_bundle_digest=expected_bundle_digest,
+        expected_plan_digest=expected_plan_digest,
+        require_acceptance_reload=True,
+        adapter_loader=adapter_loader,
+        processor_loader=processor_loader,
+        smoke_runner=smoke_runner,
+    )
+    steps = summary.get("steps_completed")
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+        raise StudioError(
+            "DF618",
+            f"rsLoRA output manifest must record integer steps_completed >= 1, got {steps!r}",
+        )
+    cfg_path = root / "adapter_config.json"
+    try:
+        adapter_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise StudioError("DF618", f"Unreadable adapter_config.json: {exc}") from exc
+    if not isinstance(adapter_cfg, Mapping) or adapter_cfg.get("use_rslora") is not True:
+        raise StudioError("DF618", "rsLoRA adapter_config.json must record use_rslora=true")
+    if adapter_cfg.get("use_dora", False) is not False:
+        raise StudioError("DF618", "rsLoRA adapter_config.json must not enable use_dora")
+
+    if holdout_evaluator is None:
+        holdout_eval: dict[str, Any] = dict(summary.get("holdout_eval") or {"status": "not_checked", "sample_count": 0})
+    else:
+        raw_holdout = holdout_evaluator(root)
+        if not isinstance(raw_holdout, Mapping):
+            raise StudioError("DF618", "holdout_evaluator must return a mapping")
+        holdout_eval = dict(raw_holdout)
+    summary["holdout_eval"] = holdout_eval
+    summary["holdout_status"] = str(holdout_eval.get("status") or "not_checked")
+    summary["use_rslora"] = True
+    return summary

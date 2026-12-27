@@ -1091,6 +1091,7 @@ pub(super) async fn studio_colab_exec_cell(
     runtime_spec: Option<String>,
     timeout_s: Option<u32>,
     reset_runtime: Option<bool>,
+    allow_create: Option<bool>,
 ) -> Result<Value, DesktopDiagnostic> {
     let mut payload = serde_json::Map::new();
     payload.insert("code".to_owned(), Value::String(code));
@@ -1107,6 +1108,12 @@ pub(super) async fn studio_colab_exec_cell(
         payload.insert(
             "reset_runtime".to_owned(),
             Value::String(if reset { "true" } else { "false" }.to_owned()),
+        );
+    }
+    if let Some(allow) = allow_create {
+        payload.insert(
+            "allow_create".to_owned(),
+            Value::String(if allow { "true" } else { "false" }.to_owned()),
         );
     }
     workspace_long_request_async(

@@ -4,6 +4,23 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-27
+
+### Added
+- **Closed-loop Forge Impact & Behavior Lab workflow (`DF-102`, `DF-103`):**
+  - Added single-transaction batch transcript import (64 MiB limit, atomic rollback, exact line errors), persisted revoke approval, renamed secondary action to `"Open Weight Surgery"`, and added primary `"Send approved set to Studio"` SFT/DPO/ORPO handoff with holdout leak checks.
+  - Added `evaluate_and_compare_models(...)`, strict swap guardrails (stale score, artifact SHA-256 mismatch, missing holdout, repeat-run A/A noise band, `user_imported` provenance block under `require_live_eval=True`), confirmed swap/rollback with preserved `previous_artifact_ref`, 3 clickable EN/VI counters (**Fixed / Sửa được**, **Regressed / Hỏng thêm**, **Unchecked / Chưa kiểm tra**), provenance badges (`live_eval` / `machine_run` / `user_imported`), and send-back from Forge Impact to Behavior Lab.
+- **Opt-in `llm.sft_rslora.v1` executor (`DF-106`):** Added `use_rslora=True` executor (`experimental_opt_in` / `synthetic_verified`, pending real PyTorch/CUDA GPU validation before GA) and `verify_rslora_training_output`.
+- **Reproducibility & CI coverage (`DF-097`, `DF-107`):** Replaced the hardcoded CI pytest allowlist with auto-collection (`+737` tests), added `examples/reproduce_pillar_a_stats.py`, and added fixture smoke tests across docs/subtitles/audio/Range-resume/backup-restore/surgery.
+
+### Fixed
+- **Release links, onboarding & CLI clarity (`DF-096`):** Synced `README.md` and `README.vi.md` download links to `1.4.1` with version-parity test, separated Flow A (`sample_notes.txt`) and Flow B (`sample_sft_vi.jsonl`), added classification & `NO_EVAL_SPLIT` QA handling, and clarified Python vs. Desktop CLI MCP usage in `docs/mcp.md`.
+- **Honest training plans & acceptance checks (`DF-098`):** Marked 9 unimplemented recipe scripts `plan_only` (never emitting fake `job.done`/`ok`), removed `ga`+`planned` contradictions in `capability_registry.py`, split `training_acceptance.py` into 3 explicit dimensions (`structure_status`, `reload_status`, `inference_status`), and marked `runner_sandbox.py` `descriptor_only=True`.
+- **Behavior replay & multimodal eval integrity (`DF-099`, `DF-100`):** Separated `saved_answer_diff` from `model_rerun`, blocked false `config_fix_sufficient` verdicts on user-edited answers with empty `config_diff`, removed `min_length=1` group fallback override, rejected duplicate `A,A` nDCG inflation, enforced strict `bool` GRPO validation, and returned `INCONCLUSIVE` / `CONTAMINATION_UNKNOWN` when evidence is missing.
+- **Labs safety & notebook sync (`DF-101`, `DF-104`):** Added locking, SHA-256 verification, atomic replace, and safe undo checks in `AutoRepair`; isolated `MergeKit Preview` copies with streaming hashes; marked `compose_adapters` honestly as `manifest_and_copy`; and fixed `notebook_sync.py` to emit `json.loads(...)`, preserve `max_tokens`/`tokenizer`, and scrub nested secrets during static metadata-only import.
+- **Local AI diagnostics & latency separation (`DF-105`):** Piped bounded redacted stderr tails in `local_serve_owner.rs` with `target_lang`/OOM/incompatible-model diagnostics, separated `load_time_ms` / `first_request_ms` / `subsequent_request_ms`, and separated `operational_completion` from quality scores.
+- **Desktop & contract hygiene:** Synced `contracts/cli/commands.json` for `DF-102`, kept the GPU power toggle enabled during background Colab telemetry probes, aligned `App.test.tsx` to `"Open Weight Surgery"`, and synced `apps/desktop/protocol/dataforge.desktop.v1.json` to `1.4.1`.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
@@ -295,6 +312,7 @@ All seven passed the anchor gate. TSV led on both task scores, but its SQL margi
 ### Security
 - **Local-Only Credentials & Stdlib Sidecar:** OAuth credentials remain isolated in `<workspace>/.secrets/` (`0600`) with automatic log redaction; packaged sidecar contains only Python 3.12 stdlib modules verified at build time.
 
+[1.4.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.4.1
 [1.2.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.2.0
 [1.1.2]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.2
 [1.1.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.1

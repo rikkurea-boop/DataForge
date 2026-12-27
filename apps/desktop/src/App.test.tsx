@@ -108,7 +108,7 @@ describe("DataForge desktop D3 product journey", () => {
     });
     window.location.hash = "#/eval?tab=behavior";
     render(<App />);
-    const action = await screen.findByRole("button", { name: "Send to Weight Surgery" }, { timeout: 4000 });
+    const action = await screen.findByRole("button", { name: "Open Weight Surgery" }, { timeout: 4000 });
     await waitFor(() => expect(action).toBeEnabled());
     expect(screen.getByRole("tab", { name: "Behavior Lab" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(action);

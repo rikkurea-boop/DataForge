@@ -85,7 +85,7 @@ def test_canonical_contracts_check_matches_codebase_and_strict_protocol() -> Non
 
     contract_methods = {entry["method"]: entry for entry in methods_doc["methods"]}
     assert set(contract_methods) == set(_REQUEST_METHODS)
-    assert len(contract_methods) == 96
+    assert len(contract_methods) == 97
     assert contract_methods["shutdown"]["internal_sidecar_only"] is True
     for method_name, entry in contract_methods.items():
         assert classify_request_lane(method_name).value == entry["lane"]

@@ -95,7 +95,7 @@ Following architecture, security, and product strategy review, the path from `v0
 - **Track A1 (`DF-033..037` Behavior Lab):** Explicit failure capture and redacted Hermes/JSONL import, deterministic pre-train prompt/config replay via Eval Lab rubrics, holdout-disjoint SFT/preference export, `dforge behavior` CLI, and EN/VI `BehaviorLabPanel.tsx`.
 - **Track B1 (`DF-082` + `DF-043`):** Pure-stdlib `dataforge.trust_root.v1` offline bundle verifier (`dforge verify-bundle`) and non-cherry-picking cold/warm benchmark runner (`dforge bench`) exporting `ImpactService.ingest_eval` rows without fabricating GPU/VRAM metrics.
 - **Opt-in Track B2 (`DF-032` Agent Sandbox):** Default-deny per-tool capability policy, `chat_only` vs `tool_enabled` token boundary, cross-OS sandboxed child execution (`dforge sandbox check|run`), redacted receipts, and DF-076 trajectory grading.
-- *(Next UI follow-up: wire the standalone `BehaviorLabPanel.tsx` into `App.tsx` navigation and Live IPC handlers alongside Phase 3 performance tuning.)*
+- *(UI status: `BehaviorLabPanel.tsx` is wired into `App.tsx` via `BehaviorLabWorkspace.tsx`.)*
 
 ---
 

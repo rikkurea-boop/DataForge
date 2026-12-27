@@ -67,6 +67,20 @@
           "options": [
             "--corrected-output",
             "--json",
+            "--status",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "handoff",
+          "options": [
+            "--display-name",
+            "--format",
+            "--json",
+            "--objective",
+            "--out-dir",
+            "--trait",
             "--workspace"
           ],
           "subcommands": []

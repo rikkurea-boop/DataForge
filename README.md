@@ -3,19 +3,19 @@
 # DataForge
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/rikkurea-boop/DataForge?color=brightgreen)](https://github.com/rikkurea-boop/DataForge/releases)
+[![Release](https://img.shields.io/github/v/release/rikkurea-boop/DataForge?color=brightgreen)](https://github.com/rikkurea-boop/DataForge/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
 **DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
 
-### What's new in `v1.4.0` (Latest)
+### What's new in `v1.4.1` (Latest)
 
-- **Multimodal Training & Evaluation (`≤70B` consumer scope):** Expanded across 8 model families with honest maturity labels — **Text LLM** (`GA`: DoRA, rsLoRA, SimPO, KTO, CPT), **Audio STT** (`GA`: Whisper LoRA), **Reasoning / GRPO** (`Preview`: `fp32` ratio guard), **Embedding** (`Preview`: 2-pass GradCache + contamination check), **VLM & Video QA** (`Preview`: SmolVLM image + 4-frame temporal-shuffle gate), **Audio TTS** (`Experimental`: Kokoro voicepack style delta), **Image Diffusion** (`Experimental`: SD UNet LoRA, `use_safetensors=True`), and **Video Motion LoRA** (`Experimental`: `MotionAdapter` temporal adapter; full AnimateDiff+SD1.5 E2E remains planned).
-- **OS-Isolated Runner & Safety Gates:** Isolated subprocess runner with `macOS Seatbelt` and `Windows Job Object` sandboxing, `USE_HUB_KERNELS=NO` offline isolation, base-shard zero-mutation SHA-256 verification, and memory-safe defaults for 8–16 GB hardware.
-- **Previous Highlights (`v1.3.x`):** ViewTuning, Forge Impact, Local AI & Global Model Store, and the Pillar A Weight Surgery benchmark (`101.18%` Joint Gain Retention, `80.5%` SQL Exact Match vs. `72.0%` `LinearAvg`, `p = 0.0033`). See the [full comparison below](#benchmark-weight-surgery-vs-llama-factory-pillar-a).
+- **Closed-Loop Model Verification & Guardrails:** Hardened Behavior Lab (`saved_answer_diff` vs. `model_rerun`, single-transaction batch import, persisted revoke approval, direct SFT/DPO/ORPO handoff to Model Studio without holdout leakage) and Forge Impact (clickable **Fixed / Regressed / Unchecked** counters, explicit `live_eval` / `machine_run` / `user_imported` provenance badges, stale/mismatch/noise swap blocks, rollback preservation, and send-back to Behavior Lab).
+- **Honest Execution & Evaluation Integrity:** Separated 9 `plan_only` multimodal/advanced recipe scripts from real executors, added opt-in `llm.sft_rslora.v1` executor (`experimental_opt_in`, pending real GPU run), removed false `ga`+`planned` contradictions, fixed nDCG duplicate inflation, strict `bool` GRPO validation, empty Video QA/TTS/Diffusion `INCONCLUSIVE` guards, and 3-dimension acceptance checks (`structure_status` / `reload_status` / `inference_status`).
+- **Safety, Diagnostics & Reproducibility:** Locked atomic `AutoRepair` with SHA-256 verification and safe undo, isolated `MergeKit Preview` copies with streaming hashing, fixed `notebook_sync` JSON literals & nested secret scrubbing, surfaced redacted `llama-server` startup diagnostics and separated load/first/subsequent latency from quality metrics, updated `README` download parity, expanded CI auto-collection (`+737` tests), and added `examples/reproduce_pillar_a_stats.py`.
 
-See the [changelog](CHANGELOG.md) for release notes, [Support Matrix](docs/SUPPORT_MATRIX.md) for hardware evidence, and [GitHub Releases](https://github.com/rikkurea-boop/DataForge/releases) for native macOS, Windows, and Linux installers.
+See the [changelog](CHANGELOG.md) for release notes, [Support Matrix](docs/SUPPORT_MATRIX.md) for hardware evidence, and [Latest GitHub Release](https://github.com/rikkurea-boop/DataForge/releases/latest) for native macOS, Windows, and Linux installers.
 
 ### Forge Impact · Why block a model that got more answers right?
 
@@ -23,7 +23,7 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 
 [Read the report on GitHub](docs/CASE_STUDIES.md#sample) · [Download offline HTML](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Run the example](examples/case_studies/README.md)
 
-[Releases](https://github.com/rikkurea-boop/DataForge/releases) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
+[Latest Release](https://github.com/rikkurea-boop/DataForge/releases/latest) · [Roadmap](docs/ROADMAP.md) · [MCP Guide](docs/mcp.md) · [Discussions](https://github.com/rikkurea-boop/DataForge/discussions) · [Stability & Contracts](docs/STABILITY.md) · [Support Matrix](docs/SUPPORT_MATRIX.md) · [Desktop Build Guide](docs/DESKTOP_RELEASE.md)
 
 <p align="center">
   <picture>
@@ -119,7 +119,7 @@ See [`CHANGELOG.md#pillar-a-multi-task-benchmark`](CHANGELOG.md#pillar-a-multi-t
 
 ## Features
 
-These readiness labels apply to DataForge `1.3.x` (current release: `1.3.0`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
+These readiness labels apply to DataForge `1.4.x` (current repo version: `1.4.1`). Public CLI, Live IPC, MCP, and `.v1` manifest contracts follow [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Maturity | Scope | What to expect |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ These readiness labels apply to DataForge `1.3.x` (current release: `1.3.0`). Pu
 - **Low-memory weight surgery:** Edit sharded `.safetensors` checkpoints shard by shard without loading full models into RAM.
 - **Evaluation & export:** Run **deterministic Eval Lab rubrics** (including `word_count` ranges and pure-stdlib **WER / CER** speech metrics `max_wer` and `max_cer`), compare multi-run metric & regression diffs, evaluate base/steered/fine-tuned batch prompts, and export standalone **GGUF** (Ollama, `llama.cpp`) or **HuggingFace Merged** (MLX, CTranslate2) models.
 - **Zero-bloat core:** Pure Python standard-library core and desktop sidecar; heavy ML dependencies remain in your external Python environment or Colab.
-- **Multimodal VLM, Whisper LoRA & Native MCP Server:** Content-addressed multimodal and container-validated `audio_stt` bundle manifests (`studio/bundles.py`), hardened Apache-2.0 `vlm.trl_sft.v1` and **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** recipe compilation with resumable chunked SSH transport, and a built-in `dforge mcp` stdio server (15 compact tools over **91 RPCs**, see [`docs/mcp.md`](docs/mcp.md)).
+- **Multimodal VLM, Whisper LoRA & Native MCP Server:** Content-addressed multimodal and container-validated `audio_stt` bundle manifests (`studio/bundles.py`), hardened Apache-2.0 `vlm.trl_sft.v1` and **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** recipe compilation with resumable chunked SSH transport, and a built-in pure-Rust Desktop stdio MCP server (`--cli mcp`, 15 compact tools over **96 Live IPC RPCs** / 97 protocol methods incl. `shutdown`; not bundled in the Python package — see [`docs/mcp.md`](docs/mcp.md)).
 
 ### Why DataForge? (And When to Use Something Else)
 
@@ -156,15 +156,15 @@ Mature community frameworks already excel at scale: if you need **multi-node GPU
 
 ### Desktop App (macOS, Windows & Linux)
 
-Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) and published on [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) (or built locally from source):
+Installers are built natively per OS via [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml). Download the latest published build from [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest), or use the `v1.4.1` direct links below (matching `pyproject.toml`), or build locally from source:
 
-| Platform | Architecture | Installer / Direct Download | First-Launch Notes |
+| Platform | Architecture | Installer / Direct Download (`v1.4.1`) | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.3.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.3.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64-setup.exe) · [`DataForge_1.3.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.3.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.deb) · [`DataForge_1.3.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.3.0_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.4.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64-setup.exe) · [`DataForge_1.4.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts on this unsigned build, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.deb) · [`DataForge_1.4.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.1_amd64.deb` · `.AppImage`: `chmod +x` and run (requires WebKitGTK 4.1) |
 
-Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
+Verify downloaded installers against [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Note: direct-download links above are synchronized to `pyproject.toml` (`1.4.1`); if tag `v1.4.1` has not yet finished publishing in your release channel, use [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) and verify asset filenames and checksums on the published release page. Intel macOS (`x86_64`) and Linux `arm64` can be built natively from source using the instructions below.
 
 ### CLI & Python Package (`dataforge-workbench`)
 
@@ -196,11 +196,11 @@ For local GPU/MPS execution in `DataForge.app`, point **Local Python Path** to a
 
 ## Quick Start
 
-### Prepare & Export a Dataset
+These two starter flows are **independent** — plain notes cannot be passed directly to SFT fine-tuning. Runnable sample inputs (`sample_notes.txt`, `sample_sft.jsonl`, `sample_sft_vi.jsonl`, and `sample_steering_pairs.jsonl`) live in [`examples/`](examples/README.md) (PyPI installs do not bundle `examples/`; save files locally if needed).
 
-Run these commands from the repository root. If you only installed the PyPI package, first save [the sample file](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) as `./examples/sample_notes.txt`.
+### Flow A: Prepare & Export Plain Notes (`sample_notes.txt`)
 
-Runnable sample inputs (`sample_notes.txt`, `sample_sft.jsonl`, and `sample_steering_pairs.jsonl`) are included in [`examples/`](examples/README.md):
+Run from the repository root (or save [sample_notes.txt](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) to `./examples/sample_notes.txt`):
 
 ```bash
 dataforge init --workspace ./my-workspace
@@ -209,17 +209,36 @@ dataforge status --workspace ./my-workspace
 dataforge export --workspace ./my-workspace --run RUN_ID --output ./verified-dataset
 ```
 
-### Fine-Tune & Steer (CLI)
+**Expected result:** `counts.accepted = 1`, `exports.train.record_count = 1`, `validation = 0`, `test = 0`.
+
+> **Note (`DF812 INSTRUCTION_TARGET_MISSING`):** Plain-text notes have no instruction/output pairs. Passing the `manifest_artifact_id` from Flow A into `dataforge studio finetune` fails with `DF812 INSTRUCTION_TARGET_MISSING`. To create an SFT training notebook, import an instruction-target dataset using **Flow B** below.
+
+### Flow B: Import SFT Pairs & Export a Training Notebook (`sample_sft_vi.jsonl`)
+
+Start with an SFT `.jsonl`, `.csv`, or `.tsv` file that has paired input/output columns (for example [sample_sft_vi.jsonl](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_sft_vi.jsonl), 6 Vietnamese support-ticket classification rows):
+
+- **Desktop App:** Go to **Data → Quick import...** and select `examples/sample_sft_vi.jsonl`.
+- **Desktop CLI binary:** `dforge studio pairs-import ./examples/sample_sft_vi.jsonl --workspace ./my-workspace` (only available on the Desktop Rust binary, not the Python package).
+- **Python API (works with PyPI-only install):**
+
+```bash
+python -c "import json; from dataforge_workbench.studio.pairs import import_sft_pairs_file; print(json.dumps(import_sft_pairs_file('./my-workspace', './examples/sample_sft_vi.jsonl', task_type='classification'), ensure_ascii=False, indent=2))"
+```
+
+**Expected result for `sample_sft_vi.jsonl`:** `accepted_count = 6`, `task_type = "classification"`, `label_counts = {"ky_thuat": 2, "tai_khoan": 2, "thanh_toan": 2}`, `split_counts = {"train": 6, "validation": 0, "test": 0}`, `eval_count = 0`. Because fewer than 20 rows are present, all 6 go to `train` and `qa_warnings` includes `NO_EVAL_SPLIT` (no holdout split yet) plus `CLASSIFICATION_LABEL_DISTRIBUTION` and classification-aware `SMALL_DATASET` (no misleading translation-length warning).
+
+Use the `manifest_artifact_id` returned by **Flow B** to generate a Colab `.ipynb` notebook (or omit `--execution-mode notebook_fallback` after configuring Colab OAuth):
 
 ```bash
 # Optional: authenticate with your own Google OAuth Desktop credentials for Colab
 dataforge studio colab-login --workspace ./my-workspace --client-id-file ./client_secret.json
 
-# Launch fine-tuning (add --execution-mode notebook_fallback for .ipynb export)
+# Launch fine-tuning using the SFT manifest from Flow B (NOT Flow A)
 dataforge studio finetune \
   --workspace ./my-workspace \
   --base-model unsloth/Qwen3-0.6B-unsloth-bnb-4bit \
-  --manifest MANIFEST_ARTIFACT_ID
+  --manifest SFT_MANIFEST_ARTIFACT_ID \
+  --execution-mode notebook_fallback
 
 # Extract a steering vector and compare outputs
 dataforge studio pairs-add \
@@ -274,7 +293,7 @@ npm run build:release
 ## Documentation & License
 
 - [Quick-Start Examples (`examples/`)](examples/README.md) — Runnable sample text, SFT JSONL, and contrastive steering pairs
-- [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via `dforge mcp`
+- [Native MCP Server Guide (`docs/mcp.md`)](docs/mcp.md) — Connect Claude Desktop, Cursor, Antigravity, VS Code, or Codex via the Desktop Rust binary (`--cli mcp`, not in the Python package)
 - [Stability, Frozen Contracts & SemVer Policy (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Hardware & OS Support Matrix (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)
 - [Cross-Platform Desktop Build & Release Guide](docs/DESKTOP_RELEASE.md)

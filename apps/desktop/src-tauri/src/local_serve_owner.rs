@@ -35,6 +35,9 @@ const MAX_CTX_TOKENS: u32 = 8192;
 const WORKER_LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const WORKER_IO_TIMEOUT: Duration = Duration::from_secs(60);
 const WORKER_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const WORKER_STDERR_DRAIN_WAIT: Duration = Duration::from_millis(250);
+const MAX_WORKER_STDERR_TAIL_BYTES: usize = 8 * 1024;
+const MAX_WORKER_DIAG_DETAIL_CHARS: usize = 240;
 const HTTP_CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const TURN_CANCEL_WAIT: Duration = Duration::from_secs(5);
 const GATEWAY_POOL_WORKERS: usize = 4;
@@ -738,8 +741,548 @@ fn build_worker_command(
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     Ok(cmd)
+}
+
+#[derive(Default)]
+struct StderrTailState {
+    bytes: Vec<u8>,
+    done: bool,
+}
+
+struct StderrTailCapture {
+    state: Arc<(Mutex<StderrTailState>, Condvar)>,
+}
+
+impl StderrTailCapture {
+    fn start<R: Read + Send + 'static>(mut reader: R, max_bytes: usize) -> Self {
+        let state = Arc::new((Mutex::new(StderrTailState::default()), Condvar::new()));
+        let shared = Arc::clone(&state);
+        let spawned = thread::Builder::new()
+            .name("dataforge-worker-stderr".to_owned())
+            .spawn(move || {
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let (lock, _) = &*shared;
+                            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            let data = &chunk[..n];
+                            if max_bytes == 0 {
+                                continue;
+                            }
+                            if data.len() >= max_bytes {
+                                guard.bytes.clear();
+                                guard.bytes.extend_from_slice(&data[data.len() - max_bytes..]);
+                            } else {
+                                let overflow =
+                                    (guard.bytes.len() + data.len()).saturating_sub(max_bytes);
+                                if overflow > 0 {
+                                    guard.bytes.drain(..overflow);
+                                }
+                                guard.bytes.extend_from_slice(data);
+                            }
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+                let (lock, cvar) = &*shared;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                guard.done = true;
+                cvar.notify_all();
+            });
+        if spawned.is_err() {
+            let (lock, cvar) = &*state;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.done = true;
+            cvar.notify_all();
+        }
+        Self { state }
+    }
+
+    fn read_lossy_bounded(&self, wait: Duration) -> String {
+        let deadline = Instant::now() + wait;
+        let (lock, cvar) = &*self.state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.done {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (next, timeout) = cvar
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&guard.bytes).into_owned()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkerStartupFailureKind {
+    ChatTemplateError,
+    OutOfMemory,
+    IncompatibleModel,
+    Unknown,
+}
+
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + n.len();
+        let left_ok = idx == 0 || !h[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == h.len() || !h[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn classify_worker_startup_error(stderr: &str) -> (WorkerStartupFailureKind, &'static str) {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("target_lang") {
+        return (
+            WorkerStartupFailureKind::ChatTemplateError,
+            "chat_template_error: model chat template requires target_lang; template was not auto-changed",
+        );
+    }
+    const TEMPLATE_PATTERNS: &[&str] = &[
+        "chat template",
+        "chat_template",
+        "apply_chat_template",
+        "jinja",
+        "minja",
+        "template error",
+        "failed to parse template",
+        "failed to format prompt",
+        "unknown template",
+        "undefined variable",
+    ];
+    if TEMPLATE_PATTERNS.iter().any(|p| lower.contains(p)) {
+        return (
+            WorkerStartupFailureKind::ChatTemplateError,
+            "chat_template_error: model chat template failed to parse or render; template was not auto-changed",
+        );
+    }
+    const OOM_PATTERNS: &[&str] = &[
+        "out of memory",
+        "failed to allocate",
+        "cannot allocate memory",
+        "insufficient memory",
+        "bad_alloc",
+        "ggml_backend_buffer_alloc",
+        "not enough memory",
+        "mmap failed",
+    ];
+    if OOM_PATTERNS.iter().any(|p| lower.contains(p)) || contains_ascii_word(&lower, "oom") {
+        return (
+            WorkerStartupFailureKind::OutOfMemory,
+            "out_of_memory: insufficient RAM/VRAM to load the model; try a smaller quantization or lower context size",
+        );
+    }
+    const INCOMPATIBLE_PATTERNS: &[&str] = &[
+        "invalid gguf",
+        "not a gguf",
+        "corrupt",
+        "truncated",
+        "unexpected eof",
+        "failed to load model",
+        "unknown model architecture",
+        "unsupported architecture",
+        "wrong magic",
+        "invalid magic",
+        "magic mismatch",
+        "version mismatch",
+        "invalid tensor",
+        "unsupported tensor",
+        "unknown tensor type",
+        "gguf_init_from_file",
+        "model file is invalid",
+    ];
+    if INCOMPATIBLE_PATTERNS.iter().any(|p| lower.contains(p)) {
+        return (
+            WorkerStartupFailureKind::IncompatibleModel,
+            "incompatible_model: model file appears corrupt, truncated, or uses an unsupported GGUF format/architecture",
+        );
+    }
+    (
+        WorkerStartupFailureKind::Unknown,
+        "startup_failed: see redacted stderr detail",
+    )
+}
+
+fn strip_ansi_and_control(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            i += 2;
+            while i < bytes.len() {
+                let b = bytes[i];
+                i += 1;
+                if (0x40..=0x7e).contains(&b) {
+                    break;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        let step = ch.len_utf8();
+        if ch.is_control() {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+        i += step;
+    }
+    out
+}
+
+fn is_path_delim(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\'' | '"' | '(' | ')' | '[' | ']' | '=' | ':' | ',' | ';' | '<' | '>')
+}
+
+fn is_token_end(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\'' | '"' | ')' | ']' | ',' | ';' | '>')
+}
+
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    s.len() >= prefix.len()
+        && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn is_known_unix_root(s: &str) -> bool {
+    const ROOTS: &[&str] = &[
+        "/Users/", "/home/", "/root/", "/tmp/", "/var/", "/opt/", "/etc/", "/private/", "/Volumes/",
+    ];
+    ROOTS.iter().any(|r| starts_with_ci(s, r))
+}
+
+fn is_ipv4_addr(token: &str) -> bool {
+    let parts: Vec<&str> = token.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok())
+}
+
+fn is_ipv6_addr(token: &str) -> bool {
+    let core = token.split('%').next().unwrap_or(token);
+    let colons = core.bytes().filter(|&b| b == b':').count();
+    if colons < 2 {
+        return false;
+    }
+    let has_double = core.contains("::");
+    if !has_double && colons < 3 {
+        return false;
+    }
+    core.split(':').all(|seg| {
+        seg.is_empty()
+            || (seg.len() <= 4 && seg.bytes().all(|b| b.is_ascii_hexdigit()))
+            || is_ipv4_addr(seg)
+    })
+}
+
+fn is_email_addr(token: &str) -> bool {
+    let Some((local, domain)) = token.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+}
+
+fn has_secret_token_prefix(token: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "hf_",
+        "ghp_",
+        "github_pat_",
+        "AIza",
+        "df_worker_",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+    ];
+    PREFIXES.iter().any(|prefix| {
+        token.len() > prefix.len()
+            && token.starts_with(prefix)
+            && token[prefix.len()..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    })
+}
+
+fn is_secret_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "api_key"
+            | "apikey"
+            | "llama_api_key"
+            | "hf_token"
+            | "token"
+            | "access_token"
+            | "refresh_token"
+            | "secret"
+            | "client_secret"
+            | "password"
+            | "passwd"
+            | "authorization"
+            | "user"
+            | "username"
+            | "home"
+    )
+}
+
+fn redact_worker_stderr(raw: &str, worker_key: Option<&SecretString>) -> String {
+    let mut text = strip_ansi_and_control(raw);
+    if let Some(key) = worker_key {
+        let secret = key.expose_secret();
+        if !secret.is_empty() {
+            text = text.replace(secret, "[REDACTED_SECRET]");
+        }
+    }
+
+    // Pass 1: URLs, quoted/unquoted OS paths, and auth key/value pairs.
+    let mut pass1 = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut prev_char: Option<char> = None;
+    while i < text.len() {
+        let rest = &text[i..];
+        let boundary = prev_char.map_or(true, is_path_delim);
+
+        // URLs: http://, https://, ws://, wss://
+        if boundary
+            && (starts_with_ci(rest, "http://")
+                || starts_with_ci(rest, "https://")
+                || starts_with_ci(rest, "ws://")
+                || starts_with_ci(rest, "wss://"))
+        {
+            let len = rest.find(is_token_end).unwrap_or(rest.len());
+            pass1.push_str("[REDACTED_URL]");
+            i += len;
+            prev_char = Some(']');
+            continue;
+        }
+
+        // Quoted paths that may contain spaces (e.g. '/Users/alice/My Models/model.gguf').
+        if (rest.starts_with('\'') || rest.starts_with('"')) && rest.len() > 2 {
+            let quote = rest.as_bytes()[0] as char;
+            let inner = &rest[1..];
+            let looks_windows_path = inner.len() >= 3
+                && inner.as_bytes()[0].is_ascii_alphabetic()
+                && inner.as_bytes()[1] == b':'
+                && matches!(inner.as_bytes()[2], b'\\' | b'/');
+            let looks_unc_path = inner.starts_with("\\\\");
+            if is_known_unix_root(inner) || looks_windows_path || looks_unc_path {
+                if let Some(close_rel) = inner.find(quote) {
+                    pass1.push(quote);
+                    pass1.push_str("[REDACTED_PATH]");
+                    pass1.push(quote);
+                    i += 1 + close_rel + 1;
+                    prev_char = Some(quote);
+                    continue;
+                }
+            }
+        }
+
+        // Unquoted Windows drive paths or UNC paths.
+        if boundary
+            && ((rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':'
+                && matches!(rest.as_bytes()[2], b'\\' | b'/'))
+                || rest.starts_with("\\\\"))
+        {
+            let len = rest.find(is_token_end).unwrap_or(rest.len());
+            pass1.push_str("[REDACTED_PATH]");
+            i += len;
+            prev_char = Some(']');
+            continue;
+        }
+
+        // Unquoted absolute Unix paths.
+        if boundary && rest.starts_with('/') {
+            let len = rest.find(is_token_end).unwrap_or(rest.len());
+            let candidate = &rest[..len];
+            let slash_count = candidate.bytes().filter(|&b| b == b'/').count();
+            if is_known_unix_root(candidate) || slash_count >= 2 {
+                pass1.push_str("[REDACTED_PATH]");
+                i += len;
+                prev_char = Some(']');
+                continue;
+            }
+        }
+
+        // Key-value secrets/usernames (e.g. api_key=..., Authorization: Bearer ..., user=...).
+        if boundary && rest.as_bytes()[0].is_ascii_alphabetic() {
+            let key_len = rest
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let key = &rest[..key_len];
+            let after_key = &rest[key_len..];
+            if is_secret_key(key)
+                && (after_key.starts_with('=') || after_key.starts_with(':'))
+            {
+                let mut val_off = key_len + 1;
+                while val_off < rest.len() && rest.as_bytes()[val_off] == b' ' {
+                    val_off += 1;
+                }
+                let val_rest = &rest[val_off..];
+                let consume = if val_rest.starts_with('\'') || val_rest.starts_with('"') {
+                    let q = val_rest.as_bytes()[0] as char;
+                    val_rest[1..].find(q).map(|p| p + 2).unwrap_or(val_rest.len())
+                } else if key.eq_ignore_ascii_case("authorization")
+                    && (starts_with_ci(val_rest, "bearer ") || starts_with_ci(val_rest, "basic "))
+                {
+                    let scheme_len = if starts_with_ci(val_rest, "bearer ") { 7 } else { 6 };
+                    let tok_len = val_rest[scheme_len..]
+                        .find(is_token_end)
+                        .unwrap_or(val_rest.len() - scheme_len);
+                    scheme_len + tok_len
+                } else {
+                    val_rest.find(is_token_end).unwrap_or(val_rest.len())
+                };
+                pass1.push_str(key);
+                pass1.push_str("=[REDACTED]");
+                i += val_off + consume;
+                prev_char = Some(']');
+                continue;
+            }
+            if (key.eq_ignore_ascii_case("bearer") || key.eq_ignore_ascii_case("basic"))
+                && after_key.starts_with(' ')
+            {
+                let mut val_off = key_len;
+                while val_off < rest.len() && rest.as_bytes()[val_off] == b' ' {
+                    val_off += 1;
+                }
+                let tok_len = rest[val_off..]
+                    .find(is_token_end)
+                    .unwrap_or(rest.len() - val_off);
+                if tok_len > 0 {
+                    pass1.push_str(key);
+                    pass1.push_str(" [REDACTED_SECRET]");
+                    i += val_off + tok_len;
+                    prev_char = Some(']');
+                    continue;
+                }
+            }
+        }
+
+        let ch = rest.chars().next().unwrap_or(' ');
+        pass1.push(ch);
+        i += ch.len_utf8();
+        prev_char = Some(ch);
+    }
+
+    // Pass 2: token prefixes, emails, and IPv4/IPv6 addresses (including key=value forms).
+    fn redact_word_value(raw_word: &str) -> String {
+        let trim_lead = |c: char| matches!(c, '\'' | '"' | '(' | '[' | '<');
+        let trim_trail = |c: char| matches!(c, '\'' | '"' | ')' | ']' | '>' | ',' | ';' | ':' | '.');
+        let lead_len = raw_word.bytes().take_while(|b| trim_lead(*b as char)).count();
+        let after_lead = &raw_word[lead_len..];
+        let trimmed = after_lead.trim_end_matches(trim_trail);
+        let trail_len = after_lead.len() - trimmed.len();
+        let lead = &raw_word[..lead_len];
+        let trail = &after_lead[trimmed.len()..];
+
+        let (host_part, port_suffix) = if let Some((h, p)) = trimmed.rsplit_once(':') {
+            if is_ipv4_addr(h) && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+                (h, &trimmed[h.len()..])
+            } else {
+                (trimmed, "")
+            }
+        } else {
+            (trimmed, "")
+        };
+
+        if has_secret_token_prefix(trimmed) {
+            format!("{lead}[REDACTED_TOKEN]{trail}")
+        } else if is_email_addr(trimmed) {
+            format!("{lead}[REDACTED_EMAIL]{trail}")
+        } else if is_ipv4_addr(host_part) {
+            format!("{lead}[REDACTED_IP]{port_suffix}{trail}")
+        } else if is_ipv6_addr(trimmed) {
+            if lead.ends_with('[') && trail.starts_with(']') {
+                format!("{}[REDACTED_IP]{}", &lead[..lead.len() - 1], &trail[1..])
+            } else {
+                format!("{lead}[REDACTED_IP]{trail}")
+            }
+        } else if trail_len > 0 && is_ipv6_addr(after_lead) {
+            format!("{lead}[REDACTED_IP]")
+        } else {
+            raw_word.to_owned()
+        }
+    }
+
+    let mut words = Vec::new();
+    for raw_word in pass1.split_whitespace() {
+        if let Some((prefix, value)) = raw_word.split_once('=') {
+            if !prefix.is_empty() && value != "[REDACTED]" {
+                words.push(format!("{prefix}={}", redact_word_value(value)));
+                continue;
+            }
+        }
+        words.push(redact_word_value(raw_word));
+    }
+
+    let joined = words.join(" ");
+    if joined.chars().count() <= MAX_WORKER_DIAG_DETAIL_CHARS {
+        joined
+    } else {
+        let mut truncated: String = joined.chars().take(MAX_WORKER_DIAG_DETAIL_CHARS).collect();
+        truncated.push_str("...");
+        truncated
+    }
+}
+
+fn format_worker_exit_diagnostic(
+    stderr_tail: &str,
+    worker_key: Option<&SecretString>,
+) -> DesktopDiagnostic {
+    let trimmed = stderr_tail.trim();
+    if trimmed.is_empty() {
+        return diag("DF624", "llama-server exited before becoming ready");
+    }
+    let (_kind, hint) = classify_worker_startup_error(trimmed);
+    let detail = redact_worker_stderr(trimmed, worker_key);
+    if detail.is_empty() {
+        diag(
+            "DF624",
+            &format!("llama-server exited before becoming ready [{hint}]"),
+        )
+    } else {
+        diag(
+            "DF624",
+            &format!("llama-server exited before becoming ready [{hint}; detail={detail}]"),
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -1713,13 +2256,22 @@ impl LocalServeController {
             .map_err(|_| diag("DF621", "failed spawning llama-server runtime"))?;
         let mut managed =
             ManagedChild::new(raw_child).map_err(|_| diag("DF621", "failed managing worker process tree"))?;
+        let stderr_capture = managed
+            .process
+            .stderr
+            .take()
+            .map(|stderr| StderrTailCapture::start(stderr, MAX_WORKER_STDERR_TAIL_BYTES));
         let pid = managed.pid();
 
         let deadline = Instant::now() + WORKER_LOAD_TIMEOUT;
         loop {
             if !matches!(managed.try_wait(), Ok(None)) {
                 managed.terminate();
-                return Err(diag("DF624", "llama-server exited before becoming ready"));
+                let tail = stderr_capture
+                    .as_ref()
+                    .map(|cap| cap.read_lossy_bounded(WORKER_STDERR_DRAIN_WAIT))
+                    .unwrap_or_default();
+                return Err(format_worker_exit_diagnostic(&tail, Some(&worker_key)));
             }
             match worker_probe_ready(endpoint, &worker_key, &artifact.model_id, &mut telemetry) {
                 Ok(true) => break,
@@ -3802,5 +4354,120 @@ mod tests {
         assert!(matches!(sink2.take().last(), Some(ChatStreamEvent::Revoked { .. })));
 
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn worker_startup_failure_classifies_template_oom_and_incompatible_model() {
+        let (kind, hint) = classify_worker_startup_error(
+            "common_chat_templates_init: failed to parse chat template: Undefined variable: target_lang",
+        );
+        assert_eq!(kind, WorkerStartupFailureKind::ChatTemplateError);
+        assert!(hint.contains("target_lang"));
+        assert!(hint.contains("not auto-changed"));
+
+        let (kind_jinja, hint_jinja) =
+            classify_worker_startup_error("minja: jinja template error while applying chat template");
+        assert_eq!(kind_jinja, WorkerStartupFailureKind::ChatTemplateError);
+        assert!(hint_jinja.contains("not auto-changed"));
+
+        let (kind_oom, _) =
+            classify_worker_startup_error("llama_init_from_model: failed to allocate compute buffer (OOM)");
+        assert_eq!(kind_oom, WorkerStartupFailureKind::OutOfMemory);
+
+        let (kind_not_oom, _) =
+            classify_worker_startup_error("model bloom filter room check exited");
+        assert_eq!(kind_not_oom, WorkerStartupFailureKind::Unknown);
+
+        let (kind_bad_model, _) =
+            classify_worker_startup_error("gguf_init_from_file: invalid magic header in model");
+        assert_eq!(kind_bad_model, WorkerStartupFailureKind::IncompatibleModel);
+
+        let (kind_arch, _) =
+            classify_worker_startup_error("llama_model_load: unknown model architecture: 'custom'");
+        assert_eq!(kind_arch, WorkerStartupFailureKind::IncompatibleModel);
+    }
+
+    #[test]
+    fn worker_exit_diagnostic_redacts_paths_tokens_ips_usernames_and_secrets() {
+        let worker_key: SecretString = "df_worker_synthetic_key_123456".to_owned().into();
+        let raw = concat!(
+            "common_chat_templates_init: failed to load '/Users/alice_dev/My Models/plamo.gguf': ",
+            "Undefined variable target_lang at http://192.168.10.20:8080/v1 ",
+            "peer=100.64.1.9 ip=[2001:db8::1] user=alice_dev email=alice@example.org ",
+            "Authorization: Bearer sk-synthSecretValue999 token=hf_FakeToken888 ",
+            "api_key=raw_synth_key df_worker_synthetic_key_123456 ",
+            "C:\\Users\\alice_dev\\models\\bad.gguf"
+        );
+        let d = format_worker_exit_diagnostic(raw, Some(&worker_key));
+        assert_eq!(d.code, "DF624");
+        assert!(d.summary.contains("chat_template_error"));
+        assert!(d.summary.contains("target_lang"));
+        assert!(d.summary.contains("not auto-changed"));
+        for forbidden in [
+            "alice_dev",
+            "My Models",
+            "plamo.gguf",
+            "192.168.10.20",
+            "100.64.1.9",
+            "2001:db8::1",
+            "alice@example.org",
+            "sk-synthSecretValue999",
+            "hf_FakeToken888",
+            "raw_synth_key",
+            "df_worker_synthetic_key_123456",
+            "bad.gguf",
+        ] {
+            assert!(
+                !d.summary.contains(forbidden),
+                "leaked sensitive token {forbidden:?} in summary: {}",
+                d.summary
+            );
+        }
+    }
+
+    #[test]
+    fn worker_command_pipes_stderr_and_never_auto_swaps_chat_template() {
+        let exe = Path::new("/tmp/fake-bin/llama-server");
+        let model = Path::new("/tmp/fake-models/model.gguf");
+        let key: SecretString = "df_worker_cmd_test_key".to_owned().into();
+        let cmd = build_worker_command(exe, model, 8089, 2048, "df-test-model", &key).unwrap();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_ascii_lowercase())
+            .collect();
+        for forbidden_flag in ["--chat-template", "--chat-template-file", "chatml", "target_lang"] {
+            assert!(
+                !args.iter().any(|a| a.contains(forbidden_flag)),
+                "unexpected chat template override {forbidden_flag:?} in args: {args:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stderr_tail_capture_bounds_output_and_reads_real_child_exit() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "i=0; while [ $i -lt 400 ]; do printf 'pad-%03d-xxxxxxxxxxxx\\n' $i >&2; i=$((i+1)); done; printf 'chat_template error: target_lang at /Users/alice_dev/m.gguf token=sk-synth999\\n' >&2; exit 2",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+        let mut child = ManagedChild::new(cmd.spawn().unwrap()).unwrap();
+        let cap = StderrTailCapture::start(
+            child.process.stderr.take().expect("piped stderr"),
+            1024,
+        );
+        while matches!(child.try_wait(), Ok(None)) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let tail = cap.read_lossy_bounded(Duration::from_secs(2));
+        assert!(tail.len() <= 1024, "tail exceeded bound: {}", tail.len());
+        let d = format_worker_exit_diagnostic(&tail, None);
+        assert_eq!(d.code, "DF624");
+        assert!(d.summary.contains("chat_template_error"));
+        assert!(d.summary.contains("target_lang"));
+        assert!(!d.summary.contains("alice_dev"));
+        assert!(!d.summary.contains("sk-synth999"));
     }
 }

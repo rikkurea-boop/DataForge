@@ -44,7 +44,8 @@ def add_behavior_subparsers(commands: argparse._SubParsersAction) -> None:
     listing.add_argument("--split", choices=SPLITS)
     edit = add("edit")
     edit.add_argument("case_id")
-    edit.add_argument("--corrected-output", required=True)
+    edit.add_argument("--corrected-output", default=None)
+    edit.add_argument("--status", choices=STATUSES, default="pending")
     add("delete").add_argument("case_id")
     approve = add("approve")
     approve.add_argument("case_id")
@@ -59,6 +60,12 @@ def add_behavior_subparsers(commands: argparse._SubParsersAction) -> None:
     build = add("build-dataset")
     build.add_argument("--out-dir", type=Path, required=True)
     build.add_argument("--format", choices=("sft", "preference"), default="sft")
+    handoff = add("handoff")
+    handoff.add_argument("--out-dir", type=Path)
+    handoff.add_argument("--format", choices=("sft", "preference"), default="sft")
+    handoff.add_argument("--objective", choices=("sft", "dpo", "orpo"))
+    handoff.add_argument("--display-name")
+    handoff.add_argument("--trait")
 
 
 def _read(path):
@@ -91,7 +98,7 @@ def _run(store, args):
             cases = store.list_cases(status=args.status, split=args.split)
             return {"cases": [c.to_dict() for c in cases], "count": len(cases)}
         case "edit":
-            return store.review(args.case_id, "pending", args.corrected_output).to_dict()
+            return store.review(args.case_id, args.status, args.corrected_output).to_dict()
         case "delete":
             store.delete(args.case_id)
             return {"deleted": args.case_id}
@@ -106,6 +113,17 @@ def _run(store, args):
             )
         case "build-dataset":
             return build_dataset(store, args.out_dir, format=args.format)
+        case "handoff":
+            from dataforge_workbench.studio.training_handoff import handoff_behavior_dataset_to_studio
+
+            return handoff_behavior_dataset_to_studio(
+                args.workspace,
+                out_dir=args.out_dir,
+                format=args.format,
+                objective=args.objective,
+                display_name=args.display_name,
+                trait=args.trait,
+            )
 
 
 def _behavior_command(args, json_output: bool) -> int:

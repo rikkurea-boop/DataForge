@@ -52,6 +52,18 @@ def _report_sample(row, metric_name: str | None, threshold: float) -> dict:
     return sample
 
 
+def _is_operational_completion_row(row) -> bool:
+    if not isinstance(row, dict):
+        return False
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    return (
+        row.get("metric_kind") == "operational_completion"
+        or meta.get("metric_kind") == "operational_completion"
+        or row.get("is_quality_score") is False
+        or meta.get("is_quality_score") is False
+    )
+
+
 def _generic_report(path: Path, root, *, split: str, metric_name: str | None, threshold: float) -> dict:
     is_jsonl = path.suffix.lower() == ".jsonl"
     metadata = root if isinstance(root, dict) and "samples" in root else {}
@@ -66,12 +78,35 @@ def _generic_report(path: Path, root, *, split: str, metric_name: str | None, th
     else:
         rows = [root]
 
+    operational_seen = False
+    non_operational_seen = False
     samples = []
     for row in rows:
         if len(samples) == MAX_SAMPLES:
             raise ValueError(f"Report exceeds {MAX_SAMPLES} samples")
+        if _is_operational_completion_row(row):
+            operational_seen = True
+            if metric_name is not None and metric_name != "operational_completion":
+                raise ValueError(
+                    "Operational completion rows cannot be ingested as quality or accuracy metrics"
+                )
+        else:
+            non_operational_seen = True
+        if operational_seen and non_operational_seen:
+            raise ValueError(
+                "Cannot mix operational completion rows with quality evaluation rows"
+            )
         samples.append(_report_sample(row, metric_name, threshold))
+    operational_only = operational_seen and not non_operational_seen
     summary = {**_summarize(samples), **_run_metrics(metadata, samples, ingest=True)}
+    if operational_only:
+        summary.update(
+            {
+                "metric_kind": "operational_completion",
+                "is_quality_score": False,
+                "quality_evaluated": False,
+            }
+        )
     params = {"metric_name": metric_name, "pass_threshold": threshold}
     suite = {
         "suite_name": metadata.get("suite_name"),
@@ -94,6 +129,14 @@ def _generic_report(path: Path, root, *, split: str, metric_name: str | None, th
             "reported_provenance": metadata.get("provenance"),
             "reported_artifact_path": metadata.get("artifact_path"),
             "reported_adapter_path": metadata.get("adapter_path"),
+            **(
+                {
+                    "metric_kind": "operational_completion",
+                    "is_quality_score": False,
+                }
+                if operational_only
+                else {}
+            ),
         },
     }
 

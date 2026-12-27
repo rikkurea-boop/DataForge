@@ -66,16 +66,20 @@ class BehaviorStore:
         count = sum(clean[key] != value for key, value in raw.items())
         return BehaviorCase(**clean, source=source, split=split, redaction_count=count)
 
-    def capture_many(self, rows: Iterable[dict]) -> list[BehaviorCase]:
-        cases = [self._prepare(**row) for row in rows]
+    def _insert_cases(self, cases: list[BehaviorCase]) -> list[BehaviorCase]:
         if not cases:
             raise ValueError("Empty transcript")
         with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             self._db.executemany(
                 "INSERT INTO cases VALUES (?, ?)",
                 ((case.case_id, json.dumps(case.to_dict(), allow_nan=False)) for case in cases),
             )
         return cases
+
+    def capture_many(self, rows: Iterable[dict]) -> list[BehaviorCase]:
+        cases = [self._prepare(**row) for row in rows]
+        return self._insert_cases(cases)
 
     def capture(self, prompt: str, bad_output: str, **kwargs) -> BehaviorCase:
         return self.capture_many([{**kwargs, "prompt": prompt, "bad_output": bad_output}])[0]

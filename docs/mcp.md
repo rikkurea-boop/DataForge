@@ -1,10 +1,33 @@
-# DataForge MCP Server (`dforge mcp`)
+# DataForge MCP Server (`--cli mcp` / `dforge mcp`)
 
-DataForge ships a zero-dependency, pure-Rust Model Context Protocol (MCP) server built directly into the `dforge` / `dataforge` binary over `stdio` (JSON-RPC 2.0, newline-delimited JSON).
+DataForge ships a zero-dependency, pure-Rust Model Context Protocol (MCP) server built directly into the **DataForge Desktop binary** (`dataforge-desktop`) over `stdio` (JSON-RPC 2.0, newline-delimited JSON).
+
+> **Important: Python CLI vs. Desktop Rust binary**
+>
+> Both the PyPI package (`dataforge-workbench`) and the Desktop app launcher install commands named `dataforge` and `dforge`, but only the **Desktop Rust binary** includes `mcp` and `studio pairs-import`.
+
+| Installation | Includes `mcp`? | How to invoke MCP config generation |
+| :--- | :---: | :--- |
+| **Python package only** (`pip install dataforge-workbench` — installs `dataforge`, `dforge`, `dataforge-workbench`) | **No** | Not available. Running `dforge mcp` exits with `invalid choice: 'mcp'`. Install DataForge Desktop to use MCP. (PyPI wheels contain only pure-Python modules, SQL migrations, and built-in plugin TOMLs — no Rust binary and no `examples/`.) |
+| **Desktop app only** (`DataForge.app` / Windows installer / Linux `.deb` or `.AppImage`) | **Yes** | Run the Desktop executable with `--cli mcp --print-config codex` (or the Desktop-installed `dforge` / `dataforge` symlink / `.cmd` wrapper). |
+| **Both installed together** | **Depends on `PATH`** | If a Python `.venv` or pip scripts folder appears earlier on `PATH`, `dforge mcp` hits the Python CLI and fails. Check `which -a dforge` (macOS/Linux) or `where dforge` (Windows), or call the Desktop executable directly with `--cli mcp`. |
+
+Direct Desktop executable examples (safe even when a Python `.venv` is active):
+
+```bash
+# macOS
+"/Applications/DataForge.app/Contents/MacOS/dataforge-desktop" --cli mcp --print-config codex
+
+# Windows PowerShell
+& "C:\Program Files\DataForge\dataforge-desktop.exe" --cli mcp --print-config codex
+
+# Linux (.deb install or extracted AppImage)
+dataforge-desktop --cli mcp --print-config codex
+```
 
 ## Quick Start
 
-Print a ready-to-paste configuration snippet for your AI client (`claude`, `cursor`, `vscode`, `antigravity`, or `codex`):
+When `dforge` resolves to the Desktop launcher (not the Python package), print a ready-to-paste configuration snippet for your AI client (`claude`, `cursor`, `vscode`, `antigravity`, or `codex`):
 
 ```bash
 dforge mcp --print-config claude
@@ -47,7 +70,7 @@ Client configurations contain only the binary path and CLI flags — **no port o
 
 ## MCP Tools (15 Curated `snake_case` Tools)
 
-Instead of exposing all 91 RPCs as separate tools, DataForge groups operations into 15 compact tools:
+Instead of exposing all 96 Live IPC RPCs (97 `dataforge.desktop.v1` protocol methods including `shutdown`) as separate tools, DataForge groups operations into 15 compact tools:
 
 | Tool | Actions / Purpose |
 | :--- | :--- |
@@ -65,7 +88,7 @@ Instead of exposing all 91 RPCs as separate tools, DataForge groups operations i
 | `dataforge_eval` | `eval_run_rubric`, `eval_results_list`, `eval_diff_runs`, `steering_extract`, `steering_compare`, `adapter_compare`, `model_export`, `weights_inspect`, `weights_edit`, `weights_stream_bake`, `vector_inspect`, `vector_edit` |
 | `dataforge_hub` | `hf_status`, `hf_search`, `hf_pull`, `hf_push`, `plugin_list`, `plugin_enable`, `plugin_disable`, `plugin_install_status` |
 | `dataforge_schema` | Query `dataforge.live.v1` RPC schema index or detailed parameter specs |
-| `dataforge_rpc` | Escape hatch for all 91 canonical `dataforge.live.v1` RPCs (`method`, `payload` — including `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` with duplicate-key `DF618` rejection) or `live.batch` (`steps` / `ops`) |
+| `dataforge_rpc` | Escape hatch for all 96 canonical `dataforge.live.v1` RPCs (97 `dataforge.desktop.v1` methods including `shutdown`) (`method`, `payload` — including `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` with duplicate-key `DF618` rejection) or `live.batch` (`steps` / `ops`) |
 
 ## MCP Resources
 

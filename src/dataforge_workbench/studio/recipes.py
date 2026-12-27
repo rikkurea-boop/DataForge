@@ -124,6 +124,9 @@ def verify_output_manifest(
     expected_bundle_digest: str | None = None,
     expected_plan_digest: str | None = None,
     require_acceptance_reload: bool = False,
+    adapter_loader: Callable[[Path], Any] | None = None,
+    processor_loader: Callable[[Path], Any] | None = None,
+    smoke_runner: Callable[[Any, Any], Any] | None = None,
 ) -> dict[str, Any]:
     """Fail-closed verification of output_manifest.json against expected files and SHA-256 hashes."""
     root = _workspace_dir(output_dir)
@@ -140,6 +143,23 @@ def verify_output_manifest(
 
     if not isinstance(manifest, Mapping):
         raise StudioError("DF618", "Output manifest root must be a JSON object")
+    if (
+        manifest.get("trained") is False
+        or manifest.get("plan_only") is True
+        or manifest.get("stage") == "plan_only"
+        or manifest.get("verification_status") in {"plan_only", "planned", "not_executed"}
+    ):
+        raise StudioError(
+            "DF618",
+            "Output manifest represents a plan-only run with no verified training completion",
+        )
+    if "steps_completed" in manifest:
+        steps = manifest["steps_completed"]
+        if isinstance(steps, bool) or not isinstance(steps, int) or steps <= 0:
+            raise StudioError(
+                "DF618",
+                f"Output manifest reports invalid steps_completed={steps!r}; training requires > 0 steps",
+            )
     if expected_bundle_digest is not None:
         actual_bundle_digest = str(manifest.get("bundle_digest") or "").strip()
         if actual_bundle_digest != expected_bundle_digest:
@@ -200,7 +220,13 @@ def verify_output_manifest(
     if require_acceptance_reload:
         from .training_acceptance import run_training_acceptance_gate
 
-        acceptance_result = run_training_acceptance_gate(root, require_processor=False)
+        acceptance_result = run_training_acceptance_gate(
+            root,
+            require_processor=False,
+            adapter_loader=adapter_loader,
+            processor_loader=processor_loader,
+            smoke_runner=smoke_runner,
+        )
         if not acceptance_result.passed:
             raise StudioError(
                 "DF618",
@@ -214,6 +240,10 @@ def verify_output_manifest(
     }
     if acceptance_result is not None:
         summary["acceptance"] = acceptance_result.to_dict()
+        summary["structure_status"] = acceptance_result.structure_status
+        summary["reload_status"] = acceptance_result.reload_status
+        summary["inference_status"] = acceptance_result.inference_status
+        summary["reload_verified"] = acceptance_result.reload_status == "verified"
     return summary
 
 

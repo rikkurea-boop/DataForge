@@ -1,4 +1,7 @@
-"""Every attempt counts. Cold/warm denote scheduled phases, not verified cache state."""
+"""Every attempt counts. Timing separates model load, first request, and subsequent requests.
+
+Cold/warm phase labels reflect scheduled loop order only, never verified model load or cache state.
+"""
 
 from __future__ import annotations
 
@@ -365,22 +368,40 @@ def _phase_summary(runs):
     return summary
 
 
-def run_benchmark(spec: BenchmarkSpec, transport=None, api_key: str | None = None) -> dict:
+def _validated_load_time_ms(value: object) -> float | None:
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not 0 <= value < math.inf:
+        raise ValueError("Invalid load_time_ms")
+    return float(value)
+
+
+def run_benchmark(
+    spec: BenchmarkSpec,
+    transport=None,
+    api_key: str | None = None,
+    *,
+    load_time_ms: float | None = None,
+) -> dict:
     """Inject transport(request_dict) returning metrics in ms, tokens/s and MB.
 
     An optional baseline label identifies this engine's bundle for paired comparison.
     Use the same spec with another endpoint and label for the second engine.
+    Pass load_time_ms only when model load duration was explicitly measured;
+    leave it None when the server was already loaded or load duration is unknown.
     """
     if callable(spec.endpoint):
         if transport is not None:
             raise ValueError("Provide only one transport")
         transport = spec.endpoint
+    resolved_load_time_ms = _validated_load_time_ms(load_time_ms)
     raw_key = api_key if api_key is not None else getattr(spec, "api_key", None)
     if raw_key is None:
         raw_key = os.environ.get("DATAFORGE_API_KEY")
     resolved_key = _sanitize_api_key(raw_key)
     params = {"temperature": 0, "seed": 0, "max_tokens": 128, "stream": True}
     runs = []
+    request_order = 0
     for phase, count in (("cold", spec.cold_runs), ("warm", spec.warm_runs)):
         for repeat in range(count):
             for index, prompt in enumerate(spec.prompts):
@@ -391,8 +412,61 @@ def run_benchmark(spec: BenchmarkSpec, transport=None, api_key: str | None = Non
                 }
                 result = _trial(spec, request, transport, api_key=resolved_key)
                 runs.append(
-                    {"phase": phase, "repeat": repeat, "prompt_index": index, **result}
+                    {
+                        "phase": phase,
+                        "request_order": request_order,
+                        "request_stage": (
+                            "first_request"
+                            if request_order == 0
+                            else "subsequent_request"
+                        ),
+                        "repeat": repeat,
+                        "prompt_index": index,
+                        **result,
+                    }
                 )
+                request_order += 1
+    first_run = runs[0] if runs else None
+    subsequent_runs = runs[1:]
+    completed_subsequent = [r for r in subsequent_runs if r["completed"]]
+    subsequent_latencies = [
+        r["latency_ms"] for r in completed_subsequent if r["latency_ms"] is not None
+    ]
+    first_request_ms = (
+        first_run["latency_ms"]
+        if first_run is not None and first_run["completed"]
+        else None
+    )
+    cold_summary = {
+        **_phase_summary([r for r in runs if r["phase"] == "cold"]),
+        "phase_semantics": "order_only",
+        "includes_model_load": False,
+    }
+    warm_summary = {
+        **_phase_summary([r for r in runs if r["phase"] == "warm"]),
+        "phase_semantics": "order_only",
+        "includes_model_load": False,
+    }
+    timing_breakdown = {
+        "load_time_ms": resolved_load_time_ms,
+        "load_time_status": (
+            "measured" if resolved_load_time_ms is not None else "unmeasured"
+        ),
+        "first_request_ms": first_request_ms,
+        "first_request_status": (
+            "measured"
+            if first_request_ms is not None
+            else ("failed" if first_run is not None else "unmeasured")
+        ),
+        "subsequent_request_ms": (
+            median(subsequent_latencies) if subsequent_latencies else None
+        ),
+        "subsequent_request_latencies_ms": subsequent_latencies,
+        "subsequent_request_count": len(subsequent_runs),
+        "subsequent_completed_count": len(completed_subsequent),
+        "subsequent_summary": _phase_summary(subsequent_runs),
+        "phase_labels_are_order_only": True,
+    }
     workload = {
         f.name: getattr(spec, f.name)
         for f in fields(spec)
@@ -409,7 +483,8 @@ def run_benchmark(spec: BenchmarkSpec, transport=None, api_key: str | None = Non
         "all_runs": runs,
         "hardware_matrix": hardware_matrix(runs),
         "stats": _stats(runs),
-        "cold_summary": _phase_summary([r for r in runs if r["phase"] == "cold"]),
-        "warm_summary": _phase_summary([r for r in runs if r["phase"] == "warm"]),
+        "timing_breakdown": timing_breakdown,
+        "cold_summary": cold_summary,
+        "warm_summary": warm_summary,
         "failed_count": sum(1 for r in runs if not r["completed"]),
     }

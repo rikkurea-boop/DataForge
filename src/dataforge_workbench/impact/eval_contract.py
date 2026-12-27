@@ -15,7 +15,17 @@ from .models import ARTIFACT_KINDS
 
 EVAL_RUN_SCHEMA = "dataforge.impact.eval_run.v1"
 MAX_SAMPLES = 100_000
+SCORE_SOURCES = frozenset({"live_eval", "machine_run", "user_imported"})
 _SPLITS = {"held_out", "dev", "unknown"}
+
+
+def score_source_for_tier(verification_tier: str | None) -> str:
+    """Map verification tier to fail-closed score provenance label."""
+    if verification_tier == "VERIFIED_LOCAL":
+        return "live_eval"
+    if verification_tier == "VERIFIED_HARNESS":
+        return "machine_run"
+    return "user_imported"
 _HOME_PATH = re.compile(
     r"(?:/(?:Users|home)/[^/\\\s\"'<>|,;]+|[A-Z]:[\\/]Users[\\/][^/\\\r\n\t\"'<>|,;]+)",
     re.IGNORECASE,

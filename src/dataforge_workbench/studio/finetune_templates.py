@@ -13,6 +13,9 @@ _SEQ2SEQ_MODEL_MARKERS: tuple[str, ...] = (
     "opus-mt",
     "helsinki-nlp/",
     "mt5",
+    "t5gemma2",
+    "t5gemma-2",
+    "voxnexus-mt",
 )
 _UNSLOTH_PACKAGES: tuple[str, ...] = (
     "unsloth",
@@ -420,6 +423,35 @@ def resolve_forced_bos_id(tokenizer, tgt_lang: str) -> int | None:
     return None
 
 
+def resolve_flores_lang_tag_ids(tokenizer, src_lang: str, tgt_lang: str):
+    if not hasattr(tokenizer, "convert_tokens_to_ids"):
+        return None
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    src_id = tokenizer.convert_tokens_to_ids(f"<src={src_lang}>")
+    tgt_id = tokenizer.convert_tokens_to_ids(f"<tgt={tgt_lang}>")
+    if any(t is None or t == unk_id or int(t) < 0 for t in (src_id, tgt_id)):
+        return None
+    return (int(src_id), int(tgt_id))
+
+
+def encode_tagged_seq2seq_source(tokenizer, text: str, src_lang: str, tgt_lang: str, max_len: int):
+    tags = resolve_flores_lang_tag_ids(tokenizer, src_lang, tgt_lang)
+    if tags is None:
+        return None
+    bos_id = getattr(tokenizer, "bos_token_id", None)
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    budget = max(1, int(max_len) - (4 if bos_id is not None and eos_id is not None else 2))
+    body = tokenizer.encode(text, add_special_tokens=False, truncation=True, max_length=budget)
+    out = []
+    if bos_id is not None:
+        out.append(int(bos_id))
+    out.extend(tags)
+    out.extend(int(i) for i in body)
+    if eos_id is not None:
+        out.append(int(eos_id))
+    return out
+
+
 def load_seq2seq_tokenizer(base_model_or_dir: str, src_lang: str, tgt_lang: str):
     from transformers import AutoTokenizer
 
@@ -433,6 +465,39 @@ def load_seq2seq_tokenizer(base_model_or_dir: str, src_lang: str, tgt_lang: str)
         if hasattr(tok, "tgt_lang"):
             tok.tgt_lang = tgt_lang
         return tok'''
+
+
+def resolve_flores_lang_tag_ids(tokenizer: Any, src_lang: str, tgt_lang: str) -> tuple[int, int] | None:
+    """Return (<src=X>, <tgt=Y>) IDs for tag-prefixed Seq2Seq models (e.g. T5Gemma2/VoxNexus-MT)."""
+    if not hasattr(tokenizer, "convert_tokens_to_ids"):
+        return None
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    src_id = tokenizer.convert_tokens_to_ids(f"<src={src_lang}>")
+    tgt_id = tokenizer.convert_tokens_to_ids(f"<tgt={tgt_lang}>")
+    if any(t is None or t == unk_id or int(t) < 0 for t in (src_id, tgt_id)):
+        return None
+    return (int(src_id), int(tgt_id))
+
+
+def encode_tagged_seq2seq_source(
+    tokenizer: Any, text: str, src_lang: str, tgt_lang: str, max_len: int
+) -> list[int] | None:
+    """Encode [BOS, <src=X>, <tgt=Y>, *body, EOS] when tokenizer exposes FLORES angle-bracket tags."""
+    tags = resolve_flores_lang_tag_ids(tokenizer, src_lang, tgt_lang)
+    if tags is None:
+        return None
+    bos_id = getattr(tokenizer, "bos_token_id", None)
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    budget = max(1, int(max_len) - (4 if bos_id is not None and eos_id is not None else 2))
+    body = tokenizer.encode(text, add_special_tokens=False, truncation=True, max_length=budget)
+    out: list[int] = []
+    if bos_id is not None:
+        out.append(int(bos_id))
+    out.extend(tags)
+    out.extend(int(i) for i in body)
+    if eos_id is not None:
+        out.append(int(eos_id))
+    return out
 
 
 def _render_extract_adapter_helper() -> str:

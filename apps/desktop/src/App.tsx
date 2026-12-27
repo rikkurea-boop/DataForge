@@ -61,10 +61,20 @@ const ForgeImpactPanel = lazy(() => import("./ForgeImpactPanel").then((m) => ({ 
 const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
 const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
 const EvalLabPage = lazy(async () => {
-  const [{ EvalLabPage: Page }, { SurgeryNavigation }] = await Promise.all([
+  const [{ EvalLabPage: Page }, { StudioNavigation, SurgeryNavigation }] = await Promise.all([
     import("./studio/EvalLabPage"), import("./BehaviorLabPanel"),
   ]);
-  function EvalWorkspace(props: React.ComponentProps<typeof Page>) {
+  function EvalWorkspace({
+    onOpenStudio,
+    ...props
+  }: React.ComponentProps<typeof Page> & {
+    onOpenStudio?: (target: {
+      manifestArtifactId?: string;
+      objective: "sft" | "dpo" | "orpo";
+      preferenceSource?: "pairs" | "dataset";
+      pairTraitFilter?: string;
+    }) => void;
+  }) {
     const { t } = useI18n();
     const root = useRef<HTMLDivElement>(null);
     // The notebook owns its active cell. Reuse its localized tab within this pane.
@@ -80,7 +90,9 @@ const EvalLabPage = lazy(async () => {
       });
     }
     return <div ref={root} style={{ display: "contents" }}>
-      <SurgeryNavigation.Provider value={openSurgery}><Page {...props} /></SurgeryNavigation.Provider>
+      <StudioNavigation.Provider value={onOpenStudio}>
+        <SurgeryNavigation.Provider value={openSurgery}><Page {...props} /></SurgeryNavigation.Provider>
+      </StudioNavigation.Provider>
     </div>;
   }
   return { default: EvalWorkspace };
@@ -1782,6 +1794,15 @@ function AppShell() {
           onConsumeDroppedWeights={() => setDroppedWeights(null)}
           onChooseWorkspace={chooseWorkspace}
           onInitializeWorkspace={initializeWorkspace}
+          onOpenStudio={(target) => {
+            const params = new URLSearchParams();
+            params.set("objective", target.objective);
+            if (target.manifestArtifactId) params.set("dataset", target.manifestArtifactId);
+            if (target.preferenceSource) params.set("preference_source", target.preferenceSource);
+            if (target.pairTraitFilter) params.set("trait", target.pairTraitFilter);
+            setSftImportNonce((n) => n + 1);
+            navigateTo("studio", params.toString());
+          }}
         />
       );
     }

@@ -1,5 +1,5 @@
 {
-  "method_count": 96,
+  "method_count": 97,
   "methods": [
     {
       "internal_sidecar_only": false,
@@ -653,9 +653,27 @@
     {
       "internal_sidecar_only": false,
       "lane": "write",
+      "method": "studio.colab.download_file",
+      "mutates": true,
+      "optional_keys": [
+        "expected_sha256",
+        "expected_size_bytes",
+        "timeout_s"
+      ],
+      "required_keys": [
+        "destination",
+        "remote_path",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
       "method": "studio.colab.exec_cell",
       "mutates": true,
       "optional_keys": [
+        "allow_create",
         "execution_mode",
         "reset_runtime",
         "runtime_spec",

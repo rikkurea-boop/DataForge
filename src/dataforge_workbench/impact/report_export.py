@@ -161,8 +161,10 @@ table {{ border-collapse: collapse; }} th, td {{ border: 1px solid #8793a3; padd
 <pre>{_display(gate.get("reasons") or comparison.get("status_reasons") or [])}</pre>
 <h2>Paired 2×2 Matrix</h2>
 <p>Paired samples {_display(comparison.get("n_paired"))} · Sources {_display(comparison.get("n_clusters"))}</p>
-<p><strong>pass→fail {_display(matrix.get("pass_to_fail"))}</strong> {_display(comparison.get("regression_sample_ids"))}</p>
-<p><strong>fail→pass {_display(matrix.get("fail_to_pass"))}</strong> {_display(comparison.get("improvement_sample_ids"))}</p>
+<p>Score source <strong class="badge">{_display(report.get("score_source") or comparison.get("score_source"))}</strong></p>
+<p><strong>fail→pass (fixed) {_display(matrix.get("fail_to_pass"))}</strong> {_display(comparison.get("improvement_sample_ids"))}</p>
+<p><strong>pass→fail (regressed) {_display(matrix.get("pass_to_fail"))}</strong> {_display(comparison.get("regression_sample_ids"))}</p>
+<p><strong>unchecked {_display((report.get("unchecked") or {}).get("count"))}</strong> {_display((report.get("unchecked") or {}).get("sample_ids"))}</p>
 <p>Coverage {_display(comparison.get("coverage_ratio"))} · A/A noise band {_display(report.get("aa_noise_band"))}</p>
 <table>
 <thead><tr><th scope="col">Baseline</th><th scope="col">Candidate pass</th>
@@ -208,6 +210,15 @@ def export_impact_report(
     matrix = metrics.get("matrix") or {}
     for direction, ids in (("pass_to_fail", "regression_sample_ids"), ("fail_to_pass", "improvement_sample_ids")):
         report[direction] = {"count": matrix.get(direction), "sample_ids": metrics.get(ids, [])}
+    summary_counts = metrics.get("summary_counts") or {}
+    report["unchecked"] = {
+        "count": summary_counts.get(
+            "unchecked",
+            (metrics.get("unmatched_baseline_count") or 0) + (metrics.get("unmatched_candidate_count") or 0),
+        ),
+        "sample_ids": metrics.get("unchecked_sample_ids", []),
+    }
+    report["score_source"] = metrics.get("score_source") or gate.get("score_source") or "user_imported"
     json_text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     html_text = _render_html(report).encode("utf-8", errors="backslashreplace").decode("utf-8")
     output = Path(output_dir)

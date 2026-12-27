@@ -9,6 +9,7 @@ use tauri::State;
 use uuid::Uuid;
 
 const MAX_TEXT_BYTES: usize = 262_144;
+const MAX_TRANSCRIPT_BYTES: usize = 64 * 1024 * 1024;
 
 struct TempJsonFile(PathBuf);
 
@@ -17,6 +18,18 @@ impl TempJsonFile {
         let dir = std::env::temp_dir();
         let path = dir.join(format!("df-{prefix}-{}.json", Uuid::new_v4().simple()));
         let bytes = serde_json::to_vec(value).map_err(|_| DesktopDiagnostic::new("DF618"))?;
+        fs::write(&path, bytes).map_err(|_| DesktopDiagnostic::new("DF629"))?;
+        Ok(Self(path))
+    }
+
+    fn create_transcript(bytes: &[u8], ext: &str) -> Result<Self, DesktopDiagnostic> {
+        let dir = std::env::temp_dir();
+        let safe_ext = if ext == "json" { "json" } else { "jsonl" };
+        let path = dir.join(format!(
+            "df-transcript-{}.{}",
+            Uuid::new_v4().simple(),
+            safe_ext
+        ));
         fs::write(&path, bytes).map_err(|_| DesktopDiagnostic::new("DF629"))?;
         Ok(Self(path))
     }
@@ -262,6 +275,162 @@ pub(super) async fn behavior_replay(
     .await
 }
 
+fn checked_transcript_path(raw_path: &str) -> Result<String, DesktopDiagnostic> {
+    let path = Path::new(raw_path);
+    let validated = super::validate_regular_file_with_exts(path, &[".json", ".jsonl"])?;
+    let meta = fs::symlink_metadata(path).map_err(|_| DesktopDiagnostic::new("DF102"))?;
+    if meta.len() > MAX_TRANSCRIPT_BYTES as u64 {
+        return Err(DesktopDiagnostic::new("DF616"));
+    }
+    validate_cli_value(&validated)?;
+    Ok(validated)
+}
+
+#[tauri::command]
+pub(super) async fn behavior_import(
+    app: tauri::AppHandle,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    transcript_path: Option<String>,
+    transcript_text: Option<String>,
+    file_name: Option<String>,
+    split: Option<String>,
+) -> Result<Value, DesktopDiagnostic> {
+    let resolved_split = split.unwrap_or_else(|| "train".to_owned());
+    if !matches!(resolved_split.as_str(), "train" | "holdout") {
+        return Err(DesktopDiagnostic::new("DF618"));
+    }
+    let validated_path = match transcript_path {
+        Some(raw) => Some(checked_transcript_path(&raw)?),
+        None => None,
+    };
+    if validated_path.is_none() {
+        let Some(ref text) = transcript_text else {
+            return Err(DesktopDiagnostic::new("DF618"));
+        };
+        if text.is_empty() || text.len() > MAX_TRANSCRIPT_BYTES {
+            return Err(DesktopDiagnostic::new("DF616"));
+        }
+    }
+    let ext = file_name
+        .as_deref()
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".json"));
+    let snapshot = preferences
+        .inner()
+        .lock()
+        .map_err(|_| DesktopDiagnostic::new("DF629"))?
+        .clone();
+    let sidecar_exe = super::resource_sidecar_path(&app).ok();
+    super::spawn_ipc(move || {
+        let workspace = workspace_prefs::workspace_identity(&snapshot)?.path;
+        let ws = checked_workspace_str(&workspace)?;
+        let temp_file = match (&validated_path, &transcript_text) {
+            (None, Some(text)) => Some(TempJsonFile::create_transcript(
+                text.as_bytes(),
+                if ext { "json" } else { "jsonl" },
+            )?),
+            _ => None,
+        };
+        let target = match (&validated_path, &temp_file) {
+            (Some(path), _) => path.clone(),
+            (None, Some(file)) => file.as_str()?.to_owned(),
+            (None, None) => return Err(DesktopDiagnostic::new("DF618")),
+        };
+        let args = vec![
+            "behavior".to_owned(),
+            "import".to_owned(),
+            target,
+            "--workspace".to_owned(),
+            ws.to_owned(),
+            "--split".to_owned(),
+            resolved_split,
+            "--json".to_owned(),
+        ];
+        run_workbench_cli(args, sidecar_exe.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn behavior_review(
+    app: tauri::AppHandle,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    case_id: String,
+    status: String,
+    corrected_output: Option<String>,
+) -> Result<Value, DesktopDiagnostic> {
+    validate_cli_value(&case_id)?;
+    if !matches!(status.as_str(), "pending" | "approved" | "rejected") {
+        return Err(DesktopDiagnostic::new("DF618"));
+    }
+    if let Some(ref text) = corrected_output {
+        validate_text_arg(text, false)?;
+    }
+    workbench_cli_request(app, preferences, move |workspace| {
+        let ws = checked_workspace_str(workspace)?;
+        let mut args = vec![
+            "behavior".to_owned(),
+            "edit".to_owned(),
+            case_id,
+            "--workspace".to_owned(),
+            ws.to_owned(),
+            "--status".to_owned(),
+            status,
+            "--json".to_owned(),
+        ];
+        if let Some(text) = corrected_output {
+            args.push(format!("--corrected-output={text}"));
+        }
+        Ok(args)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn behavior_handoff(
+    app: tauri::AppHandle,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    format: Option<String>,
+    objective: Option<String>,
+    display_name: Option<String>,
+) -> Result<Value, DesktopDiagnostic> {
+    let fmt = format.unwrap_or_else(|| "sft".to_owned());
+    let obj = objective.unwrap_or_else(|| {
+        if fmt == "preference" {
+            "dpo".to_owned()
+        } else {
+            "sft".to_owned()
+        }
+    });
+    if !matches!(
+        (fmt.as_str(), obj.as_str()),
+        ("sft", "sft") | ("preference", "dpo") | ("preference", "orpo")
+    ) {
+        return Err(DesktopDiagnostic::new("DF618"));
+    }
+    if let Some(ref name) = display_name {
+        validate_text_arg(name, true)?;
+    }
+    workbench_cli_request(app, preferences, move |workspace| {
+        let ws = checked_workspace_str(workspace)?;
+        let mut args = vec![
+            "behavior".to_owned(),
+            "handoff".to_owned(),
+            "--workspace".to_owned(),
+            ws.to_owned(),
+            "--format".to_owned(),
+            fmt,
+            "--objective".to_owned(),
+            obj,
+            "--json".to_owned(),
+        ];
+        if let Some(name) = display_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            args.push(format!("--display-name={name}"));
+        }
+        Ok(args)
+    })
+    .await
+}
+
 #[tauri::command]
 pub(super) async fn behavior_export(
     app: tauri::AppHandle,
@@ -301,4 +470,34 @@ pub(super) async fn behavior_export(
         ])
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_transcript_path_accepts_regular_json_and_jsonl_only() {
+        let dir = std::env::temp_dir().join(format!("df-behavior-test-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let jsonl = dir.join("sample.jsonl");
+        let txt = dir.join("sample.txt");
+        fs::write(&jsonl, "{}\n").unwrap();
+        fs::write(&txt, "{}\n").unwrap();
+
+        assert!(checked_transcript_path(jsonl.to_str().unwrap()).is_ok());
+        assert_eq!(checked_transcript_path(txt.to_str().unwrap()).unwrap_err().code, "DF103");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_transcript_file_sanitizes_extension_and_cleans_up() {
+        let path = {
+            let file = TempJsonFile::create_transcript(b"{}\n", "../evil.exe").unwrap();
+            assert!(file.as_str().unwrap().ends_with(".jsonl"));
+            assert!(Path::new(file.as_str().unwrap()).is_file());
+            PathBuf::from(file.as_str().unwrap())
+        };
+        assert!(!path.exists());
+    }
 }

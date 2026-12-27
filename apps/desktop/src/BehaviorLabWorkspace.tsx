@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { BehaviorLabPanel, type BehaviorLabPanelProps } from "./BehaviorLabPanel";
+import { useCallback, useContext, useEffect, useState } from "react";
+import { BehaviorLabPanel, StudioNavigation, type BehaviorLabPanelProps } from "./BehaviorLabPanel";
 import { consumeBehaviorFlag, usePendingBehaviorFlag } from "./behaviorFlagStore";
 import {
   desktopIpc,
   type BehaviorCaseRecord,
   type BehaviorReplayDiff,
+  type BehaviorReplayResult,
 } from "./desktopIpc";
 import { useI18n } from "./i18n";
 import type { WorkspaceResult } from "./desktopIpc";
@@ -22,6 +23,7 @@ type PanelDiff = NonNullable<BehaviorLabPanelProps["diffs"]>[number];
 const copy = {
   en: {
     flaggedTitle: "Flagged response from Local Chat",
+    flaggedTitleImpact: "Flagged regression from Forge Impact",
     flaggedTask: "Task",
     flaggedExpected: "Expected outcome",
     flaggedSha: "Model SHA-256",
@@ -33,12 +35,17 @@ const copy = {
     train: "Training",
     holdout: "Holdout",
     exported: "Dataset exported",
+    imported: "Transcript imported",
+    handoffReady: "Approved set sent to Studio",
+    handoffFailed: "Could not hand off dataset to Studio.",
+    importFailed: "Could not import transcript.",
+    importTooLarge: "Transcript file exceeds the 64 MiB limit.",
     noDevCases: "Add at least one training/dev case before running replay.",
     importEmpty: "No valid user/assistant pairs found in the selected file.",
-    revokeUnsupported: "Approval revocation requires the offline CLI store; create a new case or edit before approving.",
   },
   vi: {
     flaggedTitle: "Phản hồi được gắn cờ từ Chat trên máy",
+    flaggedTitleImpact: "Mẫu lỗi gửi lại từ Forge Impact",
     flaggedTask: "Nhiệm vụ",
     flaggedExpected: "Kết quả mong muốn",
     flaggedSha: "Mã băm mô hình",
@@ -50,9 +57,13 @@ const copy = {
     train: "Huấn luyện",
     holdout: "Kiểm tra riêng",
     exported: "Đã xuất bộ dữ liệu",
+    imported: "Đã nhập hội thoại",
+    handoffReady: "Đã đưa bộ đã duyệt vào Studio",
+    handoffFailed: "Không thể bàn giao bộ dữ liệu sang Studio.",
+    importFailed: "Không thể nhập tệp hội thoại.",
+    importTooLarge: "Tệp hội thoại vượt quá giới hạn 64 MiB.",
     noDevCases: "Cần ít nhất một mẫu huấn luyện/dev trước khi chạy thử lại.",
     importEmpty: "Không tìm thấy cặp câu hỏi/trả lời hợp lệ trong tệp đã chọn.",
-    revokeUnsupported: "Hủy duyệt chưa được hỗ trợ trực tiếp; hãy tạo mẫu mới hoặc chỉnh sửa trước khi duyệt.",
   },
 };
 
@@ -65,108 +76,36 @@ function toPanelCase(record: BehaviorCaseRecord): PanelCase {
     status: record.status,
     corrected_output: record.corrected_output ?? null,
     redaction_count: record.redaction_count ?? 0,
+    has_expected_rule: Boolean(record.expected_rule),
   };
 }
 
 function toPanelDiff(diff: BehaviorReplayDiff): PanelDiff {
   return {
     case_id: diff.case_id,
+    ...(diff.split ? { split: diff.split } : {}),
     outcome: diff.outcome,
-    baseline: { output: diff.baseline?.output ?? "" },
-    candidate: { output: diff.candidate?.output ?? "" },
+    ...(diff.rubric_source ? { rubric_source: diff.rubric_source } : {}),
+    ...(diff.ai_improvement_verified !== undefined
+      ? { ai_improvement_verified: diff.ai_improvement_verified }
+      : {}),
+    baseline: {
+      output: diff.baseline?.output ?? "",
+      ...(diff.baseline?.status ? { status: diff.baseline.status } : {}),
+    },
+    candidate: {
+      output: diff.candidate?.output ?? "",
+      ...(diff.candidate?.status ? { status: diff.candidate.status } : {}),
+    },
   };
 }
 
-function parseTranscriptItems(
-  rawText: string,
-): Array<{
-  prompt: string;
-  badOutput: string;
-  modelId?: string;
-  modelSha256?: string;
-  runtimeAttestation?: Record<string, unknown>;
-}> {
-  const trimmed = rawText.trim();
-  if (!trimmed) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    parsed = trimmed
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  }
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
-  if (rows.length > 0 && rows[0] && typeof rows[0] === "object" && "role" in rows[0]) {
-    return extractFromRows([{ messages: rows }]);
-  }
-  return extractFromRows(rows);
-}
-
-function extractFromRows(rows: unknown[]): Array<{
-  prompt: string;
-  badOutput: string;
-  modelId?: string;
-  modelSha256?: string;
-  runtimeAttestation?: Record<string, unknown>;
-}> {
-  const items: Array<{
-    prompt: string;
-    badOutput: string;
-    modelId?: string;
-    modelSha256?: string;
-    runtimeAttestation?: Record<string, unknown>;
-  }> = [];
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const obj = row as Record<string, unknown>;
-    const modelId = typeof obj.model_id === "string" ? obj.model_id : undefined;
-    const modelSha256 = typeof obj.model_sha256 === "string" ? obj.model_sha256 : undefined;
-    const runtimeAttestation =
-      obj.runtime_attestation && typeof obj.runtime_attestation === "object" && !Array.isArray(obj.runtime_attestation)
-        ? (obj.runtime_attestation as Record<string, unknown>)
-        : undefined;
-    if (Array.isArray(obj.messages)) {
-      const msgs = obj.messages as Array<Record<string, unknown>>;
-      for (let i = 0; i + 1 < msgs.length; i += 1) {
-        const user = msgs[i];
-        const reply = msgs[i + 1];
-        if (user?.role === "user" && reply?.role === "assistant" && typeof user.content === "string") {
-          items.push({
-            prompt: user.content,
-            badOutput: typeof reply.content === "string" ? reply.content : "",
-            modelId,
-            modelSha256,
-            runtimeAttestation,
-          });
-        }
-      }
-      continue;
-    }
-    if (typeof obj.prompt === "string" && obj.prompt.trim()) {
-      const badOutput =
-        typeof obj.bad_output === "string"
-          ? obj.bad_output
-          : typeof obj.output === "string"
-            ? obj.output
-            : "";
-      items.push({
-        prompt: obj.prompt,
-        badOutput,
-        modelId,
-        modelSha256,
-        runtimeAttestation,
-      });
-    }
-  }
-  return items;
-}
+const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
 export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabWorkspaceProps) {
   const { language, t } = useI18n();
   const labels = copy[language];
+  const studioNav = useContext(StudioNavigation);
   const pendingFlag = usePendingBehaviorFlag();
   const [flagTask, setFlagTask] = useState(pendingFlag?.task ?? "");
   const [flagExpected, setFlagExpected] = useState(pendingFlag?.expectedOutput ?? "");
@@ -175,7 +114,18 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
     setFlagExpected(pendingFlag?.expectedOutput ?? "");
   }, [pendingFlag?.id]);
   const [cases, setCases] = useState<BehaviorCaseRecord[]>([]);
-  const [replay, setReplay] = useState<Pick<BehaviorLabPanelProps, "diffs" | "recommendation">>({});
+  const [replay, setReplay] = useState<
+    Pick<
+      BehaviorLabPanelProps,
+      | "diffs"
+      | "recommendation"
+      | "replayMode"
+      | "verifiedAiFixedCount"
+      | "modelVerification"
+      | "warnings"
+      | "holdoutSummaryCount"
+    >
+  >({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -224,7 +174,7 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
         ...(flagTask.trim() ? { task: flagTask.trim() } : {}),
         ...(flagExpected.trim() ? { expectedOutput: flagExpected.trim() } : {}),
         badOutput: pendingFlag.badOutput,
-        source: "local_chat",
+        source: pendingFlag.origin === "forge_impact" ? "manual" : "local_chat",
         split: flagSplit,
         modelId: pendingFlag.modelId,
         modelSha256: pendingFlag.modelSha256,
@@ -258,27 +208,33 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
   }
 
   async function handleImport(file: File, split: Split) {
+    if (file.size > MAX_TRANSCRIPT_BYTES) {
+      setError(labels.importTooLarge);
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
-      const text = await file.text();
-      const extracted = parseTranscriptItems(text);
-      if (extracted.length === 0) {
+      const transcriptText = await file.text();
+      if (!transcriptText.trim()) {
         setError(labels.importEmpty);
         return;
       }
-      for (const item of extracted) {
-        await desktopIpc.behaviorCapture({
-          prompt: item.prompt,
-          badOutput: item.badOutput,
-          split,
-          source: "hermes_import",
-          ...(item.modelId ? { modelId: item.modelId } : {}),
-          ...(item.modelSha256 ? { modelSha256: item.modelSha256 } : {}),
-          ...(item.runtimeAttestation ? { runtimeAttestation: item.runtimeAttestation } : {}),
-        });
+      const res = await desktopIpc.behaviorImport({
+        transcriptText,
+        fileName: file.name,
+        split,
+      });
+      if (!res?.ok) {
+        setError(res?.error || labels.importFailed);
+        return;
       }
       await refreshCases();
+      pushToast({
+        kind: "success",
+        title: labels.imported,
+        detail: `${res.count ?? 0}`,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error.action"));
     } finally {
@@ -291,17 +247,25 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
     status: BehaviorCaseRecord["status"],
     correction?: string,
   ) {
-    if (status !== "approved") {
-      setError(labels.revokeUnsupported);
-      return;
-    }
     setBusy(true);
     setError(undefined);
     try {
-      await desktopIpc.behaviorApprove({
-        caseId: id,
-        ...(correction !== undefined ? { correctedOutput: correction } : {}),
-      });
+      if (status === "approved") {
+        await desktopIpc.behaviorApprove({
+          caseId: id,
+          ...(correction !== undefined ? { correctedOutput: correction } : {}),
+        });
+      } else {
+        const res = await desktopIpc.behaviorReview({
+          caseId: id,
+          status,
+          ...(correction !== undefined ? { correctedOutput: correction } : {}),
+        });
+        if (!res?.ok) {
+          setError("error" in res && typeof res.error === "string" ? res.error : t("common.error.action"));
+          return;
+        }
+      }
       await refreshCases();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error.action"));
@@ -324,14 +288,31 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
       for (const c of devCases) {
         candidateOutputs[c.case_id] = c.corrected_output?.trim() ? c.corrected_output : c.bad_output;
       }
-      const needsFallbackRubric = devCases.some((c) => !c.expected_rule);
-      const res = await desktopIpc.behaviorReplay({
-        candidateOutputs, baselineConfig, candidateConfig,
-        ...(needsFallbackRubric ? { rubric: { kind: "min_length", threshold: 1 } } : {}),
+      // Never substitute a group-wide fallback rubric (such as min_length >= 1).
+      // Missing per-case rubrics stay explicitly "not_scored" in replay.py.
+      const res: BehaviorReplayResult = await desktopIpc.behaviorReplay({
+        candidateOutputs,
+        baselineConfig,
+        candidateConfig,
       });
+      const replayMode = res?.replay_mode === "model_rerun" ? "model_rerun" : "saved_answer_diff";
+      const sameModelVerified = Boolean(res?.model_verification?.same_model_verified);
+      const verifiedAiFixedCount =
+        replayMode === "model_rerun" && sameModelVerified && typeof res?.verified_ai_fixed_count === "number"
+          ? res.verified_ai_fixed_count
+          : 0;
+      const holdoutTotal =
+        res?.holdout_summary && typeof res.holdout_summary.total === "number"
+          ? res.holdout_summary.total
+          : undefined;
       setReplay({
         diffs: Array.isArray(res?.cases) ? res.cases.map(toPanelDiff) : [],
         recommendation: res?.recommendation,
+        replayMode,
+        verifiedAiFixedCount,
+        modelVerification: res?.model_verification,
+        warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+        ...(holdoutTotal !== undefined ? { holdoutSummaryCount: holdoutTotal } : {}),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error.action"));
@@ -356,12 +337,46 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
     }
   }
 
+  async function handleSendToStudio(payload: { format: "sft" | "preference"; objective: "sft" | "dpo" | "orpo" }) {
+    setBusy(true);
+    setError(undefined);
+    setExportStatus(null);
+    try {
+      const res = await desktopIpc.behaviorHandoff({
+        format: payload.format,
+        objective: payload.objective,
+      });
+      if (!res?.ok) {
+        setError(res?.error || labels.handoffFailed);
+        return;
+      }
+      const targetId = res.manifest_artifact_id || res.dataset_id || "";
+      const objective = res.objective ?? payload.objective;
+      const msg = `${labels.handoffReady} (${res.accepted_count ?? res.dataset_count ?? 0} · ${objective.toUpperCase()} · ${labels.holdout}: ${res.holdout_count ?? 0}): ${targetId}`;
+      setExportStatus(msg);
+      pushToast({ kind: "success", title: labels.handoffReady, detail: targetId });
+      studioNav?.({
+        ...(res.manifest_artifact_id ? { manifestArtifactId: res.manifest_artifact_id } : {}),
+        objective,
+        ...(res.preference_source ? { preferenceSource: res.preference_source } : {}),
+        ...(res.pair_trait_filter ? { pairTraitFilter: res.pair_trait_filter } : {}),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("common.error.action"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="studio-stack" data-testid="behavior-lab-workspace">
       {pendingFlag && (
-        <section className="d5-panel studio-stack" aria-label={labels.flaggedTitle}>
+        <section
+          className="d5-panel studio-stack"
+          aria-label={pendingFlag.origin === "forge_impact" ? labels.flaggedTitleImpact : labels.flaggedTitle}
+        >
           <div className="d5-toolbar">
-            <h3>{labels.flaggedTitle}</h3>
+            <h3>{pendingFlag.origin === "forge_impact" ? labels.flaggedTitleImpact : labels.flaggedTitle}</h3>
             <button
               type="button"
               className="secondary-action"
@@ -434,6 +449,7 @@ export function BehaviorLabWorkspace({ workspace, clearNonce = 0 }: BehaviorLabW
         onConfigChange={() => setReplay({})}
         onReplay={handleReplay}
         onBuildDataset={(format) => void handleBuildDataset(format)}
+        onSendToStudio={(payload) => void handleSendToStudio(payload)}
       />
     </div>
   );

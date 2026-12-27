@@ -1176,30 +1176,45 @@ class StudioService:
         self._save_config(updated)
         return self.colab_status()
 
-    def colab_disconnect(self, *, suppress_errors: bool = True) -> dict[str, Any]:
-        """Release any warm interactive Colab runtime and clear cached session state."""
+    def colab_disconnect(
+        self,
+        *,
+        suppress_errors: bool = True,
+        cleanup_orphans: bool = True,
+    ) -> dict[str, Any]:
+        """Release any warm interactive Colab runtime (plus orphan live runtimes) and clear cached session state."""
         cfg = self.get_config()
         raw = self._load_active_runtime()
         full_name = str(raw.get("runtime_name") or "").strip() if raw else ""
         short_name = full_name.rsplit("/", 1)[-1]
         had_active = bool(full_name)
         released = False
-        if full_name:
-            token: str | None = None
+        orphan_results: dict[str, bool] = {}
+        token: str | None = None
+        if full_name or cleanup_orphans:
             try:
                 token = self.token_store.ensure_fresh_access_token(client_id=cfg.client_id)
             except StudioError:
                 if not suppress_errors:
                     raise
-            if token:
-                client = self._colab_client_factory(token)
+        if token:
+            client = self._colab_client_factory(token)
+            if full_name:
                 released = self._release_colab_runtime(
                     client=client,
                     token=token,
                     runtime_name=full_name,
                     suppress_errors=suppress_errors,
                 )
-        if had_active and not released:
+            if cleanup_orphans:
+                try:
+                    orphan_results = self._colab_backend.release_all_runtimes(client, token=token)
+                except Exception:
+                    if not suppress_errors:
+                        raise
+        orphan_failed = any(not ok for ok in orphan_results.values())
+        orphan_deleted = [name.rsplit("/", 1)[-1] for name, ok in orphan_results.items() if ok]
+        if (had_active and not released) or orphan_failed:
             pending = dict(raw or {})
             pending["cleanup_pending"] = True
             self._save_active_runtime(pending)
@@ -1207,14 +1222,75 @@ class StudioService:
                 "disconnected": False,
                 "cleanup_pending": True,
                 "runtime_name": short_name,
+                "deleted_orphans": orphan_deleted,
                 "colab_status": self.colab_status(),
             }
         self._save_active_runtime(None)
         return {
-            "disconnected": had_active and released,
+            "disconnected": bool((had_active and released) or orphan_deleted),
             "cleanup_pending": False,
             "runtime_name": short_name,
+            "deleted_orphans": orphan_deleted,
             "colab_status": self.colab_status(),
+        }
+
+    def colab_download_file(
+        self,
+        *,
+        remote_path: str,
+        destination: str,
+        expected_sha256: str = "",
+        expected_size_bytes: int | None = None,
+        timeout_s: int = 300,
+    ) -> dict[str, Any]:
+        """Download a file directly from the active warm Colab runtime to local disk."""
+        clean_remote = str(remote_path or "").strip()
+        clean_dest = str(destination or "").strip()
+        if not clean_remote or "\x00" in clean_remote:
+            raise StudioError("DF618", "remote_path must be a non-empty path without NUL bytes")
+        if not clean_dest or "\x00" in clean_dest:
+            raise StudioError("DF618", "destination must be a non-empty path without NUL bytes")
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, int)
+            or timeout_s < 5
+            or timeout_s > 600
+        ):
+            raise StudioError("DF618", "timeout_s must be an integer between 5 and 600")
+        cfg = self.get_config()
+        cached = self._load_active_runtime()
+        if (
+            not cached
+            or not str(cached.get("runtime_name") or "").strip()
+            or not isinstance(cached.get("connection_info"), Mapping)
+        ):
+            raise StudioError(
+                "DF618",
+                "No active Colab runtime is available for download.",
+            )
+        token = self.token_store.ensure_fresh_access_token(client_id=cfg.client_id)
+        if not token:
+            raise StudioError(
+                "DF618",
+                "Google Colab OAuth is not connected. Sign in with `dforge studio colab-login`.",
+            )
+        client = self._colab_client_factory(token)
+        dest_path = Path(clean_dest).expanduser().resolve()
+        dl_res = client.download_file_to_path(
+            dict(cached["connection_info"]),
+            clean_remote,
+            dest_path,
+            expected_sha256=expected_sha256.strip() or None,
+            expected_size_bytes=expected_size_bytes,
+            timeout_s=float(timeout_s),
+        )
+        self._save_active_runtime({**cached, "last_used_at": utc_now_iso()})
+        return {
+            "ok": True,
+            "remote_path": clean_remote,
+            "destination": str(dest_path),
+            **dl_res,
+            "active_runtime": self._redacted_active_runtime(cfg),
         }
 
     def colab_exec_cell(
@@ -1225,6 +1301,7 @@ class StudioService:
         runtime_spec: str = "",
         timeout_s: int = 120,
         reset_runtime: bool = False,
+        allow_create: bool = True,
     ) -> dict[str, Any]:
         """Execute an interactive Python scratchpad cell on warm Colab runtime or local Python."""
         if not isinstance(code, str) or "\x00" in code or not code.strip() or len(code) > 65536:
@@ -1267,6 +1344,7 @@ class StudioService:
                 code=code,
                 spec_id=resolved_spec,
                 timeout_s=timeout_s,
+                allow_create=allow_create,
             )
             elapsed_ms = max(1, int((time.monotonic() - started_ms) * 1000))
             return {
@@ -1316,6 +1394,27 @@ class StudioService:
             "active_runtime": self._redacted_active_runtime(cfg),
         }
 
+    def _colab_hf_env_preamble(self) -> tuple[str, str]:
+        """Return (silent env preamble, secret for output redaction) when HF_TOKEN is stored."""
+        token = self._read_hf_token()
+        if not token:
+            return "", ""
+        # Inject into kernel env without logging, echoing, or writing to disk.
+        preamble = (
+            "import os as _df_os\n"
+            f"_df_hf = {token!r}\n"
+            "_df_os.environ.setdefault('HF_TOKEN', _df_hf)\n"
+            "_df_os.environ.setdefault('HUGGING_FACE_HUB_TOKEN', _df_hf)\n"
+            "del _df_hf, _df_os\n"
+        )
+        return preamble, token
+
+    @staticmethod
+    def _scrub_hf_secret(text: str, secret: str) -> str:
+        if not secret or not text:
+            return text
+        return text.replace(secret, "[REDACTED_HF_TOKEN]")
+
     def _exec_scratchpad_colab(
         self,
         *,
@@ -1323,6 +1422,7 @@ class StudioService:
         code: str,
         spec_id: str,
         timeout_s: int = 120,
+        allow_create: bool = True,
     ) -> dict[str, Any]:
         token = self.token_store.ensure_fresh_access_token(client_id=cfg.client_id)
         if not token:
@@ -1330,6 +1430,8 @@ class StudioService:
                 "DF618",
                 "Google Colab OAuth is not connected. Sign in with `dforge studio colab-login` or pass `--mode local`.",
             )
+        hf_preamble, hf_secret = self._colab_hf_env_preamble()
+        effective_code = f"{hf_preamble}{code}" if hf_preamble else code
         client = self._colab_client_factory(token)
         cached = self._load_active_runtime()
         reused = False
@@ -1345,7 +1447,7 @@ class StudioService:
             try:
                 res = client.execute_code_on_jupyter(
                     dict(cached["connection_info"]),
-                    code,
+                    effective_code,
                     job_tag="scratchpad_cell",
                     timeout_s=float(timeout_s),
                 )
@@ -1359,8 +1461,18 @@ class StudioService:
             except ColabExecutionNotStartedError:
                 self.colab_disconnect(suppress_errors=True)
                 cached = None
+                if not allow_create:
+                    raise StudioError(
+                        "DF618",
+                        "Active Colab runtime expired or was recycled; refusing to provision a blank VM (allow_create=False).",
+                    )
 
         if res is None:
+            if not allow_create:
+                raise StudioError(
+                    "DF618",
+                    "No active Colab runtime is running; refusing to provision a blank VM (allow_create=False).",
+                )
             fallback_keys: list[dict[str, str]] | None = None
             primary_key = to_colab_runtime_key(spec_id)
             if cfg.allow_gpu_fallback and primary_key["variant"] == "VARIANT_GPU":
@@ -1388,7 +1500,7 @@ class StudioService:
             )
             res = client.execute_code_on_jupyter(
                 dict(conn_info),
-                code,
+                effective_code,
                 job_tag="scratchpad_cell",
                 timeout_s=float(timeout_s),
             )
@@ -1402,16 +1514,16 @@ class StudioService:
                 }
             )
 
-        stdout = str(res.get("stdout") or "").replace("\x00", "")[:65536]
-        ws_stderr = str(res.get("stderr") or "").replace("\x00", "").strip()
-        ws_err = str(res.get("error") or "").replace("\x00", "").strip()
+        stdout = self._scrub_hf_secret(str(res.get("stdout") or "").replace("\x00", ""), hf_secret)[:65536]
+        ws_stderr = self._scrub_hf_secret(str(res.get("stderr") or "").replace("\x00", "").strip(), hf_secret)
+        ws_err = self._scrub_hf_secret(str(res.get("error") or "").replace("\x00", "").strip(), hf_secret)
         raw_result = res.get("result")
         result_err = ""
         if isinstance(raw_result, Mapping):
             err_name = str(raw_result.get("ename") or "").strip()
             err_val = str(raw_result.get("evalue") or "").strip()
             if err_name or err_val:
-                result_err = f"{err_name}: {err_val}".strip(": ")
+                result_err = self._scrub_hf_secret(f"{err_name}: {err_val}".strip(": "), hf_secret)
         kernel_err = ws_err or result_err
         stderr_parts: list[str] = []
         if ws_stderr:
@@ -2459,7 +2571,10 @@ class StudioService:
         }
 
     def recipes_list(self) -> dict[str, Any]:
-        """Return registered Studio training recipes and execution baselines."""
+        """Return registered Studio training recipes and honest execution support metadata."""
+        from .capability_registry import build_default_capability_registry
+
+        cap_registry = build_default_capability_registry()
         items: list[dict[str, Any]] = []
         for recipe_id in self._recipe_registry.recipes():
             recipe = next(
@@ -2467,9 +2582,28 @@ class StudioService:
                 None,
             )
             version = str(getattr(recipe, "recipe_version", "1.0.0")) if recipe else "1.0.0"
+            cap_entry = cap_registry.get(recipe_id)
+            recipe_plan_only = bool(getattr(recipe, "plan_only", False))
+            if cap_entry is not None:
+                exec_support = cap_entry.execution_support
+                release_tier = cap_entry.release_tier
+                verification_status = cap_entry.verification_status
+            elif recipe_plan_only:
+                exec_support = "plan_only"
+                release_tier = "planned"
+                verification_status = "planned"
+            else:
+                exec_support = str(getattr(recipe, "execution_support", "executable"))
+                release_tier = "preview" if exec_support == "plan_only" else "ga"
+                verification_status = "planned" if exec_support == "plan_only" else "unknown"
+
             entry: dict[str, Any] = {
                 "recipe_id": recipe_id,
                 "recipe_version": version,
+                "execution_support": exec_support,
+                "plan_only": exec_support == "plan_only",
+                "release_tier": release_tier,
+                "verification_status": verification_status,
             }
             if recipe_id == "vlm.trl_sft.v1":
                 entry.update(
@@ -2486,6 +2620,48 @@ class StudioService:
                 entry["task"] = "text_seq2seq"
             elif recipe_id == "text.mlx.v1":
                 entry["task"] = "text_sft|mlx"
+            elif recipe_id == "audio.whisper_lora.v1":
+                entry["task"] = "audio_whisper_lora"
+            elif recipe_id == "llm.advanced.v1":
+                task_map = getattr(recipe, "_TASK_TO_RECIPE", {})
+                sub_recipes = []
+                for task_name, sub_id in task_map.items():
+                    sub_cap = cap_registry.get(sub_id)
+                    sub_entry: dict[str, Any] = {
+                        "recipe_id": sub_id,
+                        "task": task_name,
+                        "execution_support": sub_cap.execution_support if sub_cap else "plan_only",
+                        "plan_only": (sub_cap.execution_support if sub_cap else "plan_only") == "plan_only",
+                        "release_tier": sub_cap.release_tier if sub_cap else "planned",
+                        "verification_status": sub_cap.verification_status if sub_cap else "planned",
+                    }
+                    if sub_id == "llm.sft_dora_rslora.v1":
+                        rslora_cap = cap_registry.get("llm.sft_rslora.v1")
+                        sub_entry["variants"] = [
+                            {
+                                "variant": "dora",
+                                "capability_id": sub_id,
+                                "execution_support": "plan_only",
+                                "plan_only": True,
+                                "release_tier": "planned",
+                                "verification_status": "planned",
+                            },
+                            {
+                                "variant": "rslora",
+                                "capability_id": "llm.sft_rslora.v1",
+                                "execution_support": rslora_cap.execution_support if rslora_cap else "plan_only",
+                                "plan_only": (rslora_cap.execution_support if rslora_cap else "plan_only") == "plan_only",
+                                "release_tier": rslora_cap.release_tier if rslora_cap else "planned",
+                                "verification_status": rslora_cap.verification_status if rslora_cap else "planned",
+                            },
+                        ]
+                    sub_recipes.append(sub_entry)
+                entry["task"] = "|".join(task_map.keys())
+                entry["sub_recipes"] = sub_recipes
+            else:
+                tasks = sorted(getattr(recipe, "_tasks", ()))
+                if tasks:
+                    entry["task"] = "|".join(tasks)
             items.append(entry)
         return {"recipes": items, "count": len(items)}
 

@@ -850,129 +850,380 @@ class DesktopAdapter:
             self._plugin_host = PluginHost(self._plugin_registry)
         return self._plugin_registry, self._plugin_host
 
+    @staticmethod
+    def _parse_optional_prompts(raw: object) -> list[str] | None:
+        raw_prompts = str(raw or "").strip()
+        if not raw_prompts:
+            return None
+        try:
+            loaded_prompts = json.loads(raw_prompts)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raise ProtocolFault("DF618") from None
+        if not isinstance(loaded_prompts, list) or not all(
+            isinstance(p, str) for p in loaded_prompts
+        ):
+            raise ProtocolFault("DF618")
+        return loaded_prompts
+
+    @staticmethod
+    def _parse_ascii_limit(raw: object, *, strip: bool = False) -> int:
+        raw_limit = str(raw).strip() if strip else str(raw)
+        if len(raw_limit) > 3 or not (raw_limit.isascii() and raw_limit.isdigit()):
+            raise ProtocolFault("DF618")
+        try:
+            return int(raw_limit)
+        except ValueError:
+            raise ProtocolFault("DF618") from None
+
+    def _studio_preflight_request(self, method: str, payload: dict[str, object]) -> dict[str, Any] | None:
+        if method == "studio.estimate_vram":
+            from dataforge_workbench.studio.preflight import estimate_training_vram
+            from dataforge_workbench.studio.training_config import (
+                TARGET_FAMILIES,
+                GradientCheckpointing,
+                QuantizationMode,
+            )
+
+            for key, choices in (
+                ("target_family", TARGET_FAMILIES),
+                ("quantization_mode", get_args(QuantizationMode)),
+                ("gradient_checkpointing", get_args(GradientCheckpointing)),
+            ):
+                if key in payload and (
+                    not isinstance(value := payload[key], str) or value not in choices
+                ):
+                    raise ProtocolFault("DF618")
+            settings = {
+                key: _training_int(payload[key])
+                for key in ("batch_size", "max_seq_length", "lora_r", "max_pixels")
+                if key in payload
+            }
+            vram = {
+                key: _training_float(payload[key])
+                for key in ("available_vram_gb", "known_model_params_b")
+                if key in payload
+            }
+            return estimate_training_vram(
+                base_model=str(payload["base_model"]),
+                objective=str(payload.get("objective", "sft")),
+                target_family=str(payload.get("target_family", "text_causal")),
+                quantization_mode=str(payload["quantization_mode"]) if "quantization_mode" in payload else None,
+                gradient_checkpointing=(
+                    str(payload["gradient_checkpointing"]) if "gradient_checkpointing" in payload else None
+                ),
+                pro_config=_optional_pro_training_config(payload),
+                **settings,
+                **vram,
+            )
+        if method == "studio.export_training_preset":
+            from dataforge_workbench.studio.recipe_io import (
+                dumps_training_preset,
+                export_training_preset,
+            )
+
+            config = _pro_training_config(payload.get("pro_config"))
+            metadata: dict[str, Any] = {
+                key: payload[key] for key in ("name", "target_family", "notes") if key in payload
+            }
+            if "hyperparameters" in payload:
+                hyperparameters = _training_object(payload["hyperparameters"])
+                _validate_preset_hyperparameters(hyperparameters)
+                metadata["hyperparameters"] = hyperparameters
+            return {
+                "preset": export_training_preset(config, **metadata),
+                "preset_json": dumps_training_preset(config, **metadata),
+            }
+        if method == "studio.import_training_preset":
+            from dataforge_workbench.studio.recipe_io import (
+                parse_training_preset_json,
+            )
+
+            raw_preset = payload["preset_json"]
+            if isinstance(raw_preset, dict):
+                try:
+                    raw_preset = json.dumps(
+                        raw_preset, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                    )
+                except (TypeError, ValueError, RecursionError):
+                    raise ProtocolFault("DF618") from None
+            if not isinstance(raw_preset, str):
+                raise ProtocolFault("DF618")
+            preset = parse_training_preset_json(raw_preset)
+            _validate_preset_hyperparameters(preset["hyperparameters"])
+            return {**preset, "pro_config": preset["pro_config"].to_canonical_dict()}
+
+        if method == "studio.whisper.finetune.launch":
+            from dataforge_workbench.security.supply_chain import (
+                validate_hf_revision,
+            )
+            from dataforge_workbench.studio.bundles import (
+                DEFAULT_WHISPER_MAX_DURATION_MS,
+            )
+            from dataforge_workbench.studio.models import require_text
+
+            output_name = str(payload.get("output_name") or "").strip()
+            if len(output_name) > 128 or output_name in {".", ".."} or "/" in output_name or "\\" in output_name:
+                raise ProtocolFault("DF618")
+            task = str(payload.get("task", "transcribe")).strip()
+            if task not in {"transcribe", "translate"}:
+                raise ProtocolFault("DF618")
+            revision = str(payload.get("model_revision") or "").strip()
+            model_revision = validate_hf_revision(revision, required=False) or ""
+            kwargs: dict[str, Any] = {
+                "bundle_id": require_text(payload["bundle_id"], "bundle_id", max_chars=256),
+                "base_model": require_text(payload["base_model"], "base_model"),
+                "output_name": output_name or None,
+                "epochs": _training_int(payload.get("epochs", "1")),
+                "lora_r": _training_int(payload.get("lora_r", "16")),
+                "lora_alpha": _training_int(payload["lora_alpha"]) if "lora_alpha" in payload else None,
+                "learning_rate": _training_float(payload.get("learning_rate", "0.0002")),
+                "batch_size": _training_int(payload.get("batch_size", "1")),
+                "language": str(payload.get("language") or "").strip() or None,
+                "task": task,
+                "max_duration_ms": _training_int(payload.get("max_duration_ms", str(DEFAULT_WHISPER_MAX_DURATION_MS))),
+                "load_in_4bit": _training_bool(payload.get("load_in_4bit", "false")),
+                "model_revision": model_revision,
+                "execution_mode": str(payload.get("execution_mode") or "").strip() or None,
+                "runtime_spec": str(payload.get("runtime_spec") or "").strip() or None,
+                "async_mode": _training_bool(payload.get("async_mode", "true")),
+            }
+            config = _optional_pro_training_config(payload)
+            from dataforge_workbench.studio import StudioService
+
+            workspace = self._path(payload["workspace"])
+            self._require_workspace(workspace)
+            service = StudioService(workspace)
+            launch = getattr(service, "whisper_finetune_launch", None)
+            if not callable(launch):
+                raise ProtocolFault("DF619")
+            return launch(**kwargs, **_pro_config_options(launch, config))
+        return None
+
+    def _studio_weights_request(self, service: Any, method: str, payload: dict[str, object]) -> dict[str, Any] | None:
+        if method == "studio.weights.inspect":
+            return service.weights_inspect(
+                run_id=(str(payload.get("run_id") or "") or None),
+                artifact_path=(str(payload.get("path") or "") or None),
+            )
+        if method == "studio.weights.edit":
+            raw_layer_scales = str(payload.get("layer_scales") or "").strip()
+            raw_zero_mods = str(payload.get("zero_modules") or "").strip()
+            try:
+                layer_scales = json.loads(raw_layer_scales) if raw_layer_scales else {}
+                zero_modules = json.loads(raw_zero_mods) if raw_zero_mods else []
+                global_scale = float(str(payload["global_scale"]))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                raise ProtocolFault("DF618") from None
+            if not isinstance(layer_scales, dict) or not isinstance(zero_modules, list):
+                raise ProtocolFault("DF618")
+            try:
+                parsed_layer_scales = {str(k): float(v) for k, v in layer_scales.items()}
+            except (TypeError, ValueError):
+                raise ProtocolFault("DF618") from None
+            return service.weights_edit(
+                run_id=(str(payload.get("run_id") or "") or None),
+                artifact_path=(str(payload.get("path") or "") or None),
+                output_name=str(payload["output_name"]),
+                global_scale=global_scale,
+                layer_scales=parsed_layer_scales,
+                zero_modules=[str(m) for m in zero_modules],
+            )
+        if method == "studio.weights.stream_bake":
+            raw_alpha = str(payload.get("alpha") or "").strip()
+            raw_scale = str(payload.get("layer_scale") or "").strip()
+            raw_layers = str(payload.get("layer_indices") or "").strip()
+            raw_subs = str(payload.get("target_submodules") or "").strip()
+            try:
+                alpha_val = float(raw_alpha) if raw_alpha else 1.0
+                scale_val = float(raw_scale) if raw_scale else 1.0
+            except (TypeError, ValueError):
+                raise ProtocolFault("DF618") from None
+            if not math.isfinite(alpha_val) or not math.isfinite(scale_val):
+                raise ProtocolFault("DF618")
+            parsed_layers: list[int] | None = None
+            if raw_layers:
+                try:
+                    loaded_layers = json.loads(raw_layers)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    raise ProtocolFault("DF618") from None
+                if not isinstance(loaded_layers, list) or not all(
+                    isinstance(x, int) and not isinstance(x, bool) and x >= 0
+                    for x in loaded_layers
+                ):
+                    raise ProtocolFault("DF618")
+                parsed_layers = loaded_layers
+            parsed_subs: tuple[str, ...] = ("o_proj", "down_proj")
+            if raw_subs:
+                try:
+                    loaded_subs = json.loads(raw_subs)
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    raise ProtocolFault("DF618") from None
+                if not isinstance(loaded_subs, list) or not loaded_subs or not all(
+                    isinstance(s, str) and bool(s.strip()) for s in loaded_subs
+                ):
+                    raise ProtocolFault("DF618")
+                parsed_subs = tuple(s.strip() for s in loaded_subs)
+            preserve_norm, heads, directions = parse_stream_bake_options(payload)
+            return service.weights_stream_bake(
+                source_path=str(payload["source_path"]),
+                mode=str(payload["mode"]),
+                output_name=str(payload.get("output_name") or ""),
+                vector_id=(str(payload.get("vector_id") or "") or None),
+                alpha=alpha_val,
+                layer_indices=parsed_layers,
+                target_submodules=parsed_subs,
+                layer_scale=scale_val,
+                preserve_norm=preserve_norm,
+                head_surgery=heads,
+                subspace_directions=directions,
+            )
+        if method == "studio.vector.inspect":
+            return service.vector_inspect(vector_id=str(payload["vector_id"]))
+        if method == "studio.vector.edit":
+            raw_zero_idx = str(payload.get("zero_neuron_indices") or "").strip()
+            raw_clamp = str(payload.get("clamp_abs") or "").strip()
+            raw_top_k = str(payload.get("keep_top_k") or "").strip()
+            try:
+                zero_indices = json.loads(raw_zero_idx) if raw_zero_idx else []
+                scale = float(str(payload["scale"]))
+                clamp_abs = float(raw_clamp) if raw_clamp else None
+                keep_top_k = int(raw_top_k) if raw_top_k else None
+            except (json.JSONDecodeError, TypeError, ValueError):
+                raise ProtocolFault("DF618") from None
+            if not isinstance(zero_indices, list) or any(
+                isinstance(i, bool) or not isinstance(i, int) for i in zero_indices
+            ):
+                raise ProtocolFault("DF618")
+            return service.vector_edit(
+                vector_id=str(payload["vector_id"]),
+                new_trait_name=(str(payload.get("new_trait_name") or "") or None),
+                scale=scale,
+                clamp_abs=clamp_abs,
+                zero_neuron_indices=zero_indices,
+                keep_top_k=keep_top_k,
+                normalize=str(payload["normalize"]).lower() == "true",
+            )
+        return None
+
+    def _studio_remote_request(self, service: Any, method: str, payload: dict[str, object]) -> dict[str, Any] | None:
+        if method == "studio.hf.status":
+            verify = str(payload.get("verify") or "false").strip().lower() == "true"
+            return service.hf_status(verify=verify)
+        if method == "studio.hf.auth":
+            return service.hf_auth(
+                action=str(payload["action"]),
+                token=str(payload.get("token") or ""),
+            )
+        if method == "studio.hf.search":
+            raw_limit = str(payload.get("limit") or "10").strip()
+            limit = int(raw_limit) if raw_limit.isdecimal() else 10
+            raw_st = str(payload.get("safetensors_only") or "true").strip().lower()
+            return service.hf_search(
+                query=str(payload["query"]),
+                kind=str(payload.get("kind") or "model").strip() or "model",
+                limit=limit,
+                safetensors_only=(raw_st != "false"),
+            )
+        if method == "studio.hf.pull":
+            raw_files = str(payload.get("files") or "").strip()
+            parsed_files: list[str] | None = None
+            if raw_files:
+                if raw_files.startswith("["):
+                    try:
+                        loaded = json.loads(raw_files)
+                    except (json.JSONDecodeError, TypeError, ValueError):
+                        raise ProtocolFault("DF618") from None
+                    if not isinstance(loaded, list) or not all(
+                        isinstance(x, str) and x.strip() for x in loaded
+                    ):
+                        raise ProtocolFault("DF618")
+                    parsed_files = [x.strip() for x in loaded]
+                else:
+                    parsed_files = [s.strip() for s in raw_files.split(",") if s.strip()]
+            return service.hf_pull(
+                repo_id=str(payload["repo_id"]),
+                revision=str(payload["revision"]),
+                kind=str(payload.get("kind") or "model").strip() or "model",
+                files=parsed_files,
+            )
+        if method == "studio.hf.push":
+            raw_private = str(payload.get("private") or "true").strip().lower()
+            return service.hf_push(
+                repo_id=str(payload["repo_id"]),
+                artifact_kind=str(payload["artifact_kind"]),
+                run_id=str(payload.get("run_id") or ""),
+                vector_id=str(payload.get("vector_id") or ""),
+                source_path=str(payload.get("source_path") or ""),
+                private=(raw_private != "false"),
+                license_id=str(payload.get("license") or "apache-2.0").strip() or "apache-2.0",
+                commit_message=str(payload.get("commit_message") or ""),
+                branch=str(payload.get("branch") or "main").strip() or "main",
+            )
+        if method == "studio.ssh.configure":
+            raw_port = str(payload.get("port") or "").strip()
+            raw_timeout = str(payload.get("connect_timeout_s") or "").strip()
+            raw_policy = str(payload.get("host_key_policy") or "").strip().lower()
+            return service.ssh_configure(
+                host_id=str(payload["host_id"]) if "host_id" in payload else None,
+                hostname=str(payload["hostname"]) if "hostname" in payload else None,
+                port=int(raw_port) if raw_port else None,
+                username=str(payload["username"]) if "username" in payload else None,
+                remote_work_dir=(
+                    str(payload["remote_work_dir"]) if "remote_work_dir" in payload else None
+                ),
+                remote_python=(
+                    str(payload["remote_python"]) if "remote_python" in payload else None
+                ),
+                host_key_policy=(raw_policy or None) if "host_key_policy" in payload else None,  # type: ignore[arg-type]
+                known_hosts_path=(
+                    str(payload["known_hosts_path"]) if "known_hosts_path" in payload else None
+                ),
+                connect_timeout_s=int(raw_timeout) if raw_timeout else None,
+                set_as_default_mode=(
+                    str(payload.get("set_as_default_mode") or "").strip().lower() == "true"
+                ),
+            )
+        if method == "studio.ssh.probe":
+            return service.ssh_probe(host_id=str(payload.get("host_id") or ""))
+        if method == "studio.kaggle.configure":
+            raw_wc = str(payload.get("max_wall_clock_seconds") or "").strip()
+            raw_poll = str(payload.get("poll_interval_seconds") or "").strip()
+            raw_net = str(payload.get("enable_internet") or "").strip().lower()
+            return service.kaggle_configure(
+                username=str(payload["username"]) if "username" in payload else None,
+                default_spec=(str(payload["default_spec"]).strip() or None) if "default_spec" in payload else None,  # type: ignore[arg-type]
+                dataset_slug=str(payload["dataset_slug"]) if "dataset_slug" in payload else None,
+                kernel_slug=str(payload["kernel_slug"]) if "kernel_slug" in payload else None,
+                enable_internet=(raw_net != "false") if "enable_internet" in payload and raw_net else None,
+                max_wall_clock_seconds=int(raw_wc) if raw_wc else None,
+                poll_interval_seconds=int(raw_poll) if raw_poll else None,
+                set_as_default_mode=(
+                    str(payload.get("set_as_default_mode") or "").strip().lower() == "true"
+                ),
+            )
+        if method == "studio.kaggle.probe":
+            return service.kaggle_probe()
+        if method == "studio.kaggle.poll_run":
+            return service.kaggle_poll_remote_run(run_id=str(payload["run_id"]))
+        if method == "studio.kaggle.reattach_run":
+            return service.kaggle_reattach_remote_run(run_id=str(payload["run_id"]))
+        if method == "secrets.status":
+            return service.secrets_status(slot=str(payload.get("slot") or ""))
+        if method == "secrets.set":
+            return service.secrets_set(
+                slot=str(payload["slot"]),
+                value=str(payload["value"]),
+            )
+        if method == "secrets.delete":
+            return service.secrets_delete(slot=str(payload["slot"]))
+        return None
+
     def _studio_request(self, method: str, payload: dict[str, object]) -> dict[str, Any]:
         from dataforge_workbench.studio import StudioError, StudioService
 
         try:
-            if method == "studio.estimate_vram":
-                from dataforge_workbench.studio.preflight import estimate_training_vram
-                from dataforge_workbench.studio.training_config import (
-                    TARGET_FAMILIES,
-                    GradientCheckpointing,
-                    QuantizationMode,
-                )
-
-                for key, choices in (
-                    ("target_family", TARGET_FAMILIES),
-                    ("quantization_mode", get_args(QuantizationMode)),
-                    ("gradient_checkpointing", get_args(GradientCheckpointing)),
-                ):
-                    if key in payload and (
-                        not isinstance(value := payload[key], str) or value not in choices
-                    ):
-                        raise ProtocolFault("DF618")
-                settings = {
-                    key: _training_int(payload[key])
-                    for key in ("batch_size", "max_seq_length", "lora_r", "max_pixels")
-                    if key in payload
-                }
-                vram = {
-                    key: _training_float(payload[key])
-                    for key in ("available_vram_gb", "known_model_params_b")
-                    if key in payload
-                }
-                return estimate_training_vram(
-                    base_model=str(payload["base_model"]),
-                    objective=str(payload.get("objective", "sft")),
-                    target_family=str(payload.get("target_family", "text_causal")),
-                    quantization_mode=str(payload["quantization_mode"]) if "quantization_mode" in payload else None,
-                    gradient_checkpointing=(
-                        str(payload["gradient_checkpointing"]) if "gradient_checkpointing" in payload else None
-                    ),
-                    pro_config=_optional_pro_training_config(payload),
-                    **settings,
-                    **vram,
-                )
-            if method == "studio.export_training_preset":
-                from dataforge_workbench.studio.recipe_io import (
-                    dumps_training_preset,
-                    export_training_preset,
-                )
-
-                config = _pro_training_config(payload.get("pro_config"))
-                metadata: dict[str, Any] = {
-                    key: payload[key] for key in ("name", "target_family", "notes") if key in payload
-                }
-                if "hyperparameters" in payload:
-                    hyperparameters = _training_object(payload["hyperparameters"])
-                    _validate_preset_hyperparameters(hyperparameters)
-                    metadata["hyperparameters"] = hyperparameters
-                return {
-                    "preset": export_training_preset(config, **metadata),
-                    "preset_json": dumps_training_preset(config, **metadata),
-                }
-            if method == "studio.import_training_preset":
-                from dataforge_workbench.studio.recipe_io import (
-                    parse_training_preset_json,
-                )
-
-                raw_preset = payload["preset_json"]
-                if isinstance(raw_preset, dict):
-                    try:
-                        raw_preset = json.dumps(
-                            raw_preset, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
-                        )
-                    except (TypeError, ValueError, RecursionError):
-                        raise ProtocolFault("DF618") from None
-                if not isinstance(raw_preset, str):
-                    raise ProtocolFault("DF618")
-                preset = parse_training_preset_json(raw_preset)
-                _validate_preset_hyperparameters(preset["hyperparameters"])
-                return {**preset, "pro_config": preset["pro_config"].to_canonical_dict()}
-
-            if method == "studio.whisper.finetune.launch":
-                from dataforge_workbench.security.supply_chain import (
-                    validate_hf_revision,
-                )
-                from dataforge_workbench.studio.bundles import (
-                    DEFAULT_WHISPER_MAX_DURATION_MS,
-                )
-                from dataforge_workbench.studio.models import require_text
-
-                output_name = str(payload.get("output_name") or "").strip()
-                if len(output_name) > 128 or output_name in {".", ".."} or "/" in output_name or "\\" in output_name:
-                    raise ProtocolFault("DF618")
-                task = str(payload.get("task", "transcribe")).strip()
-                if task not in {"transcribe", "translate"}:
-                    raise ProtocolFault("DF618")
-                revision = str(payload.get("model_revision") or "").strip()
-                model_revision = validate_hf_revision(revision, required=False) or ""
-                kwargs: dict[str, Any] = {
-                    "bundle_id": require_text(payload["bundle_id"], "bundle_id", max_chars=256),
-                    "base_model": require_text(payload["base_model"], "base_model"),
-                    "output_name": output_name or None,
-                    "epochs": _training_int(payload.get("epochs", "1")),
-                    "lora_r": _training_int(payload.get("lora_r", "16")),
-                    "lora_alpha": _training_int(payload["lora_alpha"]) if "lora_alpha" in payload else None,
-                    "learning_rate": _training_float(payload.get("learning_rate", "0.0002")),
-                    "batch_size": _training_int(payload.get("batch_size", "1")),
-                    "language": str(payload.get("language") or "").strip() or None,
-                    "task": task,
-                    "max_duration_ms": _training_int(payload.get("max_duration_ms", str(DEFAULT_WHISPER_MAX_DURATION_MS))),
-                    "load_in_4bit": _training_bool(payload.get("load_in_4bit", "false")),
-                    "model_revision": model_revision,
-                    "execution_mode": str(payload.get("execution_mode") or "").strip() or None,
-                    "runtime_spec": str(payload.get("runtime_spec") or "").strip() or None,
-                    "async_mode": _training_bool(payload.get("async_mode", "true")),
-                }
-                config = _optional_pro_training_config(payload)
-                workspace = self._path(payload["workspace"])
-                self._require_workspace(workspace)
-                service = StudioService(workspace)
-                launch = getattr(service, "whisper_finetune_launch", None)
-                if not callable(launch):
-                    raise ProtocolFault("DF619")
-                return launch(**kwargs, **_pro_config_options(launch, config))
+            if (preflight := self._studio_preflight_request(method, payload)) is not None:
+                return preflight
 
             workspace = self._path(payload["workspace"])
             self._require_workspace(workspace)
@@ -1000,12 +1251,24 @@ class DesktopAdapter:
                 )
             if method == "studio.colab.exec_cell":
                 raw_timeout = str(payload.get("timeout_s") or "").strip()
+                raw_allow_create = str(payload.get("allow_create") or "true").strip().lower()
                 return service.colab_exec_cell(
                     code=str(payload["code"]),
                     execution_mode=str(payload.get("execution_mode") or ""),
                     runtime_spec=str(payload.get("runtime_spec") or ""),
                     timeout_s=int(raw_timeout) if raw_timeout else 120,
                     reset_runtime=str(payload.get("reset_runtime") or "").lower() == "true",
+                    allow_create=(raw_allow_create != "false"),
+                )
+            if method == "studio.colab.download_file":
+                raw_timeout = str(payload.get("timeout_s") or "").strip()
+                raw_size = str(payload.get("expected_size_bytes") or "").strip()
+                return service.colab_download_file(
+                    remote_path=str(payload["remote_path"]),
+                    destination=str(payload["destination"]),
+                    expected_sha256=str(payload.get("expected_sha256") or ""),
+                    expected_size_bytes=int(raw_size) if raw_size else None,
+                    timeout_s=int(raw_timeout) if raw_timeout else 300,
                 )
             if method == "studio.colab.disconnect":
                 raw_suppress = str(payload.get("suppress_errors") or "true").strip().lower()
@@ -1096,25 +1359,16 @@ class DesktopAdapter:
                     runtime_spec=str(payload.get("runtime_spec") or "") or None,
                 )
             if method == "studio.eval.results.list":
-                raw_limit = str(payload.get("limit", "20"))
-                if len(raw_limit) > 3 or not (raw_limit.isascii() and raw_limit.isdigit()):
-                    raise ProtocolFault("DF618")
-                try:
-                    limit = int(raw_limit)
-                except ValueError:
-                    raise ProtocolFault("DF618") from None
                 return service.eval_results_list(
-                    limit=limit, run_id=str(payload.get("run_id") or "").strip() or None,
+                    limit=self._parse_ascii_limit(payload.get("limit", "20")),
+                    run_id=str(payload.get("run_id") or "").strip() or None,
                 )
             if method == "studio.recipes.list":
                 return service.recipes_list()
             if method == "studio.bundles.list":
-                raw_limit = str(payload.get("limit") or "50").strip()
-                if len(raw_limit) > 3 or not (raw_limit.isascii() and raw_limit.isdigit()):
-                    raise ProtocolFault("DF618")
                 return service.bundles_list(
                     modality=str(payload.get("modality") or "").strip() or None,
-                    limit=int(raw_limit),
+                    limit=self._parse_ascii_limit(payload.get("limit") or "50", strip=True),
                 )
             if method == "studio.bundles.get":
                 from dataforge_workbench.desktop.protocol import MAX_PAYLOAD_BYTES
@@ -1222,43 +1476,19 @@ class DesktopAdapter:
                     execution_mode=(str(payload["execution_mode"]) or None),  # type: ignore[arg-type]
                 )
             if method == "studio.steering.compare":
-                raw_prompts = str(payload.get("prompts") or "").strip()
-                parsed_prompts: list[str] | None = None
-                if raw_prompts:
-                    try:
-                        loaded_prompts = json.loads(raw_prompts)
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        raise ProtocolFault("DF618") from None
-                    if not isinstance(loaded_prompts, list) or not all(
-                        isinstance(p, str) for p in loaded_prompts
-                    ):
-                        raise ProtocolFault("DF618")
-                    parsed_prompts = loaded_prompts
                 return service.steering_compare(
                     vector_id=str(payload["vector_id"]),
                     prompt=str(payload["prompt"]),
-                    prompts=parsed_prompts,
+                    prompts=self._parse_optional_prompts(payload.get("prompts")),
                     alpha=float(str(payload["alpha"])),
                     bake_mode=str(payload["bake_mode"]),  # type: ignore[arg-type]
                     execution_mode=(str(payload["execution_mode"]) or None),  # type: ignore[arg-type]
                 )
             if method == "studio.adapter.compare":
-                raw_prompts = str(payload.get("prompts") or "").strip()
-                parsed_prompts: list[str] | None = None
-                if raw_prompts:
-                    try:
-                        loaded_prompts = json.loads(raw_prompts)
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        raise ProtocolFault("DF618") from None
-                    if not isinstance(loaded_prompts, list) or not all(
-                        isinstance(p, str) for p in loaded_prompts
-                    ):
-                        raise ProtocolFault("DF618")
-                    parsed_prompts = loaded_prompts
                 return service.adapter_compare(
                     run_id=str(payload["run_id"]),
                     prompt=str(payload["prompt"]),
-                    prompts=parsed_prompts,
+                    prompts=self._parse_optional_prompts(payload.get("prompts")),
                     runtime_spec=str(payload["runtime_spec"]) or None,
                     execution_mode=(str(payload["execution_mode"]) or None),  # type: ignore[arg-type]
                 )
@@ -1277,223 +1507,14 @@ class DesktopAdapter:
                     runtime_spec=(str(payload["runtime_spec"]) or None),
                     execution_mode=(str(payload["execution_mode"]) or None),  # type: ignore[arg-type]
                 )
-            if method == "studio.weights.inspect":
-                return service.weights_inspect(
-                    run_id=(str(payload.get("run_id") or "") or None),
-                    artifact_path=(str(payload.get("path") or "") or None),
-                )
-            if method == "studio.weights.edit":
-                raw_layer_scales = str(payload.get("layer_scales") or "").strip()
-                raw_zero_mods = str(payload.get("zero_modules") or "").strip()
-                try:
-                    layer_scales = json.loads(raw_layer_scales) if raw_layer_scales else {}
-                    zero_modules = json.loads(raw_zero_mods) if raw_zero_mods else []
-                    global_scale = float(str(payload["global_scale"]))
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                if not isinstance(layer_scales, dict) or not isinstance(zero_modules, list):
-                    raise ProtocolFault("DF618")
-                try:
-                    parsed_layer_scales = {str(k): float(v) for k, v in layer_scales.items()}
-                except (TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                return service.weights_edit(
-                    run_id=(str(payload.get("run_id") or "") or None),
-                    artifact_path=(str(payload.get("path") or "") or None),
-                    output_name=str(payload["output_name"]),
-                    global_scale=global_scale,
-                    layer_scales=parsed_layer_scales,
-                    zero_modules=[str(m) for m in zero_modules],
-                )
-            if method == "studio.weights.stream_bake":
-                raw_alpha = str(payload.get("alpha") or "").strip()
-                raw_scale = str(payload.get("layer_scale") or "").strip()
-                raw_layers = str(payload.get("layer_indices") or "").strip()
-                raw_subs = str(payload.get("target_submodules") or "").strip()
-                try:
-                    alpha_val = float(raw_alpha) if raw_alpha else 1.0
-                    scale_val = float(raw_scale) if raw_scale else 1.0
-                except (TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                if not math.isfinite(alpha_val) or not math.isfinite(scale_val):
-                    raise ProtocolFault("DF618")
-                parsed_layers: list[int] | None = None
-                if raw_layers:
-                    try:
-                        loaded_layers = json.loads(raw_layers)
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        raise ProtocolFault("DF618") from None
-                    if not isinstance(loaded_layers, list) or not all(
-                        isinstance(x, int) and not isinstance(x, bool) and x >= 0
-                        for x in loaded_layers
-                    ):
-                        raise ProtocolFault("DF618")
-                    parsed_layers = loaded_layers
-                parsed_subs: tuple[str, ...] = ("o_proj", "down_proj")
-                if raw_subs:
-                    try:
-                        loaded_subs = json.loads(raw_subs)
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        raise ProtocolFault("DF618") from None
-                    if not isinstance(loaded_subs, list) or not loaded_subs or not all(
-                        isinstance(s, str) and bool(s.strip()) for s in loaded_subs
-                    ):
-                        raise ProtocolFault("DF618")
-                    parsed_subs = tuple(s.strip() for s in loaded_subs)
-                preserve_norm, heads, directions = parse_stream_bake_options(payload)
-                return service.weights_stream_bake(
-                    source_path=str(payload["source_path"]),
-                    mode=str(payload["mode"]),
-                    output_name=str(payload.get("output_name") or ""),
-                    vector_id=(str(payload.get("vector_id") or "") or None),
-                    alpha=alpha_val,
-                    layer_indices=parsed_layers,
-                    target_submodules=parsed_subs,
-                    layer_scale=scale_val,
-                    preserve_norm=preserve_norm,
-                    head_surgery=heads,
-                    subspace_directions=directions,
-                )
-            if method == "studio.vector.inspect":
-                return service.vector_inspect(vector_id=str(payload["vector_id"]))
-            if method == "studio.vector.edit":
-                raw_zero_idx = str(payload.get("zero_neuron_indices") or "").strip()
-                raw_clamp = str(payload.get("clamp_abs") or "").strip()
-                raw_top_k = str(payload.get("keep_top_k") or "").strip()
-                try:
-                    zero_indices = json.loads(raw_zero_idx) if raw_zero_idx else []
-                    scale = float(str(payload["scale"]))
-                    clamp_abs = float(raw_clamp) if raw_clamp else None
-                    keep_top_k = int(raw_top_k) if raw_top_k else None
-                except (json.JSONDecodeError, TypeError, ValueError):
-                    raise ProtocolFault("DF618") from None
-                if not isinstance(zero_indices, list) or any(
-                    isinstance(i, bool) or not isinstance(i, int) for i in zero_indices
-                ):
-                    raise ProtocolFault("DF618")
-                return service.vector_edit(
-                    vector_id=str(payload["vector_id"]),
-                    new_trait_name=(str(payload.get("new_trait_name") or "") or None),
-                    scale=scale,
-                    clamp_abs=clamp_abs,
-                    zero_neuron_indices=zero_indices,
-                    keep_top_k=keep_top_k,
-                    normalize=str(payload["normalize"]).lower() == "true",
-                )
             if method == "studio.runs.list":
                 return service.runs_list()
             if method == "studio.runs.cancel":
                 return service.cancel_run(run_id=str(payload["run_id"]))
-            if method == "studio.hf.status":
-                verify = str(payload.get("verify") or "false").strip().lower() == "true"
-                return service.hf_status(verify=verify)
-            if method == "studio.hf.auth":
-                return service.hf_auth(
-                    action=str(payload["action"]),
-                    token=str(payload.get("token") or ""),
-                )
-            if method == "studio.hf.search":
-                raw_limit = str(payload.get("limit") or "10").strip()
-                limit = int(raw_limit) if raw_limit.isdecimal() else 10
-                raw_st = str(payload.get("safetensors_only") or "true").strip().lower()
-                return service.hf_search(
-                    query=str(payload["query"]),
-                    kind=str(payload.get("kind") or "model").strip() or "model",
-                    limit=limit,
-                    safetensors_only=(raw_st != "false"),
-                )
-            if method == "studio.hf.pull":
-                raw_files = str(payload.get("files") or "").strip()
-                parsed_files: list[str] | None = None
-                if raw_files:
-                    if raw_files.startswith("["):
-                        try:
-                            loaded = json.loads(raw_files)
-                        except (json.JSONDecodeError, TypeError, ValueError):
-                            raise ProtocolFault("DF618") from None
-                        if not isinstance(loaded, list) or not all(
-                            isinstance(x, str) and x.strip() for x in loaded
-                        ):
-                            raise ProtocolFault("DF618")
-                        parsed_files = [x.strip() for x in loaded]
-                    else:
-                        parsed_files = [s.strip() for s in raw_files.split(",") if s.strip()]
-                return service.hf_pull(
-                    repo_id=str(payload["repo_id"]),
-                    revision=str(payload["revision"]),
-                    kind=str(payload.get("kind") or "model").strip() or "model",
-                    files=parsed_files,
-                )
-            if method == "studio.hf.push":
-                raw_private = str(payload.get("private") or "true").strip().lower()
-                return service.hf_push(
-                    repo_id=str(payload["repo_id"]),
-                    artifact_kind=str(payload["artifact_kind"]),
-                    run_id=str(payload.get("run_id") or ""),
-                    vector_id=str(payload.get("vector_id") or ""),
-                    source_path=str(payload.get("source_path") or ""),
-                    private=(raw_private != "false"),
-                    license_id=str(payload.get("license") or "apache-2.0").strip() or "apache-2.0",
-                    commit_message=str(payload.get("commit_message") or ""),
-                    branch=str(payload.get("branch") or "main").strip() or "main",
-                )
-            if method == "studio.ssh.configure":
-                raw_port = str(payload.get("port") or "").strip()
-                raw_timeout = str(payload.get("connect_timeout_s") or "").strip()
-                raw_policy = str(payload.get("host_key_policy") or "").strip().lower()
-                return service.ssh_configure(
-                    host_id=str(payload["host_id"]) if "host_id" in payload else None,
-                    hostname=str(payload["hostname"]) if "hostname" in payload else None,
-                    port=int(raw_port) if raw_port else None,
-                    username=str(payload["username"]) if "username" in payload else None,
-                    remote_work_dir=(
-                        str(payload["remote_work_dir"]) if "remote_work_dir" in payload else None
-                    ),
-                    remote_python=(
-                        str(payload["remote_python"]) if "remote_python" in payload else None
-                    ),
-                    host_key_policy=(raw_policy or None) if "host_key_policy" in payload else None,  # type: ignore[arg-type]
-                    known_hosts_path=(
-                        str(payload["known_hosts_path"]) if "known_hosts_path" in payload else None
-                    ),
-                    connect_timeout_s=int(raw_timeout) if raw_timeout else None,
-                    set_as_default_mode=(
-                        str(payload.get("set_as_default_mode") or "").strip().lower() == "true"
-                    ),
-                )
-            if method == "studio.ssh.probe":
-                return service.ssh_probe(host_id=str(payload.get("host_id") or ""))
-            if method == "studio.kaggle.configure":
-                raw_wc = str(payload.get("max_wall_clock_seconds") or "").strip()
-                raw_poll = str(payload.get("poll_interval_seconds") or "").strip()
-                raw_net = str(payload.get("enable_internet") or "").strip().lower()
-                return service.kaggle_configure(
-                    username=str(payload["username"]) if "username" in payload else None,
-                    default_spec=(str(payload["default_spec"]).strip() or None) if "default_spec" in payload else None,  # type: ignore[arg-type]
-                    dataset_slug=str(payload["dataset_slug"]) if "dataset_slug" in payload else None,
-                    kernel_slug=str(payload["kernel_slug"]) if "kernel_slug" in payload else None,
-                    enable_internet=(raw_net != "false") if "enable_internet" in payload and raw_net else None,
-                    max_wall_clock_seconds=int(raw_wc) if raw_wc else None,
-                    poll_interval_seconds=int(raw_poll) if raw_poll else None,
-                    set_as_default_mode=(
-                        str(payload.get("set_as_default_mode") or "").strip().lower() == "true"
-                    ),
-                )
-            if method == "studio.kaggle.probe":
-                return service.kaggle_probe()
-            if method == "studio.kaggle.poll_run":
-                return service.kaggle_poll_remote_run(run_id=str(payload["run_id"]))
-            if method == "studio.kaggle.reattach_run":
-                return service.kaggle_reattach_remote_run(run_id=str(payload["run_id"]))
-            if method == "secrets.status":
-                return service.secrets_status(slot=str(payload.get("slot") or ""))
-            if method == "secrets.set":
-                return service.secrets_set(
-                    slot=str(payload["slot"]),
-                    value=str(payload["value"]),
-                )
-            if method == "secrets.delete":
-                return service.secrets_delete(slot=str(payload["slot"]))
+            if (result := self._studio_weights_request(service, method, payload)) is not None:
+                return result
+            if (result := self._studio_remote_request(service, method, payload)) is not None:
+                return result
         except StudioError as exc:
             raise ProtocolFault(exc.code) from None
         raise ProtocolFault("DF619")

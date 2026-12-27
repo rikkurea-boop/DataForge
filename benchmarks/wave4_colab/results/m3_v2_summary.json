@@ -1,0 +1,144 @@
+{
+  "base": "Qwen/Qwen3-4B-Instruct-2507",
+  "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "train_n": 16872,
+  "calib_n": 64,
+  "test_n": 200,
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "stage1_best_scale": 2.25,
+  "stage2_best_scale": 1.15,
+  "scores": {
+    "M0_Base": {
+      "chrf_pp": 24.059096940047816,
+      "bleu": 7.176151161359684,
+      "rubric_rate": 0.92,
+      "ppl": 518.3524379679806,
+      "relative_delta_ppl": 0.0,
+      "gate": "PASS"
+    },
+    "M1_LLaMAFactory_SFT": {
+      "chrf_pp": 30.786664930257572,
+      "bleu": 13.580162659071505,
+      "rubric_rate": 0.915,
+      "ppl": 194.93890922725072,
+      "relative_delta_ppl": -0.6239259334991448,
+      "gate": "PASS"
+    },
+    "M2_DataForge_SFT": {
+      "chrf_pp": 31.05002419039964,
+      "bleu": 12.779953565648961,
+      "rubric_rate": 0.925,
+      "ppl": 196.50002880798567,
+      "relative_delta_ppl": -0.6209142382385712,
+      "gate": "PASS"
+    },
+    "M3_DataForge_IsoC_Surgery": {
+      "chrf_pp": 30.05983488686014,
+      "bleu": 11.71688454656627,
+      "rubric_rate": 0.92,
+      "ppl": 301.62583176936494,
+      "relative_delta_ppl": -0.4181066593382226,
+      "gate": "PASS"
+    },
+    "M3_ScaleSweep": {
+      "chrf_pp": 27.842789980781056,
+      "bleu": 11.166813231739878,
+      "rubric_rate": 0.91,
+      "ppl": 223.09122531102702,
+      "relative_delta_ppl": -0.5696147852885999,
+      "gate": "PASS"
+    },
+    "M3_v2_EvalLab_Surgery": {
+      "chrf_pp": 30.001694355327047,
+      "bleu": 12.670716827014365,
+      "rubric_rate": 0.915,
+      "ppl": 234.67948379027214,
+      "relative_delta_ppl": -0.5472588405096521,
+      "gate": "PASS"
+    }
+  },
+  "comparisons": {
+    "M3_ScaleSweep vs M0_Base": {
+      "wins": 9,
+      "losses": 11,
+      "mcnemar_exact_p": 0.8238029479980469,
+      "mean_sentence_chrf_delta": 5.073645361658932,
+      "ci95": [
+        2.4549422112899095,
+        7.634167784791289
+      ]
+    },
+    "M3_ScaleSweep vs M1_LLaMAFactory_SFT": {
+      "wins": 7,
+      "losses": 8,
+      "mcnemar_exact_p": 1.0,
+      "mean_sentence_chrf_delta": -3.240372181207831,
+      "ci95": [
+        -5.809561781336438,
+        -0.9362097143111167
+      ]
+    },
+    "M3_ScaleSweep vs M2_DataForge_SFT": {
+      "wins": 4,
+      "losses": 7,
+      "mcnemar_exact_p": 0.548828125,
+      "mean_sentence_chrf_delta": -2.7342147213229784,
+      "ci95": [
+        -5.05824403037627,
+        -0.5883903933020361
+      ]
+    },
+    "M3_ScaleSweep vs M3_DataForge_IsoC_Surgery": {
+      "wins": 7,
+      "losses": 9,
+      "mcnemar_exact_p": 0.803619384765625,
+      "mean_sentence_chrf_delta": -0.8658878795426833,
+      "ci95": [
+        -3.6203701745541417,
+        1.5984516977155363
+      ]
+    },
+    "M3_v2_EvalLab_Surgery vs M0_Base": {
+      "wins": 8,
+      "losses": 9,
+      "mcnemar_exact_p": 1.0,
+      "mean_sentence_chrf_delta": 6.750529924400572,
+      "ci95": [
+        4.289352397751145,
+        9.30541771469336
+      ]
+    },
+    "M3_v2_EvalLab_Surgery vs M1_LLaMAFactory_SFT": {
+      "wins": 7,
+      "losses": 7,
+      "mcnemar_exact_p": 1.0,
+      "mean_sentence_chrf_delta": -1.5634876184661912,
+      "ci95": [
+        -3.9866035009538434,
+        0.7371165418069249
+      ]
+    },
+    "M3_v2_EvalLab_Surgery vs M2_DataForge_SFT": {
+      "wins": 4,
+      "losses": 6,
+      "mcnemar_exact_p": 0.75390625,
+      "mean_sentence_chrf_delta": -1.0573301585813377,
+      "ci95": [
+        -3.5760065094219216,
+        1.45877598619487
+      ]
+    },
+    "M3_v2_EvalLab_Surgery vs M3_DataForge_IsoC_Surgery": {
+      "wins": 6,
+      "losses": 7,
+      "mcnemar_exact_p": 1.0,
+      "mean_sentence_chrf_delta": 0.8109966831989565,
+      "ci95": [
+        -1.7669978792636474,
+        3.3097051786228358
+      ]
+    }
+  },
+  "super_weight_warnings": 36,
+  "verdict": "REVIEW"
+}

@@ -1,0 +1,131 @@
+{
+  "merge_elapsed_s": 22.12,
+  "train_ja_s": 424.9,
+  "train_sql_s": 371.3,
+  "best_tsv_alpha": 0.9,
+  "best_ties_alpha": 1.2,
+  "tsv_sweep_log": [
+    {
+      "alpha": 0.6,
+      "ja_calib_ppl": 9.19,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.1213,
+      "obj": 0.0912,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 0.75,
+      "ja_calib_ppl": 8.78,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.1346,
+      "obj": 0.089,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 0.9,
+      "ja_calib_ppl": 8.7,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.1445,
+      "obj": 0.0886,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 1.05,
+      "ja_calib_ppl": 8.86,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.1508,
+      "obj": 0.0896,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 1.2,
+      "ja_calib_ppl": 9.18,
+      "sql_calib_ppl": 1.06,
+      "anchor_delta": -0.1546,
+      "obj": 0.0915,
+      "gate_ok": true,
+      "guard_warnings": 0
+    }
+  ],
+  "ties_sweep_log": [
+    {
+      "alpha": 0.6,
+      "ja_calib_ppl": 9.98,
+      "sql_calib_ppl": 1.1,
+      "anchor_delta": -0.1194,
+      "obj": 0.0971,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 0.75,
+      "ja_calib_ppl": 9.17,
+      "sql_calib_ppl": 1.07,
+      "anchor_delta": -0.1366,
+      "obj": 0.0918,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 0.9,
+      "ja_calib_ppl": 8.72,
+      "sql_calib_ppl": 1.06,
+      "anchor_delta": -0.1487,
+      "obj": 0.0891,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 1.05,
+      "ja_calib_ppl": 8.49,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.1587,
+      "obj": 0.0877,
+      "gate_ok": true,
+      "guard_warnings": 0
+    },
+    {
+      "alpha": 1.2,
+      "ja_calib_ppl": 8.4,
+      "sql_calib_ppl": 1.05,
+      "anchor_delta": -0.168,
+      "obj": 0.0872,
+      "gate_ok": true,
+      "guard_warnings": 0
+    }
+  ],
+  "super_weight_guards": {
+    "M0_Base": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M_Spec_JA2VI": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M_Spec_SQL": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M1_LLaMAFactory_LinearAvg": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M1b_LLaMAFactory_LinearSum": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M3_DataForge_TSV_Surgery": {
+      "warnings": 0,
+      "damped_layers": []
+    },
+    "M3b_DataForge_TIES_Surgery": {
+      "warnings": 0,
+      "damped_layers": []
+    }
+  }
+}

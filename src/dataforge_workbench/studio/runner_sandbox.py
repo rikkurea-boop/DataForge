@@ -1,4 +1,9 @@
-"""Pure-stdlib OS sandbox launch specifications for isolated external runners (Phase 3)."""
+"""Pure-stdlib OS sandbox launch descriptors (Phase 3).
+
+NOTE: This module only constructs declarative ``SandboxLaunchSpec`` descriptors and does NOT
+spawn or enforce OS isolation itself. Active subprocess sandboxing in Studio runs through
+``dataforge_workbench.security.sandbox`` (called by ``studio.local``).
+"""
 
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ SANDBOX_PROFILE_SCHEMA = "dataforge.runner_sandbox.v1"
 
 @dataclass(frozen=True)
 class SandboxLaunchSpec:
-    """Platform-specific launch wrapper and fail-closed teardown metadata."""
+    """Platform-specific launch wrapper descriptor (not proof of runtime enforcement)."""
 
     schema_version: str
     platform: str
@@ -25,6 +30,8 @@ class SandboxLaunchSpec:
     argv: tuple[str, ...]
     profile_text: str
     teardown_flags: tuple[str, ...]
+    enforced: bool = False
+    descriptor_only: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

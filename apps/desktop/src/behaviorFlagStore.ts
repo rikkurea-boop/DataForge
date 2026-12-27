@@ -7,6 +7,7 @@ export interface BehaviorContextTurn {
 
 export interface BehaviorFlagDraft {
   id: string;
+  origin?: "local_chat" | "forge_impact";
   prompt: string;
   badOutput: string;
   task?: string;
@@ -65,6 +66,7 @@ export function flagBehaviorResponse(draft: NewBehaviorFlagDraft): BehaviorFlagD
 
   const entry: BehaviorFlagDraft = {
     id: `flag-${++nextSeq}`,
+    ...(draft.origin ? { origin: draft.origin } : {}),
     prompt: draft.prompt,
     badOutput: draft.badOutput,
     ...(draft.task?.trim() ? { task: draft.task.trim() } : {}),

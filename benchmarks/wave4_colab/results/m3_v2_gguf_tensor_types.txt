@@ -1,0 +1,2 @@
+.*(attn_output|ffn_down|ffn_down_exps|.*_shexp|o_proj|down_proj|shared_experts?)\.weight$=Q8_0
+.*\.weight$=Q6_K

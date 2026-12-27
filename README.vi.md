@@ -3,19 +3,19 @@
 # DataForge
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/rikkurea-boop/DataForge?color=brightgreen)](https://github.com/rikkurea-boop/DataForge/releases)
+[![Release](https://img.shields.io/github/v/release/rikkurea-boop/DataForge?color=brightgreen)](https://github.com/rikkurea-boop/DataForge/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
 **DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
 
-### Có gì mới ở bản `v1.4.0` (Mới nhất)
+### Có gì mới ở bản `v1.4.1` (Mới nhất)
 
-- **Huấn luyện & đánh giá đa mô hình (phạm vi phổ thông `≤70B`):** Mở rộng sang 8 nhóm mô hình kèm nhãn trạng thái trung thực — **Text LLM** (`GA`: DoRA, rsLoRA, SimPO, KTO, CPT), **Audio STT** (`GA`: Whisper LoRA), **Reasoning / GRPO** (`Preview`: chốt chặn tỉ lệ `fp32`), **Embedding** (`Preview`: GradCache 2 lượt + kiểm tra nhiễm dữ liệu), **VLM & Video QA** (`Preview`: SmolVLM ảnh + video 4 khung hình kèm cổng xáo trộn thời gian), **Audio TTS** (`Experimental`: delta style voicepack Kokoro), **Image Diffusion** (`Experimental`: SD UNet LoRA, `use_safetensors=True`), và **Video Motion LoRA** (`Experimental`: adapter `MotionAdapter`; luồng AnimateDiff+SD1.5 E2E đầy đủ vẫn ở mức `planned`).
-- **Runner cô lập theo HĐH & chốt chặn an toàn:** Tiến trình con cô lập bằng `macOS Seatbelt` và `Windows Job Object`, biến `USE_HUB_KERNELS=NO` giữ chạy ngoại tuyến, xác minh SHA-256 không đột biến shard gốc và cấu hình mặc định tiết kiệm bộ nhớ cho máy 8–16 GB.
-- **Điểm nhấn trước đó (`v1.3.x`):** ViewTuning, Forge Impact, Local AI & Global Model Store, cùng benchmark Pillar A (`101.18%` Joint Gain Retention, `80.5%` SQL Exact Match so với `72.0%` `LinearAvg`, `p = 0.0033`). Xem [bảng đối chứng trực tiếp bên dưới](#benchmark-phẫu-thuật-trọng-số-vs-llama-factory-pillar-a).
+- **Đóng vòng kiểm chứng mô hình & chốt an toàn:** Nâng cấp Behavior Lab (tách `saved_answer_diff` và `model_rerun`, nhập hàng loạt 1 giao dịch, thu hồi duyệt lưu DB, bàn giao trực tiếp SFT/DPO/ORPO sang Model Studio không rò rỉ holdout) và Forge Impact (3 bộ đếm bấm được **Sửa được / Hỏng thêm / Chưa kiểm tra**, huy hiệu nguồn điểm `live_eval` / `machine_run` / `user_imported`, chặn đổi bản khi điểm cũ/sai SHA-256/nhiễu, giữ bản cũ để hoàn tác và đưa lỗi về Behavior Lab).
+- **Minh bạch thực thi & độ tin cậy đánh giá:** Tách 9 kịch bản chỉ tạo kế hoạch (`plan_only`) khỏi bộ thực thi thật, bổ sung bộ thực thi tùy chọn `llm.sft_rslora.v1` (`experimental_opt_in`, chờ kiểm chứng GPU thật), xóa mâu thuẫn `ga`+`planned`, sửa lạm phát nDCG khi trùng tài liệu, kiểm tra chặt kiểu `bool` cho GRPO, trả `INCONCLUSIVE` khi Video QA/TTS/Diffusion thiếu dữ liệu và kiểm chứng 3 chiều (`structure_status` / `reload_status` / `inference_status`).
+- **An toàn dữ liệu, chẩn đoán & tái lập:** Khóa `AutoRepair` kèm SHA-256 và thay thế nguyên tử, tách thư mục bản sao và băm theo luồng trong `MergeKit Preview`, sửa lỗi literal JSON và lọc bí mật trong `notebook_sync`, hiện chẩn đoán `llama-server` đã lọc dữ liệu riêng tư cùng tách độ trễ nạp/yêu cầu đầu/yêu cầu sau khỏi chất lượng, đồng bộ liên kết tải `README`, mở rộng CI tự thu thập (`+737` kiểm thử) và bổ sung `examples/reproduce_pillar_a_stats.py`.
 
-Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết, [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) để xem bằng chứng phần cứng, và [GitHub Releases](https://github.com/rikkurea-boop/DataForge/releases) để tải bộ cài cho macOS, Windows và Linux.
+Xem [CHANGELOG.md](CHANGELOG.md) để theo dõi chi tiết, [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) để xem bằng chứng phần cứng, và [Bản phát hành mới nhất trên GitHub](https://github.com/rikkurea-boop/DataForge/releases/latest) để tải bộ cài cho macOS, Windows và Linux.
 
 ### Forge Impact · Mô hình trả lời đúng nhiều hơn, sao vẫn bị chặn?
 
@@ -23,7 +23,7 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 
 [Đọc báo cáo ngay trên GitHub](docs/CASE_STUDIES.md#sample) · [Tải HTML để mở ngoại tuyến](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/docs/assets/forge-impact.html) · [Chạy ví dụ](examples/case_studies/README.md)
 
-[Bản phát hành](https://github.com/rikkurea-boop/DataForge/releases) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
+[Bản phát hành mới nhất](https://github.com/rikkurea-boop/DataForge/releases/latest) · [Lộ trình (`ROADMAP.md`)](docs/ROADMAP.md) · [Hướng dẫn MCP](docs/mcp.md) · [Thảo luận (`Discussions`)](https://github.com/rikkurea-boop/DataForge/discussions) · [Ổn định & Hợp đồng](docs/STABILITY.md) · [Ma trận hỗ trợ](docs/SUPPORT_MATRIX.md) · [Hướng dẫn build Desktop](docs/DESKTOP_RELEASE.md)
 
 <p align="center">
   <picture>
@@ -119,7 +119,7 @@ Xem thêm bối cảnh phát hành tại [`CHANGELOG.md#pillar-a-multi-task-benc
 
 ## Tính năng chính
 
-Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.3.x` (bản hiện tại: `1.3.0`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
+Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.4.x` (phiên bản repo hiện tại: `1.4.1`). Các giao diện CLI, Live IPC, MCP và schema `.v1` được khóa theo chính sách SemVer tại [`docs/STABILITY.md`](docs/STABILITY.md).
 
 | Mức | Phạm vi | Cách sử dụng |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ Các nhãn dưới đây mô tả mức sẵn sàng của DataForge `1.3.x` (b�
 - **Chỉnh sửa trọng số tiết kiệm RAM:** Xử lý trực tiếp checkpoint `.safetensors` chia mảnh theo từng shard mà không cần nạp toàn bộ mô hình vào RAM.
 - **Đánh giá & xuất mô hình:** Chấm **Eval Lab theo bộ quy tắc ngoại tuyến 17 loại** (gồm 4 lớp chấm **Tool-Call**, `word_count` theo khoảng và chỉ số **WER / CER** thuần stdlib `max_wer`, `max_cer`), đối chiếu diff đa lượt chạy, so sánh đầu ra theo lô prompt và xuất trực tiếp sang **GGUF** (Ollama, `llama.cpp`) hoặc **HuggingFace Merged** (MLX, CTranslate2).
 - **Nhân nhẹ không phụ thuộc nặng:** Phần lõi và sidecar desktop chỉ dùng thư viện chuẩn Python; các thư viện ML nặng nằm tách biệt trong môi trường Python ngoài hoặc trên Colab.
-- **Đa phương thức VLM, Whisper LoRA & Máy chủ MCP bản địa:** Quản lý bundle đa phương thức và bundle `audio_stt` kiểm tra chặt cấu trúc container (`studio/bundles.py`), trình biên dịch công thức Apache-2.0 `vlm.trl_sft.v1` và **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** kèm truyền tải SSH theo khối khôi phục được, cùng máy chủ stdio `dforge mcp` (15 tool gọn nhẹ phủ **91 RPC**, xem [`docs/mcp.md`](docs/mcp.md)).
+- **Đa phương thức VLM, Whisper LoRA & Máy chủ MCP bản địa:** Quản lý bundle đa phương thức và bundle `audio_stt` kiểm tra chặt cấu trúc container (`studio/bundles.py`), trình biên dịch công thức Apache-2.0 `vlm.trl_sft.v1` và **`audio.whisper_lora.v1` (Whisper LoRA CUDA Preview)** kèm truyền tải SSH theo khối khôi phục được, cùng máy chủ stdio MCP thuần Rust trong ứng dụng Desktop (`--cli mcp`, 15 tool gọn nhẹ phủ **96 Live IPC RPC** / 97 phương thức giao thức tính cả `shutdown`; không đi kèm gói Python — xem [`docs/mcp.md`](docs/mcp.md)).
 
 ### Tại sao chọn DataForge? (Và khi nào nên dùng công cụ khác)
 
@@ -156,15 +156,15 @@ Các framework lớn từ cộng đồng đã làm rất tốt bài toán huấn
 
 ### Ứng dụng Desktop (macOS, Windows & Linux)
 
-Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) và phát hành tại [GitHub Releases (`v1.3.0`)](https://github.com/rikkurea-boop/DataForge/releases/tag/v1.3.0) (hoặc tự build từ mã nguồn):
+Bộ cài từng hệ điều hành được build trực tiếp qua [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml). Tải bản ổn định mới nhất tại [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest), dùng liên kết trực tiếp `v1.4.1` bên dưới (khớp `pyproject.toml`), hoặc tự build từ mã nguồn:
 
-| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp | Lưu ý lần chạy đầu |
+| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp (`v1.4.1`) | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.3.0_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.3.0_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64-setup.exe) · [`DataForge_1.3.0_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.3.0_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.deb) · [`DataForge_1.3.0_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/DataForge_1.3.0_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.3.0_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.4.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64-setup.exe) · [`DataForge_1.4.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo bản chưa ký, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.deb) · [`DataForge_1.4.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.1_amd64.deb` · `.AppImage`: `chmod +x` rồi chạy (cần WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.3.0/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
+Kiểm tra toàn vẹn tệp tải về bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Lưu ý: các liên kết tải trực tiếp ở trên được đồng bộ theo `pyproject.toml` (`1.4.1`); nếu tag `v1.4.1` chưa hoàn tất xuất bản trên kênh phát hành, hãy dùng [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) và đối chiếu tên tệp cùng mã kiểm tra trên trang Release đã phát hành. Máy macOS Intel (`x86_64`) và Linux `arm64` có thể tự build từ mã nguồn theo hướng dẫn bên dưới.
 
 ### CLI & Gói Python (`dataforge-workbench`)
 
@@ -196,11 +196,11 @@ python -m pip install "dataforge-workbench[nllb]"           # Dịch NLLB cục 
 
 ## Bắt đầu nhanh
 
-### Chuẩn bị & xuất dữ liệu
+Hai luồng khởi đầu dưới đây **độc lập với nhau** — tệp ghi chú thô không thể đưa thẳng vào bước fine-tune SFT. Các tệp mẫu (`sample_notes.txt`, `sample_sft.jsonl`, `sample_sft_vi.jsonl`, `sample_steering_pairs.jsonl`) nằm trong [`examples/`](examples/README.md) (gói PyPI không kèm `examples/`; hãy lưu tệp về máy nếu chỉ cài qua PyPI).
 
-Chạy các lệnh dưới đây từ thư mục gốc của repo. Nếu chỉ cài qua PyPI, hãy lưu [tệp mẫu](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) vào `./examples/sample_notes.txt` trước khi chạy.
+### Luồng A: Chuẩn bị & xuất tệp ghi chú thô (`sample_notes.txt`)
 
-Thư mục [`examples/`](examples/README.md) đi kèm sẵn dữ liệu mẫu (`sample_notes.txt`, `sample_sft.jsonl`, `sample_steering_pairs.jsonl`) để chạy thử ngay:
+Chạy từ thư mục gốc repo (hoặc lưu [sample_notes.txt](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_notes.txt) vào `./examples/sample_notes.txt`):
 
 ```bash
 dataforge init --workspace ./my-workspace
@@ -209,17 +209,36 @@ dataforge status --workspace ./my-workspace
 dataforge export --workspace ./my-workspace --run RUN_ID --output ./verified-dataset
 ```
 
-### Tinh chỉnh & điều hướng (CLI)
+**Kết quả mong đợi:** `counts.accepted = 1`, `exports.train.record_count = 1`, `validation = 0`, `test = 0`.
+
+> **Lưu ý (`DF812 INSTRUCTION_TARGET_MISSING`):** Ghi chú văn bản thuần không có cặp câu hỏi/đáp án. Nếu lấy `manifest_artifact_id` của Luồng A đưa vào `dataforge studio finetune`, lệnh sẽ báo lỗi `DF812 INSTRUCTION_TARGET_MISSING`. Để tạo notebook huấn luyện SFT, hãy nhập dữ liệu có cặp lệnh–đáp án ở **Luồng B** bên dưới.
+
+### Luồng B: Nhập bộ cặp SFT & xuất notebook huấn luyện (`sample_sft_vi.jsonl`)
+
+Dùng tệp SFT `.jsonl`, `.csv` hoặc `.tsv` có cả đầu vào và đáp án mẫu (ví dụ [sample_sft_vi.jsonl](https://raw.githubusercontent.com/rikkurea-boop/DataForge/main/examples/sample_sft_vi.jsonl), gồm 6 mẫu phân loại yêu cầu hỗ trợ tiếng Việt):
+
+- **Ứng dụng Desktop:** Vào **Dữ liệu → Nhập nhanh...** và chọn `examples/sample_sft_vi.jsonl`.
+- **CLI của bản Desktop:** `dforge studio pairs-import ./examples/sample_sft_vi.jsonl --workspace ./my-workspace` (chỉ có trên binary Rust của Desktop, không có trong gói Python).
+- **API Python (dùng được khi chỉ cài qua PyPI):**
+
+```bash
+python -c "import json; from dataforge_workbench.studio.pairs import import_sft_pairs_file; print(json.dumps(import_sft_pairs_file('./my-workspace', './examples/sample_sft_vi.jsonl', task_type='classification'), ensure_ascii=False, indent=2))"
+```
+
+**Kết quả mong đợi với `sample_sft_vi.jsonl`:** `accepted_count = 6`, `task_type = "classification"`, `label_counts = {"ky_thuat": 2, "tai_khoan": 2, "thanh_toan": 2}`, `split_counts = {"train": 6, "validation": 0, "test": 0}`, `eval_count = 0`. Do có dưới 20 mẫu, toàn bộ 6 dòng được đưa vào `train` và `qa_warnings` có cảnh báo `NO_EVAL_SPLIT` (chưa có tập kiểm tra) cùng `CLASSIFICATION_LABEL_DISTRIBUTION` và `SMALL_DATASET` phù hợp với phân loại (không còn cảnh báo lệch độ dài hay khuyên thêm dữ liệu dịch thuật).
+
+Dùng `manifest_artifact_id` trả về từ **Luồng B** để xuất notebook `.ipynb` cho Colab (hoặc bỏ `--execution-mode notebook_fallback` sau khi cấu hình OAuth Colab):
 
 ```bash
 # Tùy chọn: đăng nhập Google OAuth Desktop bằng tài khoản của bạn cho Colab
 dataforge studio colab-login --workspace ./my-workspace --client-id-file ./client_secret.json
 
-# Chạy fine-tune (thêm --execution-mode notebook_fallback để xuất .ipynb)
+# Chạy fine-tune bằng mã manifest SFT từ Luồng B (KHÔNG dùng mã của Luồng A)
 dataforge studio finetune \
   --workspace ./my-workspace \
   --base-model unsloth/Qwen3-0.6B-unsloth-bnb-4bit \
-  --manifest MANIFEST_ARTIFACT_ID
+  --manifest SFT_MANIFEST_ARTIFACT_ID \
+  --execution-mode notebook_fallback
 
 # Thêm cặp đối lập và trích xuất steering vector
 dataforge studio pairs-add \
@@ -274,7 +293,7 @@ npm run build:release
 ## Tài liệu & Giấy phép
 
 - [Bộ dữ liệu mẫu chạy thử (`examples/`)](examples/README.md) — Tệp văn bản, SFT JSONL và cặp steering mẫu
-- [Hướng dẫn máy chủ MCP (`docs/mcp.md`)](docs/mcp.md) — Kết nối Claude Desktop, Cursor, Antigravity, VS Code hoặc Codex qua `dforge mcp`
+- [Hướng dẫn máy chủ MCP (`docs/mcp.md`)](docs/mcp.md) — Kết nối Claude Desktop, Cursor, Antigravity, VS Code hoặc Codex qua binary Rust của Desktop (`--cli mcp`, không có trong gói Python)
 - [Chính sách ổn định & Khóa hợp đồng SemVer (`docs/STABILITY.md`)](docs/STABILITY.md)
 - [Ma trận hỗ trợ phần cứng & hệ điều hành (`docs/SUPPORT_MATRIX.md`)](docs/SUPPORT_MATRIX.md)
 - [Hướng dẫn build & phát hành Desktop đa nền tảng](docs/DESKTOP_RELEASE.md)

@@ -495,6 +495,8 @@ def _inspect_safetensors_stream(
         total_params += int(summary["numel"])
 
     layers, submodules, architecture = _aggregate_layers(tensors)
+    groups_seen = {str(layer.get("block_group") or "") for layer in layers}
+    architecture = _resolve_architecture_label(groups_seen, adapter_config)
     file_size = Path(source_path).stat().st_size
     report = {
         "source_path": source_path,
@@ -526,6 +528,33 @@ def _inspect_safetensors_stream(
     return report
 
 
+def _resolve_architecture_label(
+    groups_seen: set[str],
+    adapter_config: Mapping[str, Any] | None = None,
+) -> str:
+    task_type = str((adapter_config or {}).get("task_type") or "").strip().upper()
+    if "encoder" in groups_seen and "decoder" in groups_seen:
+        return "Seq2Seq Encoder-Decoder"
+    if task_type == "SEQ_2_SEQ_LM":
+        return "Seq2Seq LoRA Adapter"
+    if "model" in groups_seen:
+        return "CausalLM Decoder"
+    return "Custom Tensor Module"
+
+
+def _read_sibling_adapter_config(target: Path) -> dict[str, Any] | None:
+    cfg_path = target.parent / "adapter_config.json"
+    if not cfg_path.is_file() or cfg_path.is_symlink():
+        return None
+    try:
+        if cfg_path.stat().st_size > 262_144:
+            return None
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def inspect_weights_artifact(path: str | Path) -> dict[str, Any]:
     """Inspect a local `.safetensors` file or LoRA adapter `.zip` using stdlib only."""
     target = Path(path)
@@ -552,13 +581,14 @@ def inspect_weights_artifact(path: str | Path) -> dict[str, Any]:
         except zipfile.BadZipFile as exc:
             raise StudioError("DF618", f"Corrupt adapter zip archive: {exc}") from exc
     if suffix == ".safetensors":
+        sibling_cfg = _read_sibling_adapter_config(target)
         with target.open("rb") as handle:
             report = _inspect_safetensors_stream(
                 handle,
                 total_bytes=target.stat().st_size,
                 source_path=str(target),
                 inner_name=target.name,
-                adapter_config=None,
+                adapter_config=sibling_cfg,
             )
             report["security_scan"] = scan_report
             return report

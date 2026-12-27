@@ -215,9 +215,29 @@ def test_training_acceptance_gate_rejects_non_safetensors_garbage_and_truncated_
     assert truncated.passed is False
     assert truncated.adapter_reload_ok is False
 
-    # Valid safetensors header + full tensor payload passes.
+    # Valid safetensors header + full tensor payload passes structural check,
+    # while reload/inference remain honestly "not_checked" when no loaders run.
     weights.write_bytes(_valid_safetensors_bytes())
     good = run_training_acceptance_gate(out_dir)
     assert good.passed is True
-    assert good.adapter_reload_ok is True
-    assert good.processor_reload_ok is True
+    assert good.structure_ok is True
+    assert good.structure_status == "verified"
+    assert good.adapter_reload_ok is False
+    assert good.adapter_reload_status == "not_checked"
+    assert good.processor_reload_ok is False
+    assert good.processor_reload_status == "not_checked"
+    assert good.reload_status == "not_checked"
+    assert good.inference_status == "not_checked"
+    assert good.verification_level == "structure_only"
+
+    verified = run_training_acceptance_gate(
+        out_dir,
+        adapter_loader=lambda p: {"adapter": p.name},
+        processor_loader=lambda p: {"processor": p.name},
+    )
+    assert verified.passed is True
+    assert verified.adapter_reload_ok is True
+    assert verified.processor_reload_ok is True
+    assert verified.reload_status == "verified"
+    assert verified.inference_status == "not_checked"
+    assert verified.verification_level == "reload_verified"

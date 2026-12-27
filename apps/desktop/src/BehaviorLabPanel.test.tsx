@@ -62,24 +62,91 @@ describe("Behavior Lab", () => {
     expect(props.onReview).toHaveBeenLastCalledWith("one", "pending");
   });
 
-  it("previews config and renders localized per-case differences", () => {
+  it("renders model re-run differences and saved-answer comparison safely in EN and VI", () => {
     const { props, update } = setup({
-      diffs: (["fixed", "still_failing", "regressed", "still_passing"] as const).map(outcome => ({
+      replayMode: "model_rerun",
+      modelVerification: {
+        baseline_model_id: "local-a",
+        candidate_model_id: "local-a",
+        same_model_verified: true,
+      },
+      diffs: (["fixed", "still_failing", "regressed", "still_passing", "not_scored"] as const).map(outcome => ({
         case_id: outcome, outcome, baseline: { output: "old" }, candidate: { output: "new" },
       })),
     });
     change("Candidate system prompt", "Chỉ JSON");
     change("Top P", "0.8");
     expect(props.onReplay).not.toHaveBeenCalled();
-    fireEvent.click(button("Preview replay"));
+    fireEvent.click(button("Compare saved answers"));
     expect(props.onReplay).toHaveBeenCalledWith({ system_prompt: "Chỉ JSON", temperature: 0, top_p: 0.8 });
-    for (const label of ["Fixed", "Still failing", "Regressed", "Still passing"]) {
+    for (const label of ["Fixed", "Still failing", "Regressed", "Still passing", "Not scored"]) {
       expect(screen.getByRole("cell", { name: label })).toBeInTheDocument();
     }
+    expect(screen.getByTestId("behavior-replay-mode-banner")).toHaveTextContent("Re-run model");
     update({ language: "vi" });
-    expect(screen.getByRole("table", { name: "Xem kết quả thử lại" })).toHaveTextContent("Phát sinh lỗi");
+    expect(screen.getByRole("table", { name: "Chạy lại mô hình" })).toHaveTextContent("Phát sinh lỗi");
     expect(screen.getByText("Đã sửa")).toBeInTheDocument();
     expect(screen.getByText("Vẫn lỗi")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Chưa chấm" })).toBeInTheDocument();
+
+    update({
+      language: "en",
+      replayMode: "saved_answer_diff",
+      recommendation: { action: "config_fix_sufficient", suggest_training: false, reason: "stale" },
+    });
+    expect(screen.getByTestId("behavior-replay-mode-banner")).toHaveTextContent("Compare saved answers");
+    expect(screen.getByRole("cell", { name: "Pass (saved answer)" })).toBeInTheDocument();
+    expect(screen.getByText("Confirmed AI improvements: 0")).toBeInTheDocument();
+    expect(screen.queryByText(/No training suggested/)).not.toBeInTheDocument();
+
+    update({
+      language: "vi",
+      replayMode: "saved_answer_diff",
+      recommendation: { action: "config_fix_sufficient", suggest_training: false, reason: "stale" },
+    });
+    expect(screen.getByTestId("behavior-replay-mode-banner")).toHaveTextContent("So đáp án lưu sẵn");
+    expect(screen.getByRole("cell", { name: "Đạt (đáp án lưu sẵn)" })).toBeInTheDocument();
+    expect(screen.getByText("Số câu xác nhận AI tiến bộ: 0")).toBeInTheDocument();
+    expect(screen.queryByText(/Không cần huấn luyện/)).not.toBeInTheDocument();
+
+    update({
+      language: "en",
+      replayMode: "model_rerun",
+      modelVerification: {
+        baseline_model_id: "local-a",
+        candidate_model_id: "local-a",
+        same_model_verified: true,
+      },
+      verifiedAiFixedCount: 1,
+      recommendation: {
+        action: "config_fix_sufficient",
+        suggest_training: false,
+        recommend_keep_config: true,
+        verified_ai_fixed_count: 1,
+        reason: "verified",
+      },
+    });
+    expect(screen.getByText(/Config fix verified on the same model/)).toBeInTheDocument();
+    expect(screen.getByText("Confirmed AI improvements: 1")).toBeInTheDocument();
+
+    update({
+      language: "en",
+      replayMode: "model_rerun",
+      modelVerification: {
+        baseline_model_id: "local-a",
+        candidate_model_id: "local-b",
+        same_model_verified: false,
+      },
+      verifiedAiFixedCount: 1,
+      recommendation: {
+        action: "config_fix_sufficient",
+        suggest_training: false,
+        recommend_keep_config: true,
+        reason: "mismatch",
+      },
+    });
+    expect(screen.getByText("Confirmed AI improvements: 0")).toBeInTheDocument();
+    expect(screen.queryByText(/Config fix verified on the same model/)).not.toBeInTheDocument();
   });
 
   it("blocks missing approvals, missing answers and normalized holdout overlap", () => {
@@ -98,15 +165,27 @@ describe("Behavior Lab", () => {
   });
 });
 
-it("sends only an approved training aggregate and blocks holdout overlap", () => {
+it("opens Weight Surgery honestly and sends approved sets to Studio with holdout guards", () => {
   const send = vi.fn();
+  const sendStudio = vi.fn();
   const holdout = { ...approved, case_id: "private", split: "holdout" as const, prompt: "reserved" };
-  const { update } = setup({ cases: [holdout], onSendToSurgery: send });
-  const action = button("Send to Weight Surgery");
-  expect(action).toBeDisabled();
+  const { update } = setup({ cases: [holdout], onSendToSurgery: send, onSendToStudio: sendStudio });
+  const surgeryBtn = button("Open Weight Surgery");
+  const studioBtn = button("Send approved set to Studio");
+  expect(surgeryBtn).toBeDisabled();
+  expect(studioBtn).toBeDisabled();
   update({ cases: [approved, { ...item, case_id: "pending" }, holdout] });
-  fireEvent.click(action);
+  fireEvent.click(surgeryBtn);
   expect(send.mock.calls).toEqual([[{ caseCount: 1, failureCluster: "approved_training_failures" }]]);
-  update({ cases: [approved, { ...holdout, prompt: approved.prompt }] });
-  expect(action).toBeDisabled();
+  fireEvent.click(studioBtn);
+  expect(sendStudio).toHaveBeenLastCalledWith({ format: "sft", objective: "sft" });
+  update({ language: "vi", cases: [approved, { ...item, case_id: "pending" }, holdout] });
+  expect(button("Mở Phẫu thuật trọng số")).toBeEnabled();
+  change("Định dạng dữ liệu", "preference");
+  change("Mục tiêu huấn luyện", "orpo");
+  fireEvent.click(button("Đưa bộ đã duyệt vào Studio"));
+  expect(sendStudio).toHaveBeenLastCalledWith({ format: "preference", objective: "orpo" });
+  update({ language: "en", cases: [approved, { ...holdout, prompt: approved.prompt }] });
+  expect(surgeryBtn).toBeDisabled();
+  expect(button("Send approved set to Studio")).toBeDisabled();
 });

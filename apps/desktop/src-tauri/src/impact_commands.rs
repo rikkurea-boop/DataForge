@@ -203,6 +203,16 @@ fn parse_output(
     exit_code: Option<i32>,
     stdout: &[u8],
 ) -> Result<Value, DesktopDiagnostic> {
+    if exit_code == Some(1) && subcommand == "behavior" {
+        let value: Value =
+            serde_json::from_slice(stdout).map_err(|_| DesktopDiagnostic::new("DF627"))?;
+        if value.get("ok") == Some(&Value::Bool(false))
+            && value.get("error").and_then(Value::as_str).is_some()
+        {
+            return Ok(value);
+        }
+        return Err(DesktopDiagnostic::new("DF624"));
+    }
     if exit_code != Some(0) && !(subcommand == "gate" && matches!(exit_code, Some(1 | 2))) {
         return Err(DesktopDiagnostic::new("DF624"));
     }
@@ -215,6 +225,11 @@ pub(super) fn run_workbench_cli(
 ) -> Result<Value, DesktopDiagnostic> {
     let output_mode = if args.starts_with(&["impact".into(), "gate".into()]) {
         "gate"
+    } else if args.starts_with(&["behavior".into(), "import".into()])
+        || args.starts_with(&["behavior".into(), "edit".into()])
+        || args.starts_with(&["behavior".into(), "handoff".into()])
+    {
+        "behavior"
     } else {
         ""
     };
@@ -547,6 +562,21 @@ pub(super) async fn impact_lora_sweep(
         &[("--disabled", disabled)],
     )
     .await
+}
+
+#[cfg(test)]
+mod behavior_parse_tests {
+    use super::*;
+
+    #[test]
+    fn parse_output_preserves_structured_behavior_error_on_exit_1() {
+        let body = br#"{"ok":false,"error":"Malformed JSONL at line 3: Expecting value"}"#;
+        let value = parse_output("behavior", Some(1), body).unwrap();
+        assert_eq!(value["ok"], Value::Bool(false));
+        assert!(value["error"].as_str().unwrap().contains("line 3"));
+        assert_eq!(parse_output("behavior", Some(1), br#"{"ok":true}"#).unwrap_err().code, "DF624");
+        assert_eq!(parse_output("", Some(1), body).unwrap_err().code, "DF624");
+    }
 }
 
 #[cfg(test)]

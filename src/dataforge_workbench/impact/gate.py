@@ -239,6 +239,12 @@ def evaluate_impact_gate(
     tier = _eval_field(candidate_eval, "verification_tier") or metrics.get("candidate_verification_tier")
     if not policy.allow_report_only and tier == "REPORT_ONLY_UNVERIFIED":
         inconclusive.append("report_only_unverified: candidate evaluation was ingested from an external report")
+    score_source = (
+        "user_imported"
+        if tier == "REPORT_ONLY_UNVERIFIED"
+        else metrics.get("score_source")
+        or ("live_eval" if tier == "VERIFIED_LOCAL" else "machine_run" if tier == "VERIFIED_HARNESS" else "user_imported")
+    )
 
     # An uncalibrated claim or incomplete benchmark cannot establish an A/B verdict.
     if collateral_failure or provenance.get("comparable") is False:
@@ -251,5 +257,6 @@ def evaluate_impact_gate(
         **provenance,
         "schema": IMPACT_GATE_SCHEMA, "verdict": verdict, "exit_code": _EXIT_CODES[verdict],
         "reasons": failures + inconclusive, "policy": policy_output,
+        "score_source": score_source,
         "release_artifact_verified": verified and not stale and not metrics.get("artifact_issues"),
     }
