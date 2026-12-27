@@ -36,3 +36,8 @@ reason = "Unmaintained zbus_names 3.0.0 transitive Linux keyring/zbus 4 dependen
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-06-01
 reason = "Unmaintained zvariant_derive 4.2.0 compile-time macro transitive Linux keyring/zbus 4 dependency."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+effectiveUntil = 2027-06-01
+reason = "Inactive optional transitive zbus 4.4.0 via keyring 3.6.3/secret-service 4.0.0 (async-secret-service is not enabled; Linux uses sync-secret-service/dbus-secret-service, and no zbus 4 patch exists — fixed only in zbus 6.9.0)."
