@@ -63,4 +63,5 @@ def run():
 
 
 if __name__ == "__main__":
-    print(json.dumps(run(), ensure_ascii=False, indent=2))
+    # Keep stdout ASCII-safe for Windows cp1252 pipes.
+    print(json.dumps(run(), ensure_ascii=True, indent=2))

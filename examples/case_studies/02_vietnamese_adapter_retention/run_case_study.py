@@ -31,7 +31,7 @@ def main():
     report = study.report(refreshed["comparison_id"], "vietnamese-retention", *policy)
     print(json.dumps({"gate": gate, "stale_gate": stale_gate, "comparison": refreshed,
                       "stale_comparison": stale, "stale_report": stale_report, "sweep": sweep, **report},
-                     ensure_ascii=False))
+                     ensure_ascii=True))  # Keep stdout ASCII-safe for Windows cp1252 pipes.
     return gate["exit_code"]
 
 
