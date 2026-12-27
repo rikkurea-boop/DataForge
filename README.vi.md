@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
-**DataForge** giúp bạn chuẩn bị dữ liệu, tinh chỉnh mô hình trên máy cá nhân và kiểm tra kết quả trước khi xuất sang GGUF hoặc Hugging Face.
+**DataForge** là bàn làm việc ưu tiên chạy cục bộ xoay quanh bốn trụ cột gắn kết chặt chẽ: **Chuẩn bị dữ liệu & Behavior Lab**, **Fine-Tune & Phẫu thuật trọng số O(1)-RAM (Model Studio)**, **Forge Impact** (kiểm chứng ghép cặp & cổng chặn hồi quy) và **Paper2Exec** (biên dịch bài báo nghiên cứu thành thực nghiệm được kiểm chứng trong sandbox). Đi trọn từ tệp thô đến mô hình GGUF hoặc Hugging Face ngay trên máy cá nhân hoặc Google Colab.
 
 ### Có gì mới ở bản `v1.4.1` (Mới nhất)
 
@@ -45,6 +45,54 @@ Trong ví dụ mô phỏng, số câu đúng tăng từ **16 lên 19 trên 24 c�
 | ![DataForge Local AI Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Forge Impact Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
+
+---
+
+## Bốn trụ cột cốt lõi
+
+DataForge vận hành thành một vòng khép kín: **làm sạch dữ liệu → fine-tune & chỉnh sửa trọng số → kiểm chứng tác động ghép cặp → tái lập ý tưởng nghiên cứu an toàn**.
+
+### 1. Model Studio · Fine-Tuning (`SFT / DPO / ORPO · LoRA / QLoRA`)
+
+Fine-tuning là trọng tâm hàng đầu của DataForge — giúp bạn chạy các phiên huấn luyện tái lập được trên laptop, GPU cục bộ, máy chủ SSH hoặc Google Colab cá nhân mà không phải vật lộn với file YAML dài dòng hay môi trường Conda mong manh:
+
+- **Pro Training Engine 2 tầng (Nhanh / Chuyên sâu):** Bắt đầu nhanh hoặc tinh chỉnh **18 siêu tham số Pro** (`ProTrainingConfig`) — gồm `lora_alpha`, `lora_dropout`, bộ điều tốc (`linear`, `cosine`, `cosine_with_restarts`, `polynomial`, `constant`, `constant_with_warmup`), optimizer (`adamw_8bit`, `paged_adamw_8bit`, `adamw_torch`, `adamw_torch_fused`, `adafactor`, `sgd`), lượng tử hóa (`none`, `4bit`, `8bit`), gradient checkpointing (`off`, `standard`, `unsloth`), `neftune_noise_alpha`, `eval_steps`, early stopping và nhóm layer mục tiêu (`auto`, `all_linear`, `attention_only`, `attention_mlp`).
+- **Ước lượng VRAM trước khi chạy & Preset có phiên bản:** Đánh giá bộ nhớ ở chế độ chỉ đọc trước khi huấn luyện, xuất/nhập preset JSON bất biến (`dataforge.training_preset.v1`) và đối chiếu tái lập bằng digest kế hoạch cố định.
+- **Tính toán lai (Local / MLX / SSH / Colab):** Chạy cục bộ trên **Apple Silicon MLX** (`mlx-lm>=0.32.0`), MPS, CUDA hoặc CPU; đẩy sang **GPU SSH từ xa**; hoặc huấn luyện trên **Google Colab** qua OAuth 2.0 / tệp `.ipynb` kèm khôi phục checkpoint và thứ tự GPU dự phòng.
+- **Contrastive Steering & Behavior Lab:** Thu thập cặp đối lập, trích xuất steering vector, soi neuron, tách biệt `saved_answer_diff` và `model_rerun`, rồi chuyển thẳng bộ mẫu **SFT / DPO / ORPO** đã duyệt sang Model Studio (chặn rò rỉ tập holdout).
+- **Minh bạch phạm vi hỗ trợ:** LoRA/QLoRA cho văn bản (`SFT`, `DPO`, `ORPO`) chạy thật trên các backend được hỗ trợ; `vlm.trl_sft.v1` và `audio.whisper_lora.v1` là **CUDA Preview** (đã có bằng chứng reload trên Windows `x64`); `llm.sft_rslora.v1` ở mức `experimental_opt_in` (đã kiểm thử giả lập, chờ chạy GPU thật); 9 công thức nâng cao/đa phương thức khác hiện là `plan_only`. Xem [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md).
+
+### 2. Phẫu thuật trọng số & Gộp đa Adapter (`O(1)-RAM`)
+
+Không dừng ở fine-tune, DataForge coi trọng số mô hình là tài sản có thể kiểm tra và chỉnh sửa trực tiếp trên checkpoint `.safetensors` chia mảnh **mà không cần nạp toàn bộ mô hình vào RAM**:
+
+- **Phẫu thuật theo luồng ngoài RAM (`32 MiB` mỗi khối):** Đọc và chỉnh sửa checkpoint `.safetensors` theo từng shard (tự chuyển về khối `256 KiB` thuần stdlib khi không có NumPy), giữ mức RAM phẳng ngay cả với mô hình lớn.
+- **Thao tác chỉnh sửa & điều hướng chuyên sâu:** Kiểm tra và sửa trọng số base/adapter (`weights_inspect`, `weights_edit`, `weights_stream_bake`), sửa steering vector (`vector_inspect`, `vector_edit`), **trực giao hóa không gian con & attention head** kèm khôi phục chuẩn dòng (`orthogonalize_subspace_matrix`, `orthogonalize_attention_heads`) và giảm hạng **LASER** kết hợp quét Pareto.
+- **Gộp đa Adapter giảm xung đột:** Hợp nhất các LoRA cạnh tranh bằng **`TSV-M`** (polar whitening + Super-Weight Guard + Eval Lab calib Pareto sweep), **`ISO-C`**, **`TIES`** và **`DARE`** rescaling — kèm bản sao cô lập `MergeKit Preview` và băm SHA-256 theo luồng.
+- **Bằng chứng thực nghiệm:** Xem ngay phần **Benchmark Pillar A** phía dưới — nơi `TSV-M` Weight Surgery đạt **`101.18%` Joint Gain Retention** và vượt trội có ý nghĩa thống kê cả `LinearAvg`/`LinearSum` của LLaMA-Factory (**+8.5 / +5.5 điểm %** SQL Exact Match, `McNemar p < 0.02`).
+
+### 3. Forge Impact · Kiểm chứng ghép cặp & Cổng chặn hồi quy
+
+Điểm trung bình tăng vẫn có thể che giấu các câu bị hỏng thêm. **Forge Impact** chấm trên *cùng một tập* holdout trước và sau mỗi lần fine-tune, gộp trọng số, quét hệ số LoRA hay lượng tử hóa, rồi tự động chặn phát hành nếu vượt ngưỡng hồi quy:
+
+- **Trọn bộ pipeline kiểm chứng (`dforge impact`):** `list`, `import`, `xray`, `eval-ingest`, `eval-run`, `calibrate-aa`, `compare`, `gate`, `report` và `sweep`.
+- **Ma trận ghép cặp 2×2 & Kiểm định thống kê thật:** Theo dõi từng mẫu qua `pass→pass`, `fail→pass`, `pass→fail`, `fail→fail`; tính **McNemar p-value**, **khoảng tin cậy bootstrap 95%**, gom cụm theo `source_group_id` và **hiệu chuẩn dải nhiễu A/A** để không duyệt nhầm cải thiện do ngẫu nhiên.
+- **Model X-Ray & Quét hệ số LoRA:** Soi số lượng tensor và lỗi `NaN`/`Inf` trên base/adapter/GGUF, quét scale LoRA (tự đánh dấu `STALE` cho kết quả cũ) và khóa đúng SHA-256 tệp định phát hành.
+- **Vòng lặp khép kín & Chốt an toàn (`v1.4.1`):** Giao diện Desktop bổ sung 3 bộ đếm bấm được **Sửa được / Hỏng thêm / Chưa kiểm tra**, huy hiệu nguồn điểm `live_eval` / `machine_run` / `user_imported`, chặn đổi bản khi điểm cũ/sai SHA-256/thiếu holdout/nằm trong dải nhiễu, giữ `previous_artifact_ref` để hoàn tác và đưa lỗi về Behavior Lab.
+- **Báo cáo ngoại tuyến & Mã thoát CI:** Xuất báo cáo HTML/JSON đã lọc bí mật kèm mã thoát cố định (`0` = `PASS`, `1` = `FAIL`, `2` = `INCONCLUSIVE`) cho pipeline phát hành tự động.
+- **Thử ngay không cần GPU:** Trong ví dụ mô phỏng `16 → 19 / 24` ở trên, dù thêm 5 câu đúng nhưng có 2 câu từng đúng thành sai (**8,33% > ngưỡng 2%** → **`FAIL`**). Xem [bộ 4 case study](examples/case_studies/README.md) hoặc [báo cáo mẫu trên GitHub](docs/CASE_STUDIES.md#sample).
+
+### 4. Paper2Exec · Từ bài báo nghiên cứu đến thực nghiệm được kiểm chứng
+
+**Paper2Exec** biến bài báo nghiên cứu (PDF, kho LaTeX/archive, URL hoặc repository mã nguồn) thành các thực nghiệm có cấu trúc và tái lập được — đồng thời **tách cứng Lớp Biên dịch (AI Agent ngoài qua MCP/CLI) khỏi Lớp Thực thi (OS Sandbox fail-closed)**.
+
+- **Không bao giờ tự chạy mã khi nhập gói:** PDF, archive TeX và repo được phân tích ngoại tuyến như dữ liệu không tin cậy. Mọi mẫu lệnh nguy hiểm (lệnh xóa phá hủy, `pip install`, `eval`/`exec`, prompt injection) đều bị gắn cờ và chặn tự thực thi.
+- **Quy trình 4 bước trên Desktop (`schema v2.0`):**
+  1. **Kết nối Agent:** Gắn Claude Desktop, Cursor, Codex hoặc terminal Agent CLI tích hợp qua `dataforge-desktop --cli mcp --profile paper2exec` (hoặc CLI).
+  2. **Xem nhận định & công thức:** Đối chiếu từng nhận định, trích đoạn bằng chứng, neo toán học (math anchor), liên kết ký hiệu, sổ giả định & mâu thuẫn, mức độ trung thực nguồn và rẽ nhánh giả thuyết không mất lịch sử.
+  3. **Phê duyệt & Chạy Sandbox:** Không lệnh nào chạy cho đến khi con người duyệt rõ ràng gói đã biên dịch; bản được duyệt chạy trong OS Sandbox với giới hạn tài nguyên/thời gian cùng kiểm chứng hình thức & smoke check.
+  4. **Model Studio / Xuất bản (tùy chọn):** Xuất gói **Paper2Skill** mang theo đầy đủ trích dẫn và giấy phép, hoặc chuyển tiếp cấu hình đã xác minh sang **Model Studio** (`local_mps`, `local_ssh`, `colab`, `kaggle`).
+- **Minh bạch phạm vi:** Bộ đọc ngoại tuyến, mô phỏng tất định, rẽ nhánh và chốt phê duyệt chạy sẵn ngay hôm nay; việc biên dịch bài báo ngoài mới dựa trên AI Agent bạn kết nối cùng bước duyệt thủ công (xem hướng dẫn cấu hình Paper2Exec MCP tại [`docs/mcp.md`](docs/mcp.md)).
 
 ---
 

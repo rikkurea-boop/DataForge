@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-macOS%20%7C%20Windows%20%7C%20Linux-black.svg)](docs/DESKTOP_RELEASE.md)
 
-**DataForge** helps you prepare training data, fine-tune a model on your own machine and check the result before exporting to GGUF or Hugging Face.
+**DataForge** is a local-first workbench built around four connected pillars: **Data Preparation & Behavior Lab**, **Fine-Tuning & O(1)-RAM Weight Surgery (Model Studio)**, **Forge Impact** (paired regression gating), and **Paper2Exec** (turning research papers into sandbox-verified experiments). Go from raw files to verified GGUF or Hugging Face exports on your own machine or Google Colab.
 
 ### What's new in `v1.4.1` (Latest)
 
@@ -45,6 +45,54 @@ In this synthetic example the score rose from **16 to 19 out of 24**. Five answe
 | ![DataForge Local AI Dark](docs/assets/screenshot-local-serve-dark.png) | ![DataForge Forge Impact Light](docs/assets/screenshot-eval-light.png) |
 
 </details>
+
+---
+
+## Core Pillars
+
+DataForge is built around a closed engineering loop — **curate → fine-tune & edit weights → verify paired impact → reproduce research ideas safely**.
+
+### 1. Model Studio · Fine-Tuning (`SFT / DPO / ORPO · LoRA / QLoRA`)
+
+Fine-tuning is a primary centerpiece of DataForge, designed so you can run reproducible jobs on a laptop, local GPU, SSH server, or your own Google Colab without maintaining sprawling YAML files or Conda stacks:
+
+- **2-Tier Quick / Pro Training Engine:** Start fast in Quick mode or configure **18 Pro hyperparameters** (`ProTrainingConfig`) — including `lora_alpha`, `lora_dropout`, learning-rate schedulers (`linear`, `cosine`, `cosine_with_restarts`, `polynomial`, `constant`, `constant_with_warmup`), optimizers (`adamw_8bit`, `paged_adamw_8bit`, `adamw_torch`, `adamw_torch_fused`, `adafactor`, `sgd`), quantization (`none`, `4bit`, `8bit`), gradient checkpointing (`off`, `standard`, `unsloth`), `neftune_noise_alpha`, `eval_steps`, early stopping, and target module presets (`auto`, `all_linear`, `attention_only`, `attention_mlp`).
+- **Pre-flight VRAM Estimator & Versioned Presets:** Check estimated memory before launching (read-only), export/import inert versioned JSON presets (`dataforge.training_preset.v1`), and verify exact runs via deterministic plan digests.
+- **Hybrid Compute Backends:** Train locally on **Apple Silicon MLX** (`mlx-lm>=0.32.0`), MPS, CUDA, or CPU; dispatch to **SSH remote GPUs**; or run on **Google Colab** via OAuth 2.0 or exported `.ipynb` notebooks with checkpoint resume and configurable GPU fallback order.
+- **Contrastive Steering & Behavior Lab Handoff:** Collect positive/negative pairs, extract contrastive steering vectors, inspect neurons, compare saved vs. rerun outputs (`saved_answer_diff` vs. `model_rerun`), and send approved **SFT / DPO / ORPO** sets straight into Model Studio with holdout leakage blocked.
+- **Honest Execution Scope:** Text LoRA/QLoRA (`SFT`, `DPO`, `ORPO`) is active across supported runtimes; `vlm.trl_sft.v1` and `audio.whisper_lora.v1` are **CUDA Preview** (`Windows x64` recorded reload evidence); `llm.sft_rslora.v1` is `experimental_opt_in` (synthetic-verified, pending real GPU run); 9 other advanced/multimodal recipes currently emit validated `plan_only` configs. See [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md).
+
+### 2. Weight Surgery & Multi-Adapter Merging (`O(1)-RAM`)
+
+Beyond standard fine-tuning, DataForge treats model weights as editable, inspectable artifacts — working directly on sharded `.safetensors` files **without loading the full model into RAM**:
+
+- **Out-of-Core Streaming Weight Surgery (`32 MiB` blocks):** Inspect and edit sharded `.safetensors` checkpoints shard by shard (with a pure-stdlib `256 KiB` fallback when NumPy is absent), keeping RAM flat even on large consumer-unfriendly checkpoints.
+- **Targeted Editing & Steering Ops:** Inspect and modify adapter/base tensors (`weights_inspect`, `weights_edit`, `weights_stream_bake`), edit steering vectors (`vector_inspect`, `vector_edit`), apply **subspace & attention-head orthogonalization** with row-norm restoration (`orthogonalize_subspace_matrix`, `orthogonalize_attention_heads`), and run **LASER** rank reduction with Pareto sweeps.
+- **Conflict-Aware Multi-Adapter Merging:** Merge competing LoRA adapters via **`TSV-M`** (polar whitening + Super-Weight Guard + Eval Lab calib Pareto sweep), **`ISO-C`**, **`TIES`**, and **`DARE`** rescaling — plus isolated `MergeKit Preview` copies and streaming SHA-256 verification.
+- **Proof in Practice:** See the **Pillar A Benchmark** immediately below, where `TSV-M` Weight Surgery reaches **`101.18%` Joint Gain Retention** and beats standard LLaMA-Factory `LinearAvg`/`LinearSum` by **+8.5 / +5.5 pp** on SQL Exact Match (`McNemar p < 0.02`).
+
+### 3. Forge Impact · Paired Verification & Regression Gate
+
+Overall averages hide broken answers. **Forge Impact** compares the *exact same* held-out examples before and after any fine-tune, merge, LoRA scale sweep, or quantization export, then gates release automatically:
+
+- **Full Verification Pipeline (`dforge impact`):** `list`, `import`, `xray`, `eval-ingest`, `eval-run`, `calibrate-aa`, `compare`, `gate`, `report`, and `sweep`.
+- **2×2 Paired Matrix & Real Statistics:** Tracks every sample across `pass→pass`, `fail→pass`, `pass→fail`, and `fail→fail`, computing **McNemar's p-value**, **paired bootstrap 95% confidence intervals**, clustered `source_group_id` checks, and **A/A noise-band calibration** so noisy gains cannot pass as wins.
+- **Model X-Ray & LoRA Scale Sweeps:** Inspects tensor counts and `NaN`/`Inf` integrity across base/adapter/GGUF bytes, sweeps LoRA scales (automatically marking old evals `STALE`), and verifies the exact SHA-256 of the file you plan to ship.
+- **Closed-Loop Guardrails (`v1.4.1`):** Desktop UI adds clickable **Fixed / Regressed / Unchecked** counters, explicit `score_source` provenance badges (`live_eval` / `machine_run` / `user_imported`), strict swap blocks (stale, SHA-256 mismatch, missing holdout, noise band), rollback preserving `previous_artifact_ref`, and one-click send-back of regressed examples to Behavior Lab.
+- **Offline Reports & CI Exit Codes:** Exports redacted HTML/JSON reports with deterministic exit codes (`0` = `PASS`, `1` = `FAIL`, `2` = `INCONCLUSIVE`) for automated release pipelines.
+- **Try it without a GPU:** In the synthetic `16 → 19 / 24` sample above, 5 answers improved while 2 previously correct answers broke (**8.33% regression > 2% limit** → **`FAIL`**). Explore [cases 01–04](examples/case_studies/README.md) or [read the sample report](docs/CASE_STUDIES.md#sample).
+
+### 4. Paper2Exec · Research Paper to Verified Experiment
+
+**Paper2Exec** turns research papers (PDF, LaTeX/archives, URLs, or code repositories) into structured, reproducible experiments — while **strictly separating the Compilation Layer (external AI Agent via MCP/CLI) from the Execution Layer (fail-closed OS Sandbox)**.
+
+- **Never Auto-Executes on Import:** Incoming PDFs, TeX archives, and repos are parsed offline as untrusted text and evidence spans. Potentially dangerous patterns (destructive shell commands, `pip install`, `eval`/`exec`, prompt injection) are flagged and blocked from running automatically.
+- **4-Step Desktop Workflow (`schema v2.0`):**
+  1. **Connect Agent:** Attach Claude Desktop, Cursor, Codex, or the built-in Agent CLI via `dataforge-desktop --cli mcp --profile paper2exec` (or CLI).
+  2. **Review Claims & Math:** Inspect extracted claims, evidence spans, math anchors, symbol bindings, assumption & discrepancy ledgers, source fidelity levels, and experiment branches without losing history.
+  3. **Approve & Sandbox:** Nothing executes until a human explicitly approves the compiled bundle; approved runs execute inside the OS sandbox under resource/time budgets with formal and smoke verification checks.
+  4. **Export / Handoff (optional):** Export a portable **Paper2Skill** bundle preserving full citations and license attribution, or hand off validated specs to **Model Studio** (`local_mps`, `local_ssh`, `colab`, `kaggle`).
+- **Scope Honesty:** Offline parsing, deterministic simulations, branching, and approval gates work natively today; compiling brand-new external papers relies on your connected agent and explicit human approval (see [`docs/mcp.md`](docs/mcp.md) for Paper2Exec MCP setup).
 
 ---
 
