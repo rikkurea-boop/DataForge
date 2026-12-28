@@ -845,16 +845,10 @@ def _run_record_io() -> AbstractContextManager[object]:
 
 
 def atomic_write_text(path: Any, text: str) -> None:
-    """Atomically write UTF-8 text to disk using a unique temp file."""
-    import os
-    import threading
-    from pathlib import Path
+    """Atomically write UTF-8 text to disk using an exclusive sibling temp file."""
+    from ..security.paths import atomic_write_text as _atomic_write_text
 
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(target)
+    _atomic_write_text(Path(path), text)
 
 
 def filter_tags(tags: Sequence[str] | None) -> tuple[str, ...]:

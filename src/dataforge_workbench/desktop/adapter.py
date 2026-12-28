@@ -1265,7 +1265,7 @@ class DesktopAdapter:
                 raw_size = str(payload.get("expected_size_bytes") or "").strip()
                 return service.colab_download_file(
                     remote_path=str(payload["remote_path"]),
-                    destination=str(payload["destination"]),
+                    destination=self._path(payload["destination"]),
                     expected_sha256=str(payload.get("expected_sha256") or ""),
                     expected_size_bytes=int(raw_size) if raw_size else None,
                     timeout_s=int(raw_timeout) if raw_timeout else 300,

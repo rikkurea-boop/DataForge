@@ -773,15 +773,26 @@ def _render_train_telemetry_callback() -> str:
             if archive_target:
                 zip_path = Path(str(archive_target))
                 zip_path.parent.mkdir(parents=True, exist_ok=True)
-                tmp_zip = zip_path.with_name(f".{zip_path.name}.tmp")
-                with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for entry in files:
-                        rel = str(entry["rel_path"])
-                        if resume_mode == "adapter_weights_warm_start" and Path(rel).suffix.lower() in unsafe_exts:
-                            continue
-                        zf.write(checkpoint / rel, arcname=rel)
-                    zf.write(manifest_path, arcname="checkpoint_manifest.json")
-                os.replace(tmp_zip, zip_path)
+                zip_tmp_fd, zip_tmp_name = tempfile.mkstemp(
+                    prefix=f".{zip_path.name}.", suffix=".tmp", dir=str(zip_path.parent)
+                )
+                try:
+                    with os.fdopen(zip_tmp_fd, "wb") as zip_fh, zipfile.ZipFile(
+                        zip_fh, "w", compression=zipfile.ZIP_DEFLATED
+                    ) as zf:
+                        for entry in files:
+                            rel = str(entry["rel_path"])
+                            if resume_mode == "adapter_weights_warm_start" and Path(rel).suffix.lower() in unsafe_exts:
+                                continue
+                            zf.write(checkpoint / rel, arcname=rel)
+                        zf.write(manifest_path, arcname="checkpoint_manifest.json")
+                    os.replace(zip_tmp_name, zip_path)
+                except Exception:
+                    try:
+                        os.unlink(zip_tmp_name)
+                    except OSError:
+                        pass
+                    raise
                 zhash = hashlib.sha256()
                 zsize = 0
                 with zip_path.open("rb") as fh:

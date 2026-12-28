@@ -204,14 +204,13 @@ def main() -> None:
         header_blob = base64.b64decode(task["header_b64"])
 
         tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{src_shard.name}.", suffix=".tmp", dir=str(dst_shard.parent))
-        os.close(tmp_fd)
         tmp_path = Path(tmp_name)
         task_peak = 0
         task_mod = 0
         task_synth = 0
         task_layers = set()
         try:
-            with src_shard.open("rb") as f_in, tmp_path.open("wb") as f_out:
+            with os.fdopen(tmp_fd, "wb") as f_out, src_shard.open("rb") as f_in:
                 f_out.write(header_blob)
                 f_in.seek(data_start)
                 cur_pos = data_start
@@ -1103,10 +1102,9 @@ def stream_bake_checkpoint_weights(
     else:
         for shard_idx, shard, dst_shard, header_blob, data_start, ordered_entries, ops, op_layers, synthetic_biases in modified_plans:
             tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{shard.name}.", suffix=".tmp", dir=str(out_dir))
-            os.close(tmp_fd)
             tmp_path = Path(tmp_name)
             try:
-                with shard.open("rb") as f_in, tmp_path.open("wb") as f_out:
+                with os.fdopen(tmp_fd, "wb") as f_out, shard.open("rb") as f_in:
                     f_out.write(header_blob)
                     f_in.seek(data_start)
                     cur_pos = data_start

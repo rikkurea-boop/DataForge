@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import errno
 import hashlib
 import http.client
 import json
@@ -1015,8 +1016,37 @@ class HuggingFaceHubClient:
                     expected_total = int(match[3])
                 if expected_total is not None and expected_total > max_bytes:
                     raise StudioError("DF618", "Hugging Face download exceeds byte limit")
-                mode = "ab" if resumed else ("wb" if resume else "xb")
-                with tmp_path.open(mode, buffering=0) as out_fh:
+                open_flags = (
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_BINARY", 0)
+                )
+                if resumed:
+                    open_flags |= os.O_APPEND
+                elif owned_tmp or resume:
+                    open_flags |= os.O_TRUNC
+                else:
+                    open_flags |= os.O_EXCL
+                try:
+                    part_fd = os.open(tmp_path, open_flags, 0o600)
+                except OSError as exc:
+                    if exc.errno == getattr(errno, "ELOOP", None):
+                        raise StudioError("DF618", "Unsafe Hugging Face partial download file") from exc
+                    raise
+                try:
+                    part_meta = os.fstat(part_fd)
+                    if is_link_metadata(part_meta) or not stat.S_ISREG(part_meta.st_mode) or part_meta.st_nlink != 1:
+                        raise StudioError("DF618", "Unsafe Hugging Face partial download file")
+                    if os.name == "posix":
+                        path_meta = os.lstat(tmp_path)
+                        if (path_meta.st_dev, path_meta.st_ino) != (part_meta.st_dev, part_meta.st_ino):
+                            raise StudioError("DF618", "Unsafe Hugging Face partial download file")
+                    out_fh = os.fdopen(part_fd, "ab" if resumed else "wb", buffering=0)
+                except BaseException:
+                    os.close(part_fd)
+                    raise
+                with out_fh:
                     owned_tmp = True
                     if on_progress:
                         on_progress(total_bytes, expected_total)

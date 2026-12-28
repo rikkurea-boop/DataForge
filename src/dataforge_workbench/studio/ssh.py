@@ -1101,10 +1101,9 @@ def run_ssh_script(
                     ameta = artifact_meta_map.get(local_key) if isinstance(artifact_meta_map, Mapping) else None
                     expected_sha = ameta.get("sha256") if isinstance(ameta, Mapping) else None
 
-                    tmp_file = download_dir / f".{safe_name}.{os.getpid()}.{threading.get_ident()}.tmp"
-                    with contextlib.suppress(OSError):
-                        tmp_file.unlink()
-                    tmp_dir = download_dir / f".{safe_name}.{os.getpid()}.{threading.get_ident()}.dir.tmp"
+                    staging_dir = Path(tempfile.mkdtemp(prefix=f".{safe_name}.", dir=download_dir))
+                    tmp_file = staging_dir / safe_name
+                    tmp_dir = staging_dir / f"{safe_name}.dir"
                     try:
                         scp_dl = build_scp_base_args(host, key_path=key_path, scp_bin=resolved_scp)
                         scp_dl.extend([f"{host.username}@{host.hostname}:{resolved_remote}", str(tmp_file)])
@@ -1119,14 +1118,14 @@ def run_ssh_script(
                             timeout=1800,
                             check=False,
                         )
-                        if dl_proc.returncode == 0 and tmp_file.is_file():
+                        if dl_proc.returncode == 0 and tmp_file.is_file() and not tmp_file.is_symlink():
                             actual_sha, actual_size = _sha256_file_stream(tmp_file)
                             if expected_sha is not None and actual_sha != expected_sha:
                                 raise StudioError(
                                     "DF099",
                                     f"Downloaded SSH artifact SHA-256 mismatch for {safe_name}",
                                 )
-                            tmp_file.replace(local_path)
+                            os.replace(tmp_file, local_path)
                             downloaded[local_key] = str(local_path)
                             download_metadata[local_key] = {
                                 "path": str(local_path),
@@ -1135,10 +1134,6 @@ def run_ssh_script(
                                 "verified_sha256": expected_sha is not None,
                             }
                         else:
-                            with contextlib.suppress(OSError):
-                                tmp_file.unlink()
-                            if tmp_dir.exists():
-                                shutil.rmtree(tmp_dir, ignore_errors=True)
                             scp_dir = build_scp_base_args(
                                 host,
                                 key_path=key_path,
@@ -1157,7 +1152,7 @@ def run_ssh_script(
                                 timeout=1800,
                                 check=False,
                             )
-                            if dir_proc.returncode != 0 or not tmp_dir.is_dir():
+                            if dir_proc.returncode != 0 or not tmp_dir.is_dir() or tmp_dir.is_symlink():
                                 err_msg = redact_secret_text(
                                     (dir_proc.stderr or dl_proc.stderr or dl_proc.stdout or "").strip()
                                 )
@@ -1165,19 +1160,14 @@ def run_ssh_script(
                                     "DF099",
                                     err_msg[:400] or f"Failed to download SSH artifact {safe_name}",
                                 )
-                            if local_path.is_dir():
+                            if local_path.is_dir() and not local_path.is_symlink():
                                 shutil.rmtree(local_path)
                             elif local_path.exists() or local_path.is_symlink():
                                 local_path.unlink()
-                            tmp_dir.replace(local_path)
+                            os.replace(tmp_dir, local_path)
                             downloaded[local_key] = str(local_path)
                     finally:
-                        for partial in (tmp_file, tmp_dir):
-                            with contextlib.suppress(OSError):
-                                if partial.is_dir() and not partial.is_symlink():
-                                    shutil.rmtree(partial)
-                                else:
-                                    partial.unlink(missing_ok=True)
+                        shutil.rmtree(staging_dir, ignore_errors=True)
 
     return {
         "ok": True,

@@ -373,7 +373,7 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     ),
     "secrets.status": frozenset({"slot"}),
 }
-_PATH_FIELDS = frozenset({"workspace", "source", "destination_root", "path", "source_path"})
+_PATH_FIELDS = frozenset({"workspace", "source", "destination_root", "destination", "path", "source_path"})
 _IDENTIFIER_FIELDS = frozenset({"materialization_id", "job_id"})
 _CANONICAL_UUID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"

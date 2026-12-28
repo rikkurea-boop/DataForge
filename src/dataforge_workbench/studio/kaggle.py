@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from dataforge_workbench.security.paths import (
+    atomic_write_bytes,
+    atomic_write_text,
     contained_destination,
     destination_key,
     external_relative_path,
@@ -326,6 +328,48 @@ def _default_kaggle_transport(
         return int(exc.code), {k.lower(): v for k, v in exc.headers.items()}, err_body
 
 
+def _read_capped_response(resp: Any, max_bytes: int, message: str) -> bytes:
+    """Read a response stream into memory without ever exceeding ``max_bytes``."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        remaining = max_bytes + 1 - total
+        if remaining <= 0:
+            break
+        chunk = resp.read(min(65536, remaining))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise StudioError("DF618", message)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _download_kaggle_bytes(
+    url: str,
+    headers: dict[str, str],
+    *,
+    timeout: float,
+    max_bytes: int,
+) -> tuple[int, dict[str, str], bytes]:
+    """Bounded-memory HTTPS download used for untrusted Kaggle output files."""
+    _validate_https_host(url, allow_transfer=True)
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    opener = urllib.request.build_opener(_KaggleRedirectHandler())
+    message = f"Kaggle output file exceeds download cap ({max_bytes} bytes)"
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            response_headers = {k.lower(): v for k, v in resp.headers.items()}
+            declared = str(response_headers.get("content-length") or "").strip()
+            if declared.isdigit() and int(declared) > max_bytes:
+                raise StudioError("DF618", f"Kaggle output file exceeds download cap ({declared} > {max_bytes})")
+            return int(resp.status), response_headers, _read_capped_response(resp, max_bytes, message)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read(1_048_576) if exc.fp is not None else b""
+        return int(exc.code), {k.lower(): v for k, v in exc.headers.items()}, err_body
+
+
 class KaggleApiClient:
     """Minimal pure-stdlib client for official Kaggle REST API v1."""
 
@@ -564,15 +608,17 @@ class KaggleApiClient:
         # Never send Kaggle Authorization header to signed storage URLs
         parsed = urllib.parse.urlparse(url)
         headers = self._auth_headers() if (parsed.hostname or "").lower() in KAGGLE_ALLOWED_API_HOSTS else {}
-        status, _, raw = self._transport("GET", url, headers, None, max(self._timeout, 120.0))
+        timeout = max(self._timeout, 120.0)
+        if self._transport is _default_kaggle_transport:
+            status, _, raw = _download_kaggle_bytes(url, headers, timeout=timeout, max_bytes=max_bytes)
+        else:
+            status, _, raw = self._transport("GET", url, headers, None, timeout)
         if status >= 400:
             raise StudioError("DF618", f"Kaggle output download failed (HTTP {status})")
         if len(raw) > max_bytes:
             raise StudioError("DF618", f"Kaggle output file exceeds download cap ({len(raw)} > {max_bytes})")
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest_path.with_name(f".{dest_path.name}.part")
-        tmp.write_bytes(raw)
-        os.replace(tmp, dest_path)
+        dest_path = Path(dest_path)
+        atomic_write_bytes(dest_path, raw)
         return dest_path, f"sha256:{hashlib.sha256(raw).hexdigest()}", len(raw)
 
 
@@ -833,7 +879,7 @@ class KaggleComputeBackend:
                 log_text = client._scrub(str(out_info.get("log") or ""))
                 if log_text:
                     log_path = download_dir / "kaggle_kernel.log"
-                    log_path.write_text(log_text, encoding="utf-8")
+                    atomic_write_text(log_path, log_text)
                     downloaded["kaggle_log"] = str(log_path)
                     events.extend(parse_dataforge_events(log_text))
                 for file_item in out_info.get("files") or []:

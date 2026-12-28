@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -800,7 +802,10 @@ def _handle_oauth_callback_path(
             None,
             f"Google OAuth returned error: {oauth_err}",
         )
-    if got_state != expected_state:
+    if got_state is None or not hmac.compare_digest(
+        got_state.encode("utf-8"),
+        expected_state.encode("utf-8"),
+    ):
         return (
             400,
             b"<h1>DataForge OAuth State Mismatch</h1><p>You may close this tab.</p>",
@@ -1531,7 +1536,12 @@ class ColabApiClient:
 
         dest = Path(destination)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = dest.with_name(f".{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            dir=str(dest.parent),
+        )
+        tmp_path = Path(tmp_name)
         files_url = f"{base_url}/files/{quote(clean_path, safe='/')}?download=1"
 
         def _emit_progress(
@@ -1613,7 +1623,7 @@ class ColabApiClient:
         used_contents_fallback = False
 
         try:
-            with tmp_path.open("wb") as fh:
+            with os.fdopen(tmp_fd, "wb") as fh:
                 while True:
                     offset = bytes_downloaded
                     end = offset + chunk_bytes - 1
@@ -1780,15 +1790,18 @@ class ColabApiClient:
                             with contextlib.suppress(Exception):
                                 stream_obj.close()
 
-            if used_contents_fallback:
-                raw_fallback = self.download_file_from_jupyter(connection_info, clean_path)
-                tmp_path.write_bytes(raw_fallback)
-                hasher = hashlib.sha256()
-                hasher.update(raw_fallback)
-                bytes_downloaded = len(raw_fallback)
-                chunk_index = 1
-                transfer_mode = "jupyter_contents"
-                _emit_progress(bytes_downloaded, bytes_downloaded, 1, transfer_mode, True)
+                if used_contents_fallback:
+                    raw_fallback = self.download_file_from_jupyter(connection_info, clean_path)
+                    fh.seek(0)
+                    fh.truncate(0)
+                    fh.write(raw_fallback)
+                    fh.flush()
+                    hasher = hashlib.sha256()
+                    hasher.update(raw_fallback)
+                    bytes_downloaded = len(raw_fallback)
+                    chunk_index = 1
+                    transfer_mode = "jupyter_contents"
+                    _emit_progress(bytes_downloaded, bytes_downloaded, 1, transfer_mode, True)
 
             if expected_size_bytes is not None and bytes_downloaded != expected_size_bytes:
                 raise StudioError(

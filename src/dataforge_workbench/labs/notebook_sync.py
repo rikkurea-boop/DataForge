@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dataforge_workbench.security.paths import atomic_write_text
 from dataforge_workbench.security.secrets import redact_secret_text
 
 NOTEBOOK_SYNC_SCHEMA_VERSION = 1
@@ -185,10 +186,7 @@ def export_workspace_to_notebook(
         ],
     }
     out_path = Path(notebook_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(notebook, indent=2, sort_keys=True), encoding="utf-8")
-    tmp_path.replace(out_path)
+    atomic_write_text(out_path, json.dumps(notebook, indent=2, sort_keys=True))
     return out_path
 
 

@@ -733,46 +733,48 @@ def edit_adapter_weights(
     }
     dst.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".df_weights_", suffix=dst.suffix, dir=str(dst.parent))
-    os.close(fd)
     tmp_path = Path(tmp_name)
 
     try:
         src_suffix = src.suffix.lower()
-        if src_suffix == ".zip":
-            try:
-                with zipfile.ZipFile(src, "r") as z_in:
-                    tensor_member = _find_safetensors_in_zip(z_in)
-                    with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as z_out:
-                        for member in z_in.infolist():
-                            if member.is_dir():
-                                continue
-                            clean_member = _validate_zip_member(member)
-                            out_info = zipfile.ZipInfo(clean_member)
-                            out_info.compress_type = zipfile.ZIP_STORED if clean_member == tensor_member else zipfile.ZIP_DEFLATED
-                            with z_in.open(member) as handle, z_out.open(out_info, "w", force_zip64=True) as output:
-                                if clean_member == tensor_member:
-                                    modified_count, zeroed_count = _rewrite_safetensors_stream(
-                                        handle, output, standalone=False, total_bytes=member.file_size,
-                                        global_scale=g_scale, layer_scales=clean_layer_scales,
-                                        zero_modules=zero_set, edit_record=edit_record,
-                                    )
-                                else:
-                                    shutil.copyfileobj(handle, output, length=1024 * 1024)
-            except zipfile.BadZipFile as exc:
-                raise StudioError("DF618", f"Corrupt adapter zip archive: {exc}") from exc
-        elif src_suffix == ".safetensors":
-            with src.open("rb") as handle, tmp_path.open("wb") as output:
-                modified_count, zeroed_count = _rewrite_safetensors_stream(
-                    handle, output,
-                    standalone=True,
-                    total_bytes=src.stat().st_size,
-                    global_scale=g_scale,
-                    layer_scales=clean_layer_scales,
-                    zero_modules=zero_set,
-                    edit_record=edit_record,
-                )
-        else:
-            raise StudioError("DF618", f"Unsupported weights file format: {src.suffix or src.name}")
+        with os.fdopen(fd, "wb") as tmp_fh:
+            if src_suffix == ".zip":
+                try:
+                    with zipfile.ZipFile(src, "r") as z_in:
+                        tensor_member = _find_safetensors_in_zip(z_in)
+                        with zipfile.ZipFile(tmp_fh, "w", compression=zipfile.ZIP_DEFLATED) as z_out:
+                            for member in z_in.infolist():
+                                if member.is_dir():
+                                    continue
+                                clean_member = _validate_zip_member(member)
+                                out_info = zipfile.ZipInfo(clean_member)
+                                out_info.compress_type = zipfile.ZIP_STORED if clean_member == tensor_member else zipfile.ZIP_DEFLATED
+                                with z_in.open(member) as handle, z_out.open(out_info, "w", force_zip64=True) as output:
+                                    if clean_member == tensor_member:
+                                        modified_count, zeroed_count = _rewrite_safetensors_stream(
+                                            handle, output, standalone=False, total_bytes=member.file_size,
+                                            global_scale=g_scale, layer_scales=clean_layer_scales,
+                                            zero_modules=zero_set, edit_record=edit_record,
+                                        )
+                                    else:
+                                        shutil.copyfileobj(handle, output, length=1024 * 1024)
+                except zipfile.BadZipFile as exc:
+                    raise StudioError("DF618", f"Corrupt adapter zip archive: {exc}") from exc
+            elif src_suffix == ".safetensors":
+                with src.open("rb") as handle:
+                    modified_count, zeroed_count = _rewrite_safetensors_stream(
+                        handle, tmp_fh,
+                        standalone=True,
+                        total_bytes=src.stat().st_size,
+                        global_scale=g_scale,
+                        layer_scales=clean_layer_scales,
+                        zero_modules=zero_set,
+                        edit_record=edit_record,
+                    )
+            else:
+                raise StudioError("DF618", f"Unsupported weights file format: {src.suffix or src.name}")
+            tmp_fh.flush()
+            os.fsync(tmp_fh.fileno())
 
         os.replace(tmp_path, dst)
     except Exception:

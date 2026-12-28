@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from dataforge_workbench.security.paths import (
+    atomic_write_bytes,
+    atomic_write_text,
     destination_key,
     external_relative_path,
     is_link_metadata,
@@ -559,19 +561,20 @@ def _copy_artifact_tree(source: Path, destination: Path) -> None:
 def _copy_file_atomic(src: Path, dst: Path, *, source_fd: int | None = None) -> None:
     src, dst = Path(src), Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    staging = Path(tempfile.mkdtemp(prefix=f".{dst.name}.", dir=dst.parent))
+    tmp = staging / "new"
     try:
         if source_fd is None:
             snapshot_artifact(src, tmp, directory=False)
         else:
             snapshot_artifact_fd(source_fd, tmp)
-        tmp.replace(dst)
+        os.replace(tmp, dst)
     except Exception as exc:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
         if isinstance(exc, (OSError, ValueError)):
             raise StudioError("DF099", f"Unsafe or unreadable artifact source: {exc}") from exc
         raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _move_or_copy_dir_atomic(src: Path, dst: Path, *, source_fd: int | None = None) -> None:
@@ -682,18 +685,14 @@ def run_local_script(
         destinations.add(key)
         target = _safe_work_child(work_dir_resolved, remote_name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         if isinstance(content, Path):
-            _copy_file_atomic(content, tmp)
+            _copy_file_atomic(content, target)
         else:
-            tmp.write_bytes(content)
-        tmp.replace(target)
+            atomic_write_bytes(target, content)
 
     safe_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", str(job_tag or "local_job")).strip("._") or "local_job"
     script_path = work_dir_resolved / f"{safe_tag}.py"
-    script_tmp = script_path.with_name(f".{script_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    script_tmp.write_text(script, encoding="utf-8")
-    script_tmp.replace(script_path)
+    atomic_write_text(script_path, script)
 
     if cancel_event is not None and cancel_event.is_set():
         raise StudioRunCancelled("Cancelled by user")

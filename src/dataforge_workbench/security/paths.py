@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
 import time
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -41,6 +42,42 @@ def contained_destination(root: Path, name: str) -> Path:
     if not target.resolve().is_relative_to(root.resolve()):
         raise ValueError("External path escapes destination")
     return target
+
+
+def atomic_write_bytes(path: str | Path, data: bytes, *, mode: int | None = None) -> None:
+    """Write bytes to a private sibling temp file, then atomically replace the target.
+
+    The temporary name is unpredictable and created exclusively (mkstemp), so a
+    pre-planted symlink or hard link in the destination directory can neither be
+    followed nor clobbered. ``os.replace`` swaps the directory entry itself and
+    never follows a symlink at the final path component.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=str(target.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None:
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_path, mode)
+        os.replace(tmp_path, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def atomic_write_text(path: str | Path, text: str) -> None:
+    """Atomically write UTF-8 text using :func:`atomic_write_bytes`."""
+    atomic_write_bytes(path, text.encode("utf-8"))
 
 
 def is_link_metadata(metadata: os.stat_result) -> bool:
@@ -145,6 +182,44 @@ def _normalize_darwin_root_alias(path: Path) -> Path:
     if sys.platform == "darwin" and path.is_absolute() and len(path.parts) > 1 and path.parts[1] in {"var", "tmp", "etc"}:
         return Path("/private").joinpath(*path.parts[1:])
     return path
+
+
+def validate_local_destination(path: str | Path) -> Path:
+    """Validate an absolute local file destination without following links.
+
+    Used by RPCs that accept an arbitrary local destination path (such as
+    ``studio.colab.download_file``). Rejects relative paths, NUL bytes,
+    traversal components, symlink/reparse-point ancestors, and existing
+    non-regular targets. Returns the normalized path without resolving it.
+    """
+    raw = str(path)
+    if not raw or "\x00" in raw or len(raw) > 4096:
+        raise ValueError("destination must be a non-empty absolute path without NUL bytes")
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        raise ValueError("destination must be an absolute path")
+    if any(part in {"", ".", ".."} for part in candidate.parts[1:]):
+        raise ValueError("destination must not contain traversal components")
+    candidate = _normalize_darwin_root_alias(candidate)
+    current = candidate
+    first = True
+    while True:
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            metadata = None
+        if metadata is not None:
+            if is_link_metadata(metadata):
+                raise ValueError("destination must not contain symlinks or reparse points")
+            if first and not stat.S_ISREG(metadata.st_mode):
+                raise ValueError("destination must be a regular file path")
+            if not first and not stat.S_ISDIR(metadata.st_mode):
+                raise ValueError("destination parent must be a directory")
+        if current == current.parent:
+            break
+        current = current.parent
+        first = False
+    return candidate
 
 
 @contextlib.contextmanager

@@ -29,11 +29,13 @@ from dataforge_workbench.desktop.data_pages import (
 )
 from dataforge_workbench.security.paths import (
     artifact_tree_entries,
+    atomic_write_bytes,
     contained_destination,
     is_link_metadata,
     open_artifact_file,
     reject_link_ancestors,
     snapshot_artifact,
+    validate_local_destination,
 )
 from dataforge_workbench.security.secrets import (
     SECRET_GOOGLE_OAUTH_CLIENT,
@@ -1107,8 +1109,11 @@ class StudioService:
             self.secret_vault.set_json(SECRET_GOOGLE_OAUTH_CLIENT, client_payload)
             try:
                 global_oauth.parent.mkdir(parents=True, exist_ok=True)
-                global_oauth.write_text(json.dumps(client_payload, indent=2) + "\n", encoding="utf-8")
-                global_oauth.chmod(0o600)
+                atomic_write_bytes(
+                    global_oauth,
+                    (json.dumps(client_payload, indent=2) + "\n").encode("utf-8"),
+                    mode=0o600,
+                )
             except OSError:
                 pass
             if self.secret_vault.backend_name != "file_fallback" and saved_oauth.is_file():
@@ -1250,6 +1255,10 @@ class StudioService:
             raise StudioError("DF618", "remote_path must be a non-empty path without NUL bytes")
         if not clean_dest or "\x00" in clean_dest:
             raise StudioError("DF618", "destination must be a non-empty path without NUL bytes")
+        try:
+            dest_path = validate_local_destination(clean_dest)
+        except ValueError as exc:
+            raise StudioError("DF618", f"Invalid destination: {exc}") from exc
         if (
             isinstance(timeout_s, bool)
             or not isinstance(timeout_s, int)
@@ -1275,7 +1284,6 @@ class StudioService:
                 "Google Colab OAuth is not connected. Sign in with `dforge studio colab-login`.",
             )
         client = self._colab_client_factory(token)
-        dest_path = Path(clean_dest).expanduser().resolve()
         dl_res = client.download_file_to_path(
             dict(cached["connection_info"]),
             clean_remote,

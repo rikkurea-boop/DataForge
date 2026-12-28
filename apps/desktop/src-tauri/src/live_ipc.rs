@@ -3006,6 +3006,11 @@ fn validate_studio_phase_one(method: &str, map: &Map<String, Value>) -> Result<(
                 return Err(invalid("shard_size"));
             }
         }
+        "studio.colab.download_file" => {
+            if !valid_abs_path(value("destination")) {
+                return Err(invalid("destination"));
+            }
+        }
         "studio.vlm.finetune.launch" | "studio.whisper.finetune.launch" => {
             if method == "studio.whisper.finetune.launch" {
                 for key in ["epochs", "lora_r", "lora_alpha", "batch_size", "max_duration_ms"] {

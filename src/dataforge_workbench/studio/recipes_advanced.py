@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..security.paths import atomic_write_text
+
 MAX_CONSUMER_PARAMS_B = 70.0
 _ADAPTER_METHODS = frozenset({"lora", "dora", "rslora"})
 _PREFERENCE_METHODS = frozenset({"dpo", "kto", "simpo"})
@@ -98,10 +100,7 @@ def build_adapter_comparison_spec(
 def save_and_reload_recipe(spec: dict[str, Any], path: Path | str) -> dict[str, Any]:
     """Atomically save a recipe JSON and reload it verifying exact structural equality."""
     out = Path(path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    tmp.write_text(json.dumps(spec, indent=2, sort_keys=True), encoding="utf-8")
-    tmp.replace(out)
+    atomic_write_text(out, json.dumps(spec, indent=2, sort_keys=True))
     reloaded = json.loads(out.read_text(encoding="utf-8"))
     if reloaded != spec:
         raise ValueError("Recipe round-trip mismatch after reload")

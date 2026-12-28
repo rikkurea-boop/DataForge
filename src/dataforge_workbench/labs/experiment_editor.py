@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dataforge_workbench.security.paths import atomic_write_text
+
 
 def _state_digest(params: dict[str, Any]) -> str:
     encoded = json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -121,9 +123,7 @@ class ExperimentEditor:
                 for name, br in sorted(self.branches.items())
             },
         }
-        tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(out_path)
+        atomic_write_text(out_path, json.dumps(payload, indent=2, sort_keys=True))
         return out_path
 
     @classmethod

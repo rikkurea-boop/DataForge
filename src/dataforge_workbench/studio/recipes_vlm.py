@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dataforge_workbench.security.paths import external_relative_path
+from dataforge_workbench.security.paths import atomic_write_text, external_relative_path
 
 from .bundles import (
     DecodeBudget,
@@ -799,8 +799,10 @@ class TrlVlmSftRecipe:
             ],
         )
         if notebook_destination is not None:
-            notebook_destination.parent.mkdir(parents=True, exist_ok=True)
-            notebook_destination.write_text(json.dumps(notebook_dict, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            atomic_write_text(
+                notebook_destination,
+                json.dumps(notebook_dict, indent=2, ensure_ascii=False) + "\n",
+            )
 
         model_family = str(options.get("model_family") or "vlm")
         return JobPlan(

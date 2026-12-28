@@ -6,13 +6,14 @@ import ast
 import contextlib
 import inspect
 import json
-import os
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+from dataforge_workbench.security.paths import atomic_write_bytes
 
 from .colab import (
     DEFAULT_COLAB_SPECS,
@@ -692,11 +693,7 @@ class ColabComputeBackend:
                                 persisted_dl_events.extend(_sample_progress_events(artifact_dl_events))
                             else:
                                 raw_bytes = client.download_file_from_jupyter(connection_info, jpath)
-                                tmp_path = local_path.with_name(
-                                    f".{local_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-                                )
-                                tmp_path.write_bytes(raw_bytes)
-                                tmp_path.replace(local_path)
+                                atomic_write_bytes(local_path, raw_bytes)
                                 downloaded[local_key] = str(local_path)
                         except StudioRunCancelled:
                             raise

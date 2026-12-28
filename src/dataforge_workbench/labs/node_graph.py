@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dataforge_workbench.security.paths import atomic_write_text
+
 
 class CycleDetectedError(ValueError):
     """Raised when a directed graph contains an invalid cycle."""
@@ -129,9 +131,7 @@ class NodeGraph:
             ],
             "edges": [[s, d] for s, d in sorted(self.edges)],
         }
-        tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(out_path)
+        atomic_write_text(out_path, json.dumps(payload, indent=2, sort_keys=True))
         return out_path
 
     @classmethod
