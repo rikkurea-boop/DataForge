@@ -13,13 +13,19 @@ from ..research_map import (
     RevisionConflictError,
     SandboxedResearchRunner,
     SimulationSpec,
+    analyze_method_compatibility,
     append_negative_result,
+    attach_batch_resource,
     build_studio_handoff_spec,
     detect_formal_runtimes,
     evaluate_benchmark_aggregation,
     export_paper2skill,
+    get_batch,
+    get_compatibility_plan,
     heartbeat_session,
+    ingest_batch_sources,
     ingest_paper_source,
+    list_batches,
     list_compile_artifacts,
     list_negative_results,
     list_proof_receipts,
@@ -32,13 +38,16 @@ from ..research_map import (
     record_human_approval,
     record_hypothesis,
     register_session,
+    retry_batch_item,
     run_declarative_simulation,
     run_pre_gpu_smoke_checks,
+    save_compatibility_plan,
     simulate_m2n2,
     submit_compile_analysis,
     submit_compile_codegen,
     submit_compile_plan,
     unpack_experiment_bundle,
+    update_compatibility_constraints,
     upsert_decision,
     verify_lean4_obligation,
     verify_m2n2_exhaustive_3x3,
@@ -66,6 +75,14 @@ def add_research_map_subparsers(commands):
         "compare",
         "export-bundle",
         "ingest",
+        "batch-ingest",
+        "batch-list",
+        "batch-get",
+        "batch-retry",
+        "batch-attach",
+        "compat-analyze",
+        "compat-get",
+        "compat-constraints",
         "pack",
         "unpack",
         "upgrade-v2",
@@ -74,6 +91,7 @@ def add_research_map_subparsers(commands):
         "discrepancy-resolve",
         "invalidate",
         "skill-export",
+        "skill-search",
         "session-register",
         "session-heartbeat",
         "session-list",
@@ -100,11 +118,38 @@ def add_research_map_subparsers(commands):
         p = actions.add_parser(action)
         p.add_argument("--json", action="store_true")
         p.add_argument("--workspace", type=Path, default=Path.cwd())
-        if action in ("list-examples", "list-projects"):
+        if action in ("list-examples", "list-projects", "batch-list"):
             continue
         if action == "init":
             p.add_argument("example_id", choices=EXAMPLES)
             p.add_argument("--project-id")
+            continue
+        if action == "batch-ingest":
+            p.add_argument("project_id")
+            p.add_argument("--payload")
+            p.add_argument("--source", action="append", default=[])
+            p.add_argument("--dataforge-project-id")
+            p.add_argument("--expected-revision", type=int)
+            continue
+        if action == "batch-retry":
+            p.add_argument("project_id")
+            p.add_argument("--item-id", required=True)
+            p.add_argument("--source")
+            p.add_argument("--expected-revision", type=int)
+            continue
+        if action == "batch-attach":
+            p.add_argument("project_id")
+            p.add_argument("--item-id", required=True)
+            p.add_argument("--payload", required=True)
+            p.add_argument("--expected-revision", type=int)
+            continue
+        if action in ("compat-analyze", "compat-constraints"):
+            p.add_argument("project_id")
+            p.add_argument("--payload", required=True)
+            p.add_argument("--expected-revision", type=int)
+            continue
+        if action == "compat-get":
+            p.add_argument("project_id")
             continue
         if action in ("ingest", "unpack"):
             p.add_argument("source")
@@ -126,6 +171,11 @@ def add_research_map_subparsers(commands):
             continue
         if action == "session-list":
             p.add_argument("--stale-after", type=int, default=300)
+            continue
+        if action == "skill-search":
+            p.add_argument("--query", required=True)
+            p.add_argument("--project-id", default=None)
+            p.add_argument("--limit", type=int, default=5)
             continue
         if action == "oracle-verify":
             p.add_argument(
@@ -407,6 +457,36 @@ def _execute(args):
         return report
     if action == "formal-status":
         return {"formal_runtimes": detect_formal_runtimes()}
+    if action == "batch-list":
+        return list_batches(args.workspace)
+    if action == "skill-search":
+        from ..research_map.skill_retrieval import SKILL_INDEX_RELPATH, SkillIndex
+        from ..security.paths import reject_link_ancestors
+
+        reject_link_ancestors(args.workspace)
+        db_path = args.workspace / SKILL_INDEX_RELPATH
+        if db_path.is_symlink():
+            raise ValueError("Refusing symlink skill index path")
+        if not db_path.is_file():
+            return {
+                "status": "index_missing",
+                "index_exists": False,
+                "query": args.query,
+                "project_id": args.project_id,
+                "results": [],
+                "total_matches": 0,
+                "total_intro_tokens": 0,
+                "truncated": False,
+            }
+        if not args.project_id:
+            raise ValueError("--project-id is required when searching an existing skill index")
+        with SkillIndex(workspace=args.workspace, expected_project_id=args.project_id) as idx:
+            payload = idx.search_skills(
+                args.query,
+                project_id=args.project_id,
+                limit=args.limit,
+            ).to_dict()
+        return {"status": "ok", "index_exists": True, **payload}
     pid = args.project_id
 
     def _load_json_arg(raw_value):
@@ -553,6 +633,100 @@ def _execute(args):
         )
     if action == "invalidate":
         return store.invalidate_claims(pid, args.level, args.hash)
+    if action == "batch-list":
+        return list_batches(args.workspace)
+    if action == "batch-get":
+        return get_batch(args.workspace, pid)
+    if action == "batch-ingest":
+        sources = list(args.source or [])
+        df_pid = args.dataforge_project_id
+        if args.payload:
+            raw = args.payload
+            if not raw.lstrip().startswith("{"):
+                path = Path(raw)
+                if (
+                    path.is_symlink()
+                    or not path.is_file()
+                    or ".secrets" in path.resolve().as_posix().lower().split("/")
+                ):
+                    raise ValueError("Expected regular payload file")
+                raw = path.read_text(encoding="utf-8")
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("Expected JSON object payload")
+            extra = parsed.get("sources")
+            if extra is not None:
+                if not isinstance(extra, list):
+                    raise ValueError("Expected sources list")
+                sources.extend(extra)
+            df_pid = df_pid or parsed.get("dataforge_project_id")
+        return ingest_batch_sources(
+            args.workspace,
+            pid,
+            sources,
+            dataforge_project_id=df_pid,
+            expected_revision=args.expected_revision,
+        )
+    if action == "batch-retry":
+        return retry_batch_item(
+            args.workspace,
+            pid,
+            args.item_id,
+            source=args.source,
+            expected_revision=args.expected_revision,
+        )
+    if action == "batch-attach":
+        raw = args.payload
+        if not raw.lstrip().startswith("{"):
+            path = Path(raw)
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or ".secrets" in path.resolve().as_posix().lower().split("/")
+            ):
+                raise ValueError("Expected regular payload file")
+            raw = path.read_text(encoding="utf-8")
+        return attach_batch_resource(
+            args.workspace,
+            pid,
+            args.item_id,
+            json.loads(raw),
+            expected_revision=args.expected_revision,
+        )
+    if action == "compat-get":
+        return get_compatibility_plan(args.workspace, pid)
+    if action in ("compat-analyze", "compat-constraints"):
+        raw = args.payload
+        if not raw.lstrip().startswith("{"):
+            path = Path(raw)
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or ".secrets" in path.resolve().as_posix().lower().split("/")
+            ):
+                raise ValueError("Expected regular payload file")
+            raw = path.read_text(encoding="utf-8")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected JSON object payload")
+        if action == "compat-constraints":
+            constraints_obj = parsed.get("constraints", parsed)
+            return update_compatibility_constraints(
+                args.workspace,
+                pid,
+                constraints_obj,
+                expected_revision=args.expected_revision,
+            )
+        methods = parsed.get("methods")
+        if not isinstance(methods, list):
+            raise ValueError("compat-analyze requires 'methods' list")
+        return save_compatibility_plan(
+            args.workspace,
+            pid,
+            methods,
+            parsed.get("constraints"),
+            expected_revision=args.expected_revision,
+        )
     if action == "ingest":
         source_arg = args.source
         if getattr(args, "text", None):

@@ -6,8 +6,11 @@ import struct
 import sys
 from pathlib import Path
 
+from dataforge_workbench.security.paths import reject_link_ancestors
 from dataforge_workbench.studio import (
+    StudioError,
     lora_surgery,
+    merge_stack,
     quant_preservation,
     spectral_surgery,
 )
@@ -85,6 +88,15 @@ def _demo(directory: Path):
     return {"synthetic": True, "merge": merge, "quant_plan": plan, "pareto": sweep}
 
 
+def _load_json_file(path: Path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected regular JSON file: {path}")
+    reject_link_ancestors(path)
+    def _reject_non_finite(token: str):
+        raise ValueError(f"Non-finite JSON constant rejected: {token}")
+    return json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_non_finite)
+
+
 def _run(args: argparse.Namespace):
     if args.surgery_command == "lora-merge":
         return lora_surgery.merge_lora_safetensors_adapters(
@@ -108,6 +120,26 @@ def _run(args: argparse.Namespace):
         return spectral_surgery.evaluate_pareto_sweep(
             candidates, max_ppl_delta=args.max_ppl_delta, max_kl_divergence=args.max_kl
         )
+    if args.surgery_command == "merge-stack-preview":
+        raw_plan = _load_json_file(args.plan)
+        if isinstance(raw_plan, dict):
+            raw_steps = raw_plan.get("steps")
+        else:
+            raw_steps = raw_plan
+        if not isinstance(raw_steps, list) or not all(isinstance(item, dict) for item in raw_steps):
+            raise ValueError("Plan JSON must be a list of step objects or an object with a 'steps' list")
+        tensors = _load_json_file(args.tensors)
+        if not isinstance(tensors, dict):
+            raise ValueError("Tensors JSON must be an object mapping tensor names to 2D matrices")
+        steps = [merge_stack.MergeStackStep.from_dict(item) for item in raw_steps]
+        return merge_stack.preview_merge_stack(steps, tensors, family=args.family).to_dict()
+    if args.surgery_command == "merge-stack-gate":
+        return merge_stack.evaluate_export_gate(
+            args.stack_id,
+            args.current_digest,
+            impact_verdict=args.verdict,
+            evaluated_digest=args.evaluated_digest,
+        ).to_dict()
     return _demo(args.output_dir)
 
 
@@ -125,7 +157,7 @@ def surgery_command(args: argparse.Namespace) -> int:
                 allow_nan=False,
             )
         )
-    except (OSError, ValueError, OverflowError, struct.error) as exc:
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, struct.error, StudioError) as exc:
         print(json.dumps({"error": str(exc)}) if args.json else str(exc))
         return 2
     return 0

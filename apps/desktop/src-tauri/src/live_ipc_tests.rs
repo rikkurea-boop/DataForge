@@ -1571,3 +1571,123 @@ fn secrets_set_dry_run_redacts_secret_value() {
     assert!(!hf_dry.to_string().contains("hf_super_secret_token_123"));
     assert!(seen.lock().unwrap().is_empty());
 }
+
+#[test]
+fn df123_live_rpc_enforces_project_target_and_stale_session() {
+    let base = std::env::temp_dir().join(format!("df123-live-rpc-{}", Uuid::new_v4()));
+    let make_ws = |name: &str, pid: &str| {
+        let dir = base.join(name);
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        std::fs::create_dir_all(dir.join("artifacts")).unwrap();
+        std::fs::create_dir_all(dir.join(".dataforge")).unwrap();
+        std::fs::write(dir.join("state").join("dataforge.sqlite"), b"sqlite").unwrap();
+        std::fs::write(
+            dir.join(".dataforge").join("project.json"),
+            serde_json::json!({
+                "schema_version": 1,
+                "project_id": pid,
+                "display_name": name,
+                "origin": "created"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        dir
+    };
+    let dir_a = make_ws("alpha", "proj-alpha-11111111");
+    let dir_b = make_ws("beta", "proj-beta-22222222");
+
+    let live = LiveState::default();
+    {
+        let mut g = live.inner.lock().unwrap();
+        g.enabled = true;
+        g.port = 45679;
+        g.token = SecretString::from("secret-test-token-123");
+    }
+    let prefs = Mutex::new(crate::WorkspacePreference {
+        workspace: Some(dir_a.clone()),
+        recent_workspaces: vec![dir_a.clone(), dir_b.clone()],
+        ..crate::WorkspacePreference::default()
+    });
+    let calls = Mutex::new(Vec::<String>::new());
+    let handler = |method: &str, _: &Value| -> Result<Value, String> {
+        calls.lock().unwrap().push(method.to_owned());
+        Ok(serde_json::json!({ "ok": true }))
+    };
+    let target = RpcTarget::Mock {
+        preferences: &prefs,
+        handler: &handler,
+    };
+
+    // 1. Mismatched project_id (authorized A, target B) -> fails closed with project_mismatch!
+    let mismatch = handle_live_rpc_with_ws(
+        Value::String("m1".to_owned()),
+        &serde_json::json!({
+            "method": "review.accept",
+            "expected_project_id": "proj-alpha-11111111",
+            "workspace": dir_b,
+            "payload": { "review_id": "rev-1", "expected_version": 1 }
+        }),
+        &live,
+        &target,
+        None,
+    );
+    assert_eq!(mismatch["ok"], false);
+    assert_eq!(mismatch["errorDetail"]["code"], "project_mismatch");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // 2. Empty expected_project_id -> fails closed with project_required!
+    let empty_id = handle_live_rpc_with_ws(
+        Value::String("m2".to_owned()),
+        &serde_json::json!({
+            "method": "review.accept",
+            "expected_project_id": "   ",
+            "workspace": dir_a,
+            "payload": { "review_id": "rev-1", "expected_version": 1 }
+        }),
+        &live,
+        &target,
+        None,
+    );
+    assert_eq!(empty_id["ok"], false);
+    assert_eq!(empty_id["errorDetail"]["code"], "project_required");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // 3. Stale session generation -> fails closed with stale_session!
+    let stale = handle_live_rpc_with_ws(
+        Value::String("m3".to_owned()),
+        &serde_json::json!({
+            "method": "review.accept",
+            "expected_project_id": "proj-alpha-11111111",
+            "expected_generation": 999,
+            "workspace": dir_a,
+            "payload": { "review_id": "rev-1", "expected_version": 1 }
+        }),
+        &live,
+        &target,
+        None,
+    );
+    assert_eq!(stale["ok"], false);
+    assert_eq!(stale["errorDetail"]["code"], "stale_session");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // 4. Matching project_id and generation succeeds!
+    let active_gen = crate::workspace_prefs::current_workspace_generation(&prefs.lock().unwrap());
+    let ok = handle_live_rpc_with_ws(
+        Value::String("m4".to_owned()),
+        &serde_json::json!({
+            "method": "review.accept",
+            "expected_project_id": "proj-alpha-11111111",
+            "expected_generation": active_gen,
+            "workspace": dir_a,
+            "payload": { "review_id": "rev-1", "expected_version": 1 }
+        }),
+        &live,
+        &target,
+        None,
+    );
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert_eq!(*calls.lock().unwrap(), vec!["review.accept".to_owned()]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}

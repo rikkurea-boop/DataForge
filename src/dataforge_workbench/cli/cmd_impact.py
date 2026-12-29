@@ -17,7 +17,62 @@ from dataforge_workbench.impact import (
     redact_provenance,
 )
 from dataforge_workbench.impact.report_export import _report_value
+from dataforge_workbench.security.paths import reject_link_ancestors
 from dataforge_workbench.state.repository import DatabaseError
+
+
+def _load_json_file(path: Path) -> Any:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected regular JSON file: {path.name}")
+    reject_link_ancestors(path)
+    def _reject_non_finite(token: str) -> Any:
+        raise ValueError(f"Non-finite JSON constant rejected: {token}")
+    return json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=_reject_non_finite)
+
+
+def _run_offline_operation(args: argparse.Namespace) -> dict[str, Any]:
+    from dataforge_workbench.impact.retrieval_gate import (
+        ExpertRoutingProfile,
+        RetrievalQueryCase,
+        RetrievalRunResult,
+        compare_moe_routing,
+        compute_expert_balance_metrics,
+        evaluate_retrieval_gate,
+    )
+
+    if args.impact_command == "retrieval-gate":
+        raw_cases = _load_json_file(args.cases)
+        if isinstance(raw_cases, dict):
+            raw_cases = raw_cases.get("cases")
+        if not isinstance(raw_cases, list) or not all(isinstance(item, dict) for item in raw_cases):
+            raise ValueError("Cases JSON must be an array of query case objects or {'cases': [...]}")
+        raw_baseline = _load_json_file(args.baseline)
+        raw_candidate = _load_json_file(args.candidate)
+        if not isinstance(raw_baseline, dict) or not isinstance(raw_candidate, dict):
+            raise ValueError("Baseline and candidate JSON files must be objects")
+        cases = [RetrievalQueryCase.from_dict(item) for item in raw_cases]
+        baseline = RetrievalRunResult.from_dict(raw_baseline)
+        candidate = RetrievalRunResult.from_dict(raw_candidate)
+        return evaluate_retrieval_gate(
+            cases,
+            baseline,
+            candidate,
+            primary_metric=args.primary_metric,
+            eval_split=args.eval_split,
+            min_query_count=args.min_query_count,
+        ).to_dict()
+    raw_profile = _load_json_file(args.profile)
+    if not isinstance(raw_profile, dict):
+        raise TypeError("Profile JSON must be an object")
+    profile = ExpertRoutingProfile.from_dict(raw_profile)
+    payload: dict[str, Any] = {"metrics": compute_expert_balance_metrics(profile).to_dict()}
+    if args.baseline is not None:
+        raw_baseline = _load_json_file(args.baseline)
+        if not isinstance(raw_baseline, dict):
+            raise TypeError("Baseline profile JSON must be an object")
+        baseline_profile = ExpertRoutingProfile.from_dict(raw_baseline)
+        payload["comparison"] = compare_moe_routing(baseline_profile, profile).to_dict()
+    return payload
 
 
 def _train_digests(path: Path | None) -> list[str] | None:
@@ -86,9 +141,12 @@ def _run_operation(svc: ImpactService, args: argparse.Namespace) -> dict[str, An
 
 def _impact_command(args: argparse.Namespace, json_output: bool) -> int:
     try:
-        with ImpactService(args.workspace) as svc:
-            result = _run_operation(svc, args)
-    except (OSError, RuntimeError, ValueError, TypeError, DatabaseError) as exc:
+        if args.impact_command in {"retrieval-gate", "moe-balance"}:
+            result = _run_offline_operation(args)
+        else:
+            with ImpactService(args.workspace) as svc:
+                result = _run_operation(svc, args)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, DatabaseError) as exc:
         message = redact_provenance(str(exc))
         code = exc.code if isinstance(exc, ImpactError) else "DF701"
         if json_output:

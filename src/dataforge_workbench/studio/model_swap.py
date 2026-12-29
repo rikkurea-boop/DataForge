@@ -1,15 +1,34 @@
 """Paired artifact evidence and confirmed transitions for a stable serving alias."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 from dataforge_workbench.impact import mcnemar_exact_test
 
 from .eval_lab import EvalRubricSpec, EvalSuiteRequest, grade_rubric_suite
 from .models import StudioError, require_text, utc_now_iso
+from .swap_evidence import (
+    SWAP_STATE_SCHEMA,
+    ManualOverrideAuthorization,
+    SwapAuthorization,
+    SwapErrorCode,
+    SwapEvidenceError,
+    SwapMode,
+    SwapPolicy,
+    SwapVerificationResult,
+    SwapVerificationVerdict,
+    load_swap_state,
+    normalize_swap_mode,
+    persist_swap_state,
+    verify_swap_evidence_binding,
+)
 from .training_handoff import verify_artifact
 
 SCORE_SOURCES = frozenset({"live_eval", "machine_run", "user_imported"})
@@ -392,7 +411,7 @@ def _validate_swap_evidence(
 
 
 class ModelSwapController:
-    """Record a transition only after the serving integration reports the target digest."""
+    """Record a transition only after evidence binding and served-digest verification."""
 
     def __init__(
         self,
@@ -400,13 +419,84 @@ class ModelSwapController:
         active_sha256: str,
         *,
         active_artifact_ref: str | None = None,
+        active_adapter_sha256: str | None = None,
+        state_path: str | Path | None = None,
     ):
         self.api_model_id = require_text(api_model_id, "api_model_id")
         self.active_sha256 = _sha(active_sha256)
-        self.previous_sha256 = None
+        self.previous_sha256: str | None = None
         self.active_artifact_ref = active_artifact_ref
-        self.previous_artifact_ref = None
-        self.history = []
+        self.previous_artifact_ref: str | None = None
+        self.active_adapter_sha256 = (
+            _sha(active_adapter_sha256) if active_adapter_sha256 is not None else None
+        )
+        self.previous_adapter_sha256: str | None = None
+        self.pending_swap: dict[str, Any] | None = None
+        self.history: list[dict[str, Any]] = []
+        self.audit_log: list[dict[str, Any]] = []
+        self.state_path = Path(state_path) if state_path is not None else None
+
+    @classmethod
+    def from_state(cls, state_path: str | Path) -> ModelSwapController:
+        """Restore serving pointer, pending marker, history, and audit trail fail-closed."""
+        state = load_swap_state(state_path)
+        controller = cls(
+            state["api_model_id"],
+            state["active_sha256"],
+            active_artifact_ref=state["active_artifact_ref"],
+            active_adapter_sha256=state["active_adapter_sha256"],
+            state_path=state_path,
+        )
+        controller.previous_sha256 = state["previous_sha256"]
+        controller.previous_artifact_ref = state["previous_artifact_ref"]
+        controller.previous_adapter_sha256 = state["previous_adapter_sha256"]
+        controller.pending_swap = (
+            dict(state["pending_swap"]) if isinstance(state["pending_swap"], Mapping) else None
+        )
+        controller.history = [dict(item) for item in state["history"]]
+        controller.audit_log = [dict(item) for item in state["audit_log"]]
+        return controller
+
+    def _state_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": SWAP_STATE_SCHEMA,
+            "api_model_id": self.api_model_id,
+            "active_sha256": self.active_sha256,
+            "previous_sha256": self.previous_sha256,
+            "active_artifact_ref": self.active_artifact_ref,
+            "previous_artifact_ref": self.previous_artifact_ref,
+            "active_adapter_sha256": self.active_adapter_sha256,
+            "previous_adapter_sha256": self.previous_adapter_sha256,
+            "pending_swap": self.pending_swap,
+            "history": self.history,
+            "audit_log": self.audit_log,
+        }
+
+    def save_state(self) -> str | None:
+        """Atomically persist controller state when state_path is configured."""
+        if self.state_path is None:
+            return None
+        return persist_swap_state(self.state_path, self._state_payload())
+
+    def _record_audit(self, entry: dict[str, Any]) -> None:
+        self.audit_log.append(entry.copy())
+        self.save_state()
+
+    def _resolve_swap_mode(
+        self,
+        swap_mode: SwapMode | str | None,
+        *,
+        has_policy_signals: bool,
+        manual_override: ManualOverrideAuthorization | None,
+    ) -> SwapMode:
+        explicit = normalize_swap_mode(swap_mode)
+        if explicit is not None:
+            return explicit
+        if has_policy_signals:
+            return SwapMode.POLICY_GATED
+        if manual_override is not None:
+            return SwapMode.MANUAL_OVERRIDE
+        return SwapMode.LEGACY
 
     def swap(
         self,
@@ -415,60 +505,347 @@ class ModelSwapController:
         confirmed: bool,
         served_sha256_fn: Callable[[], str],
         candidate_artifact_ref: str | None = None,
+        candidate_model_id: str | None = None,
+        adapter_sha256: str | None = None,
         comparison: Mapping | None = None,
         require_live_eval: bool = False,
         release_artifact_sha256: str | None = None,
         aa_noise_band: float | None = None,
+        swap_mode: SwapMode | str | None = None,
+        policy: SwapPolicy | None = None,
+        authorization: SwapAuthorization | None = None,
+        verification_scope: Mapping[str, Any] | None = None,
+        artifact_paths: Mapping[str, str | Path] | None = None,
+        artifact_hashes: Mapping[str, str] | None = None,
+        evidence_paths: Mapping[str, str | Path] | None = None,
+        evidence_hashes: Mapping[str, str] | None = None,
+        baseline_artifact_path: str | Path | None = None,
+        candidate_artifact_path: str | Path | None = None,
+        adapter_artifact_path: str | Path | None = None,
+        manual_override: ManualOverrideAuthorization | None = None,
+        apply_swap_fn: Callable[[str], str | None] | None = None,
+        restore_fn: Callable[[str], str | None] | None = None,
     ):
         if confirmed is not True:
-            raise StudioError("DF618", "Explicit confirmation required")
+            raise SwapEvidenceError(
+                SwapErrorCode.CONFIRMATION_REQUIRED, "Explicit confirmation required"
+            )
         target = _sha(candidate_sha256)
         if target == self.active_sha256:
-            raise StudioError("DF618", "No distinct target artifact")
-        evidence = _validate_swap_evidence(
-            active_sha256=self.active_sha256,
-            target_sha256=target,
-            comparison=comparison,
-            require_live_eval=require_live_eval,
-            release_artifact_sha256=release_artifact_sha256,
-            aa_noise_band=aa_noise_band,
+            raise SwapEvidenceError(
+                SwapErrorCode.NO_DISTINCT_TARGET, "No distinct target artifact"
+            )
+
+        has_policy_signals = any(
+            item is not None
+            for item in (
+                policy,
+                authorization,
+                verification_scope,
+                artifact_paths,
+                artifact_hashes,
+                evidence_paths,
+                evidence_hashes,
+                baseline_artifact_path,
+                candidate_artifact_path,
+                adapter_artifact_path,
+                adapter_sha256,
+                candidate_model_id,
+            )
         )
+        effective_mode = self._resolve_swap_mode(
+            swap_mode,
+            has_policy_signals=has_policy_signals,
+            manual_override=manual_override,
+        )
+
+        try:
+            verification = verify_swap_evidence_binding(
+                api_model_id=self.api_model_id,
+                active_sha256=self.active_sha256,
+                candidate_sha256=target,
+                swap_mode=effective_mode,
+                candidate_model_id=candidate_model_id,
+                adapter_sha256=adapter_sha256,
+                release_artifact_sha256=release_artifact_sha256,
+                policy=policy,
+                authorization=authorization,
+                manual_override=manual_override,
+                comparison=comparison,
+                verification_scope=verification_scope,
+                artifact_paths=artifact_paths,
+                artifact_hashes=artifact_hashes,
+                evidence_paths=evidence_paths,
+                evidence_hashes=evidence_hashes,
+                baseline_artifact_path=baseline_artifact_path,
+                candidate_artifact_path=candidate_artifact_path,
+                adapter_artifact_path=adapter_artifact_path,
+            )
+            evidence: dict[str, Any] = {}
+            if effective_mode != SwapMode.MANUAL_OVERRIDE:
+                effective_noise_band = (
+                    aa_noise_band
+                    if aa_noise_band is not None
+                    else (policy.aa_noise_band if policy is not None else None)
+                )
+                effective_require_live = require_live_eval or (
+                    effective_mode == SwapMode.POLICY_GATED
+                    and (policy.require_live_eval if policy is not None else True)
+                    and comparison is not None
+                )
+                evidence = _validate_swap_evidence(
+                    active_sha256=self.active_sha256,
+                    target_sha256=target,
+                    comparison=comparison,
+                    require_live_eval=effective_require_live,
+                    release_artifact_sha256=release_artifact_sha256,
+                    aa_noise_band=effective_noise_band,
+                )
+            if effective_mode != SwapMode.LEGACY:
+                evidence.update(verification.to_receipt_fields())
+        except SwapEvidenceError as exc:
+            self._record_audit(
+                {
+                    "action": "swap_rejected",
+                    "api_model_id": self.api_model_id,
+                    "verified": False,
+                    "verification_verdict": SwapVerificationVerdict.REJECTED.value,
+                    "swap_mode": effective_mode.value,
+                    "previous_sha256": self.active_sha256,
+                    "target_sha256": target,
+                    "error_code": exc.reason_code.value,
+                    "error": exc.message,
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            raise
+        except StudioError as exc:
+            self._record_audit(
+                {
+                    "action": "swap_rejected",
+                    "api_model_id": self.api_model_id,
+                    "verified": False,
+                    "verification_verdict": SwapVerificationVerdict.REJECTED.value,
+                    "swap_mode": effective_mode.value,
+                    "previous_sha256": self.active_sha256,
+                    "target_sha256": target,
+                    "error_code": SwapErrorCode.COMPARISON_REJECTED.value,
+                    "error": exc.message,
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            raise
+
         return self._transition(
             "swap",
             target,
             confirmed,
             served_sha256_fn,
             target_artifact_ref=candidate_artifact_ref,
+            target_adapter_sha256=verification.adapter_sha256,
             evidence=evidence,
+            apply_swap_fn=apply_swap_fn,
+            restore_fn=restore_fn,
         )
 
-    def rollback(self, *, confirmed: bool, served_sha256_fn: Callable[[], str]):
+    def rollback(
+        self,
+        *,
+        confirmed: bool,
+        served_sha256_fn: Callable[[], str],
+        apply_swap_fn: Callable[[str], str | None] | None = None,
+    ):
         return self._transition(
             "rollback",
             self.previous_sha256,
             confirmed,
             served_sha256_fn,
             target_artifact_ref=self.previous_artifact_ref,
+            target_adapter_sha256=self.previous_adapter_sha256,
+            apply_swap_fn=apply_swap_fn,
         )
+
+    def _attempt_restore(
+        self,
+        *,
+        previous_sha: str,
+        served_sha256_fn: Callable[[], str],
+        apply_swap_fn: Callable[[str], str | None] | None,
+        restore_fn: Callable[[str], str | None] | None,
+    ) -> tuple[bool, bool, str | None, str | None]:
+        restorer = restore_fn if restore_fn is not None else apply_swap_fn
+        if restorer is None:
+            return False, False, None, None
+        try:
+            restorer(previous_sha)
+            restored_served = served_sha256_fn()
+        except Exception as exc:  # noqa: BLE001 — fail-closed rollback boundary for arbitrary runtime errors
+            return True, False, None, str(exc)
+        ok = restored_served == previous_sha
+        return True, ok, restored_served, None if ok else "Restored served SHA-256 mismatch"
 
     def _transition(
         self,
-        action,
-        target,
-        confirmed,
-        served_sha256_fn,
+        action: str,
+        target: str | None,
+        confirmed: bool,
+        served_sha256_fn: Callable[[], str],
         *,
         target_artifact_ref: str | None = None,
-        evidence: dict | None = None,
+        target_adapter_sha256: str | None = None,
+        evidence: dict[str, Any] | None = None,
+        apply_swap_fn: Callable[[str], str | None] | None = None,
+        restore_fn: Callable[[str], str | None] | None = None,
     ):
         if confirmed is not True:
-            raise StudioError("DF618", "Explicit confirmation required")
+            raise SwapEvidenceError(
+                SwapErrorCode.CONFIRMATION_REQUIRED, "Explicit confirmation required"
+            )
         if target is None or _sha(target) == self.active_sha256:
-            raise StudioError("DF618", "No distinct target artifact")
-        served = served_sha256_fn()
+            raise SwapEvidenceError(
+                SwapErrorCode.NO_DISTINCT_TARGET, "No distinct target artifact"
+            )
+
+        previous_sha = self.active_sha256
+        if apply_swap_fn is not None:
+            self.pending_swap = {
+                "action": action,
+                "previous_sha256": previous_sha,
+                "target_sha256": target,
+                "target_artifact_ref": target_artifact_ref,
+                "started_at": utc_now_iso(),
+            }
+            self.save_state()
+            try:
+                apply_swap_fn(target)
+            except Exception as exc:
+                attempted, restored_ok, restored_served, restore_error = self._attempt_restore(
+                    previous_sha=previous_sha,
+                    served_sha256_fn=served_sha256_fn,
+                    apply_swap_fn=apply_swap_fn,
+                    restore_fn=restore_fn,
+                )
+                self.pending_swap = None
+                err_code = (
+                    SwapErrorCode.ROLLBACK_FAILED
+                    if attempted and not restored_ok
+                    else SwapErrorCode.LOAD_FAILED
+                )
+                self._record_audit(
+                    {
+                        "action": f"{action}_failed",
+                        "api_model_id": self.api_model_id,
+                        "verified": False,
+                        "previous_sha256": previous_sha,
+                        "target_sha256": target,
+                        "active_sha256_after": self.active_sha256,
+                        "rollback_attempted": attempted,
+                        "rollback_verified": restored_ok,
+                        "restored_served_sha256": restored_served,
+                        "error_code": err_code.value,
+                        "error": str(exc),
+                        "restore_error": restore_error,
+                        "timestamp": utc_now_iso(),
+                    }
+                )
+                raise SwapEvidenceError(
+                    err_code,
+                    (
+                        f"Swap failed and rollback verification failed: {restore_error}"
+                        if err_code == SwapErrorCode.ROLLBACK_FAILED
+                        else f"Mid-swap load failed; previous serving model retained: {exc}"
+                    ),
+                    details={
+                        "rollback_attempted": attempted,
+                        "rollback_verified": restored_ok,
+                        "active_sha256": self.active_sha256,
+                    },
+                ) from exc
+
+        try:
+            served = served_sha256_fn()
+        except Exception as exc:
+            attempted, restored_ok, restored_served, restore_error = self._attempt_restore(
+                previous_sha=previous_sha,
+                served_sha256_fn=served_sha256_fn,
+                apply_swap_fn=apply_swap_fn,
+                restore_fn=restore_fn,
+            )
+            self.pending_swap = None
+            err_code = (
+                SwapErrorCode.ROLLBACK_FAILED
+                if attempted and not restored_ok
+                else SwapErrorCode.LOAD_FAILED
+            )
+            self._record_audit(
+                {
+                    "action": f"{action}_failed",
+                    "api_model_id": self.api_model_id,
+                    "verified": False,
+                    "previous_sha256": previous_sha,
+                    "target_sha256": target,
+                    "active_sha256_after": self.active_sha256,
+                    "rollback_attempted": attempted,
+                    "rollback_verified": restored_ok,
+                    "restored_served_sha256": restored_served,
+                    "error_code": err_code.value,
+                    "error": str(exc),
+                    "restore_error": restore_error,
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            raise SwapEvidenceError(
+                err_code,
+                f"Served model probe failed during swap: {exc}",
+            ) from exc
+
         if served != target:
-            raise StudioError("DF618", "Served SHA-256 mismatch")
-        receipt = {
+            attempted, restored_ok, restored_served, restore_error = self._attempt_restore(
+                previous_sha=previous_sha,
+                served_sha256_fn=served_sha256_fn,
+                apply_swap_fn=apply_swap_fn,
+                restore_fn=restore_fn,
+            )
+            self.pending_swap = None
+            err_code = (
+                SwapErrorCode.ROLLBACK_FAILED
+                if attempted and not restored_ok
+                else SwapErrorCode.SERVED_DIGEST_MISMATCH
+            )
+            self._record_audit(
+                {
+                    "action": f"{action}_failed",
+                    "api_model_id": self.api_model_id,
+                    "verified": False,
+                    "previous_sha256": previous_sha,
+                    "target_sha256": target,
+                    "served_sha256": served,
+                    "active_sha256_after": self.active_sha256,
+                    "rollback_attempted": attempted,
+                    "rollback_verified": restored_ok,
+                    "restored_served_sha256": restored_served,
+                    "error_code": err_code.value,
+                    "error": "Served SHA-256 mismatch",
+                    "restore_error": restore_error,
+                    "timestamp": utc_now_iso(),
+                }
+            )
+            raise SwapEvidenceError(
+                err_code,
+                (
+                    f"Served SHA-256 mismatch and rollback failed: {restore_error}"
+                    if err_code == SwapErrorCode.ROLLBACK_FAILED
+                    else "Served SHA-256 mismatch"
+                ),
+                details={
+                    "expected": target,
+                    "served": served,
+                    "rollback_attempted": attempted,
+                    "rollback_verified": restored_ok,
+                },
+            )
+
+        receipt: dict[str, Any] = {
             "action": action,
             "api_model_id": self.api_model_id,
             "verified": True,
@@ -480,10 +857,33 @@ class ModelSwapController:
             "timestamp": utc_now_iso(),
             **(evidence or {}),
         }
+        self.pending_swap = None
         self.previous_sha256, self.active_sha256 = self.active_sha256, target
         self.previous_artifact_ref, self.active_artifact_ref = (
             self.active_artifact_ref,
             target_artifact_ref,
         )
+        self.previous_adapter_sha256, self.active_adapter_sha256 = (
+            self.active_adapter_sha256,
+            target_adapter_sha256,
+        )
         self.history.append(receipt.copy())
+        self.audit_log.append(receipt.copy())
+        self.save_state()
         return receipt
+
+
+__all__ = [
+    "SCORE_SOURCES",
+    "ManualOverrideAuthorization",
+    "ModelSwapController",
+    "SwapAuthorization",
+    "SwapErrorCode",
+    "SwapEvidenceError",
+    "SwapMode",
+    "SwapPolicy",
+    "SwapVerificationResult",
+    "SwapVerificationVerdict",
+    "compare_candidate_artifacts",
+    "evaluate_and_compare_models",
+]

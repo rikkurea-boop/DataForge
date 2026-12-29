@@ -4,6 +4,9 @@ import {
   type ClaimFidelitySummary, type ClaimRecord, type ResearchSession,
   type DroppedFileEventPayload,
   type ResearchSourceSelection,
+  type ResearchBatch,
+  type ResearchBatchSummary,
+  type ResearchCompatPlan,
   type ResearchProject,
   type ResearchProjectSummary,
   type ResearchRule,
@@ -329,7 +332,20 @@ export function ResearchLabPage({
   const vi = language === "vi";
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [generation, reopen] = useState(0);
-  const [importMode, setImportMode] = useState<"link" | "file">("link");
+  const [importMode, setImportMode] = useState<"link" | "file" | "batch">("link");
+  const [batchProjectId, setBatchProjectId] = useState("batch-study");
+  const [batchText, setBatchText] = useState("");
+  const [batchPicked, setBatchPicked] = useState<ResearchSourceSelection[]>([]);
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [activeBatch, setActiveBatch] = useState<ResearchBatch | null>(null);
+  const [savedBatches, setSavedBatches] = useState<ResearchBatchSummary[]>([]);
+  const [retryingItemId, setRetryingItemId] = useState<string | null>(null);
+  const [compatPlan, setCompatPlan] = useState<ResearchCompatPlan | null>(null);
+  const [compatVram, setCompatVram] = useState("");
+  const [compatArch, setCompatArch] = useState("");
+  const [compatBusy, setCompatBusy] = useState(false);
+  const [compatError, setCompatError] = useState<string | null>(null);
   const [sourceInput, setSourceInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
   const [socialText, setSocialText] = useState("");
@@ -340,6 +356,7 @@ export function ResearchLabPage({
   const { header, panel } = usePaperHeader(ready && !activeProjectId, { count: savedProjects.length });
   const [localDragOver, setLocalDragOver] = useState(false);
   const [pickedLabel, setPickedLabel] = useState<{ displayName: string; isDir: boolean; nameOnly?: boolean } | null>(null);
+  const [skippedDropFiles, setSkippedDropFiles] = useState<{ files: string[]; total: number } | null>(null);
   const consumed = useRef<ResearchLabProps["pendingResearchDrop"]>(null);
   const selectionRequest = useRef(0);
 
@@ -358,8 +375,10 @@ export function ResearchLabPage({
         ? await desktopIpc.researchAcceptDropped()
         : await desktopIpc.researchPickSource(mode);
       if (request !== selectionRequest.current) return;
-      if (selection) selectSource(selection);
-      else if (mode === "drop") setImportError(t("paper2exec.selectionError"));
+      if (selection) {
+        if (mode !== "drop") setSkippedDropFiles(null);
+        selectSource(selection);
+      } else if (mode === "drop") setImportError(t("paper2exec.selectionError"));
     } catch {
       if (request === selectionRequest.current) setImportError(t("paper2exec.selectionError"));
     }
@@ -372,13 +391,156 @@ export function ResearchLabPage({
     setImportMode("file");
     setSourceInput("");
     setPickedLabel(null);
+    const extraFiles = pendingResearchDrop.payload.skippedFiles ?? [];
+    const extraCount = pendingResearchDrop.payload.skippedCount ?? extraFiles.length;
+    setSkippedDropFiles(extraCount > 0 ? { files: extraFiles, total: extraCount } : null);
     void chooseSource("drop").finally(() => onResearchDropHandled?.());
   }, [ready, pendingResearchDrop, onResearchDropHandled]);
 
   const detectedSourceType = importMode === "file" && pickedLabel
     ? pickedLabel.isDir ? "local_repo" : "local_file"
-    : classifyClientSourceType(sourceInput, importMode);
+    : importMode === "batch"
+      ? "batch"
+      : classifyClientSourceType(sourceInput, "link");
   const showSocialFallback = importMode === "link" && isSocialSourceType(detectedSourceType);
+
+  async function refreshBatches() {
+    if (!ready) return;
+    try {
+      const res = await desktopIpc.researchMap("default", { action: "batch_list" });
+      setSavedBatches(res.batches ?? []);
+    } catch {
+      /* Batch listing is optional for legacy single-paper workspaces. */
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || activeProjectId) return;
+    void refreshBatches();
+  }, [ready, activeProjectId]);
+
+  async function handleBatchPickFiles() {
+    setBatchError(null);
+    try {
+      const picked = await desktopIpc.researchPickSources();
+      if (picked.length > 0) {
+        setBatchPicked((prev) => {
+          const seen = new Set(prev.map((item) => item.path));
+          return [...prev, ...picked.filter((item) => !seen.has(item.path))];
+        });
+      }
+    } catch {
+      setBatchError(t("paper2exec.selectionError"));
+    }
+  }
+
+  async function handleBatchSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const lines = batchText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const sources = [
+      ...batchPicked.map((item) => item.path),
+      ...lines,
+    ];
+    const pid = batchProjectId.trim() || "batch-study";
+    if (sources.length === 0) return;
+    setBatchSubmitting(true);
+    setBatchError(null);
+    try {
+      const result = await desktopIpc.researchMap(pid, {
+        action: "batch_ingest",
+        payload: { sources },
+      });
+      setActiveBatch(result);
+      setBatchPicked([]);
+      setBatchText("");
+      await refreshBatches();
+      await loadCompatPlan(result.project_id);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : t("paper2exec.batchError"));
+    } finally {
+      setBatchSubmitting(false);
+    }
+  }
+
+  async function loadCompatPlan(pid: string) {
+    setCompatError(null);
+    try {
+      const plan = await desktopIpc.researchMap(pid, { action: "compat_get" });
+      setCompatPlan(plan);
+      setCompatVram(plan.constraints.vram_budget_gb != null ? String(plan.constraints.vram_budget_gb) : "");
+      setCompatArch((plan.constraints.target_architecture_components ?? []).join(", "));
+    } catch {
+      setCompatPlan(null);
+    }
+  }
+
+  async function handleCompatRerun(event: React.FormEvent) {
+    event.preventDefault();
+    if (!activeBatch || !compatPlan) return;
+    setCompatBusy(true);
+    setCompatError(null);
+    try {
+      const parsedVram = compatVram.trim() === "" ? null : Number(compatVram.trim());
+      if (parsedVram !== null && (!Number.isFinite(parsedVram) || parsedVram < 0)) {
+        setCompatError(t("paper2exec.compatError"));
+        return;
+      }
+      const archList = compatArch
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const updated = await desktopIpc.researchMap(activeBatch.project_id, {
+        action: "compat_constraints",
+        expected_revision: compatPlan.revision,
+        payload: {
+          ...compatPlan.constraints,
+          vram_budget_gb: parsedVram,
+          target_architecture_components: archList,
+        },
+      });
+      setCompatPlan(updated);
+    } catch (err) {
+      setCompatError(err instanceof Error ? err.message : t("paper2exec.compatError"));
+    } finally {
+      setCompatBusy(false);
+    }
+  }
+
+  async function handleBatchOpen(pid: string) {
+    setBatchError(null);
+    try {
+      const loaded = await desktopIpc.researchMap(pid, { action: "batch_get" });
+      setActiveBatch(loaded);
+      setBatchProjectId(pid);
+      setImportMode("batch");
+      await loadCompatPlan(pid);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : t("paper2exec.batchError"));
+    }
+  }
+
+  async function handleBatchRetry(itemId: string) {
+    if (!activeBatch) return;
+    setRetryingItemId(itemId);
+    setBatchError(null);
+    try {
+      const updated = await desktopIpc.researchMap(activeBatch.project_id, {
+        action: "batch_retry",
+        item_id: itemId,
+        expected_revision: activeBatch.revision,
+      });
+      setActiveBatch(updated);
+      await refreshBatches();
+      await loadCompatPlan(activeBatch.project_id);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : t("paper2exec.batchError"));
+    } finally {
+      setRetryingItemId(null);
+    }
+  }
 
   useEffect(() => {
     if (!ready || activeProjectId) return;
@@ -483,6 +645,7 @@ export function ResearchLabPage({
                     selectionRequest.current++;
                     if (pickedLabel) setSourceInput("");
                     setPickedLabel(null);
+                    setSkippedDropFiles(null);
                     setImportError(null);
                     setImportMode("link");
                   }}
@@ -498,9 +661,96 @@ export function ResearchLabPage({
                 >
                   {t("paper2exec.modeFile")}
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="paper2exec-tab-batch"
+                  aria-selected={importMode === "batch"}
+                  className={`secondary-action${importMode === "batch" ? " is-active" : ""}`}
+                  onClick={() => {
+                    setImportError(null);
+                    setImportMode("batch");
+                  }}
+                >
+                  {t("paper2exec.modeBatch")}
+                </button>
               </div>
               <span className="paper2exec-sources">{t("paper2exec.supportedSources")}</span>
             </div>
+            {importMode === "batch" ? (
+              <form className="paper2exec-form" onSubmit={(e) => void handleBatchSubmit(e)}>
+                <label>
+                  <span>{t("paper2exec.batchProjectLabel")}</span>
+                  <input
+                    type="text"
+                    data-testid="paper2exec-batch-project-id"
+                    value={batchProjectId}
+                    onChange={(e) => setBatchProjectId(e.target.value)}
+                    disabled={batchSubmitting}
+                  />
+                </label>
+                <div className="paper2exec-tabs">
+                  <button
+                    type="button"
+                    data-testid="paper2exec-batch-pick-files"
+                    className="secondary-action"
+                    disabled={!ready || batchSubmitting}
+                    onClick={() => void handleBatchPickFiles()}
+                  >
+                    {t("paper2exec.batchPickFiles")}
+                  </button>
+                  {batchPicked.length > 0 && (
+                    <span className="paper2exec-status-pill" role="status">
+                      {batchPicked.length} file(s)
+                    </span>
+                  )}
+                </div>
+                {batchPicked.length > 0 && (
+                  <ul className="paper2exec-project-list">
+                    {batchPicked.map((file) => (
+                      <li key={file.path}>
+                        <code>{file.displayName}</code>
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() => setBatchPicked((prev) => prev.filter((item) => item.path !== file.path))}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <label>
+                  <span>{t("paper2exec.batchUrlsLabel")}</span>
+                  <textarea
+                    rows={4}
+                    data-testid="paper2exec-batch-urls"
+                    value={batchText}
+                    onChange={(e) => setBatchText(e.target.value)}
+                    placeholder={t("paper2exec.batchUrlsPlaceholder")}
+                    disabled={batchSubmitting}
+                  />
+                </label>
+                <small className="paper2exec-hint">{t("paper2exec.batchOfflineNote")}</small>
+                {batchError && (
+                  <p role="alert" className="paper2exec-error">
+                    {batchError}
+                  </p>
+                )}
+                <div className="research-controls">
+                  <button
+                    type="submit"
+                    data-testid="paper2exec-batch-submit"
+                    className="primary-action"
+                    disabled={!ready || batchSubmitting || (batchPicked.length === 0 && !batchText.trim())}
+                  >
+                    {batchSubmitting ? t("paper2exec.batchSubmitting") : t("paper2exec.batchSubmit")}
+                  </button>
+                </div>
+              </form>
+            ) : (
+            <>
             <div
               className={`paper2exec-dropzone${isDraggingFile || localDragOver ? " is-dragging" : ""}`}
               onDragOver={(event) => {
@@ -511,14 +761,37 @@ export function ResearchLabPage({
               onDrop={(event) => {
                 event.preventDefault();
                 setLocalDragOver(false);
-                const file = event.dataTransfer.files[0] as (File & { path?: string }) | undefined;
+                const files = Array.from(event.dataTransfer.files) as Array<File & { path?: string }>;
+                const file = files[0];
                 if (!file || "__TAURI_INTERNALS__" in window) return;
                 selectionRequest.current++;
+                const extra = files.slice(1);
+                setSkippedDropFiles(
+                  extra.length > 0
+                    ? { files: extra.slice(0, 20).map((f) => f.name), total: extra.length }
+                    : null,
+                );
                 selectSource({ path: file.path || file.name, displayName: file.name, isDir: false }, !file.path);
               }}
             >
               {t("paper2exec.dropHint")}
             </div>
+            {skippedDropFiles && skippedDropFiles.total > 0 && (
+              <div className="paper2exec-verify-feedback" data-ok="false" role="alert">
+                <p>
+                  <strong>{t("paper2exec.skippedDropTitle", { count: skippedDropFiles.total })}</strong>
+                </p>
+                <p>{t("paper2exec.skippedDropBody")}</p>
+                <ul>
+                  {skippedDropFiles.files.map((name, idx) => (
+                    <li key={`${name}-${idx}`}><code>{name}</code></li>
+                  ))}
+                  {skippedDropFiles.total > skippedDropFiles.files.length && (
+                    <li>{t("paper2exec.moreFiles", { count: skippedDropFiles.total - skippedDropFiles.files.length })}</li>
+                  )}
+                </ul>
+              </div>
+            )}
             {importMode === "file" && (
               <div className="paper2exec-tabs">
                 <button type="button" className="secondary-action" disabled={!ready || importing}
@@ -543,6 +816,7 @@ export function ResearchLabPage({
                   onChange={(e) => {
                     selectionRequest.current++;
                     setPickedLabel(null);
+                    setSkippedDropFiles(null);
                     setSourceInput(e.target.value);
                     setImportError(null);
                   }}
@@ -595,7 +869,180 @@ export function ResearchLabPage({
                 )}
               </div>
             </form>
+            </>
+            )}
           </section>
+
+          {importMode === "batch" && (activeBatch || savedBatches.length > 0) && (
+            <section className="paper2exec-card" data-testid="paper2exec-batch-list" aria-labelledby="paper2exec-batch-heading">
+              <h3 id="paper2exec-batch-heading">{t("paper2exec.batchTitle")}</h3>
+              {savedBatches.length > 0 && (
+                <div className="paper2exec-tabs">
+                  {savedBatches.map((b) => (
+                    <button
+                      key={b.project_id}
+                      type="button"
+                      className={`secondary-action${activeBatch?.project_id === b.project_id ? " is-active" : ""}`}
+                      onClick={() => void handleBatchOpen(b.project_id)}
+                    >
+                      {b.project_id} ({b.summary.total})
+                    </button>
+                  ))}
+                </div>
+              )}
+              {activeBatch ? (
+                <>
+                  <p className="paper2exec-sub">
+                    {t("paper2exec.batchSummary", {
+                      total: activeBatch.summary.total,
+                      ingested: activeBatch.summary.ingested,
+                      pending: activeBatch.summary.pending_fetch,
+                      dup: activeBatch.summary.duplicate,
+                      failed: activeBatch.summary.failed + activeBatch.summary.corrupt + activeBatch.summary.unreadable,
+                    })}
+                  </p>
+                  {activeBatch.items.length === 0 ? (
+                    <p className="paper2exec-sub">{t("paper2exec.batchEmpty")}</p>
+                  ) : (
+                    <ul className="paper2exec-project-list">
+                      {activeBatch.items.map((item) => (
+                        <li key={item.item_id} data-testid={`batch-item-${item.item_id}`}>
+                          <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                            <strong>{item.display_name}</strong>{" "}
+                            <code>v{item.version}</code>{" "}
+                            {item.content_sha256 && <code>{item.content_sha256.slice(0, 10)}</code>}
+                            <div><small>{item.source_kind} · {item.source_ref}</small></div>
+                            {item.group_status === "needs_review" && (
+                              <div><small><strong>{t("paper2exec.batchNeedsReview")}</strong>{item.group_note ? ` — ${item.group_note}` : ""}</small></div>
+                            )}
+                            {item.attachments.length > 0 && (
+                              <div><small>📎 {item.attachments.map((a) => `${a.kind}:${a.ref}`).join(", ")}</small></div>
+                            )}
+                            {item.error && <div role="alert"><small>{item.error}</small></div>}
+                            {item.warnings.length > 0 && item.warnings[0] !== item.error && (
+                              <div><small>{item.warnings[0]}</small></div>
+                            )}
+                          </div>
+                          <span
+                            className="paper2exec-status-pill"
+                            data-state={item.status === "ingested" ? "VERIFIED" : item.status === "duplicate" || item.status === "pending_fetch" ? "SPEC_LOCKED" : "STALE_OR_FAILED"}
+                          >
+                            {item.status}
+                          </span>
+                          {(item.status === "failed" || item.status === "corrupt" || item.status === "unreadable") && (
+                            <button
+                              type="button"
+                              className="secondary-action"
+                              data-testid={`batch-retry-${item.item_id}`}
+                              disabled={retryingItemId === item.item_id}
+                              onClick={() => void handleBatchRetry(item.item_id)}
+                            >
+                              {t("paper2exec.batchRetry")}
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <p className="paper2exec-sub">{t("paper2exec.batchEmpty")}</p>
+              )}
+              {activeBatch && (
+                <div data-testid="paper2exec-compat-section" style={{ marginTop: "1rem", borderTop: "1px solid var(--border, #d8dee6)", paddingTop: "0.75rem" }}>
+                  <h4>{t("paper2exec.compatTitle")}</h4>
+                  {compatPlan ? (
+                    <>
+                      <p className="paper2exec-sub" data-testid="paper2exec-compat-summary">
+                        {t("paper2exec.compatSummary", {
+                          methods: compatPlan.summary.total_methods ?? compatPlan.methods.length,
+                          evaluated: compatPlan.summary.evaluated_groups ?? compatPlan.groups.length,
+                          skipped: compatPlan.summary.not_evaluated_groups ?? compatPlan.not_evaluated_groups.length,
+                          conflicts: (compatPlan.summary.incompatible ?? 0) + (compatPlan.summary.resource_exceeded ?? 0) + (compatPlan.summary.not_applicable ?? 0) + (compatPlan.summary.duplicate_method ?? 0),
+                          uncertain: compatPlan.summary.uncertain ?? 0,
+                          stale: compatPlan.summary.stale ?? 0,
+                        })}
+                      </p>
+                      <form className="paper2exec-form" onSubmit={(e) => void handleCompatRerun(e)} style={{ marginBottom: "0.75rem" }}>
+                        <label>
+                          <span>{t("paper2exec.compatVramLabel")}</span>
+                          <input
+                            type="text"
+                            data-testid="paper2exec-compat-vram"
+                            value={compatVram}
+                            onChange={(e) => setCompatVram(e.target.value)}
+                            placeholder="16"
+                            disabled={compatBusy}
+                          />
+                        </label>
+                        <label>
+                          <span>{t("paper2exec.compatArchLabel")}</span>
+                          <input
+                            type="text"
+                            data-testid="paper2exec-compat-arch"
+                            value={compatArch}
+                            onChange={(e) => setCompatArch(e.target.value)}
+                            placeholder="attention, embeddings, lora"
+                            disabled={compatBusy}
+                          />
+                        </label>
+                        {compatError && <p role="alert" className="paper2exec-error">{compatError}</p>}
+                        <div className="research-controls">
+                          <button type="submit" className="secondary-action" data-testid="paper2exec-compat-rerun" disabled={compatBusy}>
+                            {t("paper2exec.compatRerun")}
+                          </button>
+                        </div>
+                      </form>
+                      <ul className="paper2exec-project-list">
+                        {compatPlan.groups.map((group) => (
+                          <li key={group.group_id} data-testid={`compat-group-${group.group_id}`}>
+                            <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                              <strong>{group.methods.join(" + ")}</strong>{" "}
+                              <code>vram:{group.resources.vram_gb}GB</code>
+                              {group.recommended_order.length > 1 && (
+                                <div><small>{t("paper2exec.compatOrder")}: {group.recommended_order.join(" → ")}</small></div>
+                              )}
+                              {group.minimal_failing_subset.length > 0 && (
+                                <div><small><strong>{t("paper2exec.compatMinFail")}:</strong> {group.minimal_failing_subset.join(", ")}</small></div>
+                              )}
+                              {group.stale && (
+                                <div><small><strong>{t("paper2exec.compatStaleNote")}</strong></small></div>
+                              )}
+                              {group.reasons.map((r, idx) => (
+                                <div key={`${group.group_id}-r-${idx}`}><small>{r.message}</small></div>
+                              ))}
+                              {group.uncertain_notes.map((u, idx) => (
+                                <div key={`${group.group_id}-u-${idx}`}><small>{u.message}</small></div>
+                              ))}
+                            </div>
+                            <span
+                              className="paper2exec-status-pill"
+                              data-state={
+                                group.verdict === "compatible" || group.verdict === "compatible_sequential"
+                                  ? "VERIFIED"
+                                  : group.verdict === "uncertain"
+                                    ? "SPEC_LOCKED"
+                                    : "STALE_OR_FAILED"
+                              }
+                            >
+                              {group.verdict}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {compatPlan.not_evaluated_groups.length > 0 && (
+                        <p className="paper2exec-sub" data-testid="compat-skipped-note">
+                          {t("paper2exec.compatSkipped", { count: compatPlan.not_evaluated_groups.length })}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="paper2exec-sub">{t("paper2exec.compatEmpty")}</p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
           <div className="paper2exec-tui-grid">
             <div className="paper2exec-phase-panels">
@@ -992,6 +1439,46 @@ function Experiment({ ready, id, onBack, onRefresh }: { ready: boolean; id: stri
               {findings.extractor && ` · ${findings.extractor}`}</p>
           )}
           {findings?.math_fidelity && <p>{t("paper2exec.mathFidelity")}: {findings.math_fidelity}</p>}
+          {findings?.text_extracted === false && (
+            <p role="alert"><strong>{t("paper2exec.textNotExtracted")}</strong></p>
+          )}
+          {findings?.multi_paper_detected && (
+            <p role="alert"><strong>{t("paper2exec.multiPaperWarning")}</strong></p>
+          )}
+          {findings?.ingest_warnings && findings.ingest_warnings.length > 0 && (
+            <div className="paper2exec-verify-feedback" data-ok="false" role="alert">
+              <p><strong>{t("paper2exec.ingestWarnings")}</strong></p>
+              <ul>
+                {findings.ingest_warnings.map((warning, idx) => (
+                  <li key={`${idx}-${warning}`}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {findings?.skipped_files && findings.skipped_files.length > 0 && (
+            <div>
+              <p><strong>{t("paper2exec.skippedFiles")}:</strong></p>
+              <ul>
+                {findings.skipped_files.map((item) => (
+                  <li key={`${item.path}-${item.reason}`}>
+                    <code>{item.path}</code> — {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {findings?.unreadable_files && findings.unreadable_files.length > 0 && (
+            <div>
+              <p><strong>{t("paper2exec.unreadableFiles")}:</strong></p>
+              <ul>
+                {findings.unreadable_files.map((item) => (
+                  <li key={`${item.path}-${item.reason}`}>
+                    <code>{item.path}</code> — {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {findings?.extraction_hint && <p>{findings.extraction_hint}</p>}
           {findings?.raw_source_sha256 && (
             <p>{t("paper2exec.sourceHash")}: <code>{findings.raw_source_sha256.slice(0, 12)}…</code></p>

@@ -743,6 +743,7 @@ class HuggingFaceHubClient:
         if not isinstance(payload, list):
             raise StudioError("DF099", "Unexpected search response from Hugging Face Hub")
 
+        checked_at = utc_now_iso()
         results: list[dict[str, Any]] = []
         for entry in payload:
             if not isinstance(entry, Mapping):
@@ -833,6 +834,8 @@ class HuggingFaceHubClient:
                     "model_family_hint": family,
                     "parameter_count_hint": parameter_hint[1].upper() if parameter_hint else "",
                     "avatar_data_url": "",
+                    "last_modified": str(entry.get("lastModified") or "").strip(),
+                    "checked_at": checked_at,
                     **({"linked_file": link[2]} if link and link[2] else {}),
                 }
             )
@@ -871,6 +874,7 @@ class HuggingFaceHubClient:
             "query": clean_query,
             "kind": kind,
             "safetensors_only": bool(safetensors_only) if kind == "model" else False,
+            "checked_at": checked_at,
             "count": len(results),
             "results": results,
         }

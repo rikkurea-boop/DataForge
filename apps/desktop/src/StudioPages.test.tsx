@@ -1774,7 +1774,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
     expect(await screen.findByRole("link", { name: "Open Model Studio →" })).toHaveAttribute("href", "#/studio");
     fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
-    const runsRegion = await screen.findByRole("region", { name: "Recent Studio runs" });
+    const runsRegion = await screen.findByRole("region", { name: "Project run history" });
     expect(runsRegion.querySelector(".colab-index")).toHaveTextContent("[3]");
     const refreshButtons = await screen.findAllByRole("button", { name: "Refresh" });
     expect(refreshButtons.some((btn) => runsRegion.contains(btn))).toBe(true);

@@ -184,19 +184,19 @@ Cần đi trọn **tệp thô → dataset đã kiểm duyệt → LoRA / steerin
 
 ## Cài đặt
 
-### Ứng dụng Desktop (`v1.4.1`)
+### Ứng dụng Desktop (`v1.4.2`)
 
-Tải bản mới nhất tại [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) hoặc dùng liên kết trực tiếp khớp `pyproject.toml` (`1.4.1`):
+Tải bản phát hành mới nhất tại [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) hoặc dùng liên kết trực tiếp khớp `pyproject.toml` (`1.4.2`):
 
-| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp (`v1.4.1`) | Lưu ý lần chạy đầu |
+| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp (`v1.4.2`) | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.4.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64-setup.exe) · [`DataForge_1.4.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.deb) · [`DataForge_1.4.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.1_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.4.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64-setup.exe) · [`DataForge_1.4.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.deb) · [`DataForge_1.4.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.2_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Nếu tag `v1.4.1` chưa hoàn tất xuất bản trên kênh phát hành, hãy dùng [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest).
+Kiểm tra toàn vẹn bản `v1.4.2` bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Luôn kiểm tra [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) để lấy bản Desktop mới nhất đã xuất bản.
 
-### CLI & Gói Python (`dataforge-workbench`)
+### CLI & Gói Python (`dataforge-workbench` `1.4.2`)
 
 Yêu cầu **Python 3.11+** (macOS, Linux, Windows):
 

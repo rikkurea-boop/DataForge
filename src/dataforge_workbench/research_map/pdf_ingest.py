@@ -189,11 +189,15 @@ def extract_pdf_offline(
     digest = sha256(raw).hexdigest()
     status = "needs_document_pack_or_agent"
     hint = _HINT
+    unreadable_reason = None
     name, text, tables, pages = "stdlib_pdf", "", [], []
     if re.search(rb"/Encrypt\b", raw):
         status = "encrypted_pdf"
+        unreadable_reason = "encrypted_pdf"
         hint = "Provide an unencrypted PDF."
-    elif raw.startswith(b"%PDF-"):
+    elif not raw.startswith(b"%PDF-"):
+        unreadable_reason = "invalid_or_corrupt_pdf"
+    else:
         parsed = _document_pack(path)
         if parsed:
             name, text, tables, pages = parsed
@@ -203,11 +207,17 @@ def extract_pdf_offline(
                 if _readable(candidate):
                     text = candidate
             except (ValueError, zlib.error):
-                pass
+                unreadable_reason = "corrupt_pdf_stream"
+        if not text and unreadable_reason is None:
+            unreadable_reason = (
+                "scanned_or_image_only_pdf"
+                if re.search(rb"/Subtype\s*/Image\b", raw)
+                else "empty_or_unreadable_pdf"
+            )
     fidelity = "text_only" if text else "source_missing"
     anchors = []
     if text:
-        status, hint = "extracted", ""
+        status, hint, unreadable_reason = "extracted", "", None
         # One conservative review marker for the document and one per table.
         anchors = [
             MathAnchor(
@@ -225,6 +235,7 @@ def extract_pdf_offline(
         "extracted_text": text,
         "extracted_text_sha256": sha256(text.encode()).hexdigest(),
         "extraction_status": status,
+        "unreadable_reason": unreadable_reason,
         "extractor": name,
         "math_fidelity": fidelity,
         "math_anchors": anchors,

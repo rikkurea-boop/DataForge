@@ -49,6 +49,27 @@ def test_workbench_example(tmp_path):
         run_demo.run(output)
 
 
+def test_workbench_example_emits_ascii_json_under_cp1252(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    output = tmp_path / "demo-cp1252"
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(root / "src"),
+        "PYTHONIOENCODING": "cp1252",
+    }
+    env.pop("PYTHONUTF8", None)
+    result = subprocess.run(
+        [sys.executable, str(root / "examples/vqa_audio/run_demo.py"), "--output-dir", str(output)],
+        cwd=root, env=env,
+        capture_output=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr.decode("cp1252", errors="replace")
+    stdout_text = result.stdout.decode("ascii")
+    report = json.loads(stdout_text)
+    assert report["audio_stt"]["held_out"]["tones-test"]["reference"] == "ba nhịp"
+    assert report["audio_stt"]["held_out"]["tones-val"]["saved_answer"] == "hai nhip"
+
+
 @pytest.mark.parametrize("other", ["dots-train", "dots-val", "unknown"])
 def test_held_out_rejects_wrong_ids_before_loading_media(monkeypatch, tmp_path, other):
     def wrong_ids(*args, **kwargs):

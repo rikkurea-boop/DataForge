@@ -59,6 +59,7 @@ Client configurations contain only the binary path and CLI flags — **no port o
 
 | Flag | Description |
 | :--- | :--- |
+| `--profile <NAME>` | MCP tool profile: `default` (15 tools) or `paper2exec` (1 isolated tool, `dataforge_research`) |
 | `--headless` | Force bundled sidecar execution (skip Live IPC) |
 | `--launch` | Auto-launch DataForge Desktop when Live IPC is offline |
 | `-w, --workspace <DIR>` | Default workspace directory path for the session |
@@ -67,6 +68,13 @@ Client configurations contain only the binary path and CLI flags — **no port o
 | `--max-bytes <N>` | Max serialized bytes per tool response (default `32768`, range `4096..262144`) |
 | `--timeout <SECS>` | Override RPC / wait timeout in seconds |
 | `--print-config [CLIENT]` | Print client config (`claude`, `cursor`, `vscode`, `antigravity`, `codex`) |
+
+## MCP Profiles
+
+`dforge mcp` exposes two isolated profiles via `--profile`:
+
+- **`default` (15 tools, `contracts/mcp/tools.json`):** General DataForge operations over the 96 public Live IPC RPCs (`97` `dataforge.desktop.v1` protocol methods including internal sidecar-only `shutdown`).
+- **`paper2exec` (1 tool, `apps/desktop/src-tauri/src/mcp_research.rs`):** Exposes only `dataforge_research` (`30` actions in `RESEARCH_ACTIONS`), isolated from the default 15-tool catalog. Invoke with `dforge mcp --profile paper2exec` (or `dataforge-desktop --cli mcp --profile paper2exec`).
 
 ## MCP Tools (15 Curated `snake_case` Tools)
 

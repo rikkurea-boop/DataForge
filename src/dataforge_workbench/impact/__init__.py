@@ -43,6 +43,20 @@ from .report_export import export_impact_report
 from .report_ingest import ingest_external_report
 from .service import ImpactService
 from .store import ImpactStore
+from .verification_scope import (
+    KNOWN_VERIFICATION_METHODS,
+    REQUIRED_VERSION_KEYS,
+    VALID_VERDICTS,
+    VERIFICATION_SCOPE_SCHEMA_VERSION,
+    VerificationScopeError,
+    attach_verification_scope,
+    build_verification_scope,
+    compute_scope_digest,
+    compute_sha256_file,
+    load_verification_conclusion,
+    validate_verification_scope,
+    verify_scope_against_artifacts,
+)
 from .xray import diff_model_xray, inspect_model_xray
 
 __all__ = [
@@ -57,9 +71,13 @@ __all__ = [
     "IMPACT_GATE_SCHEMA",
     "IMPACT_REPORT_SCHEMA",
     "IMPACT_SWEEP_SCHEMA",
+    "KNOWN_VERIFICATION_METHODS",
     "MAX_SAMPLES",
     "MODEL_FAMILIES",
+    "REQUIRED_VERSION_KEYS",
     "TRAINER_SOURCES",
+    "VALID_VERDICTS",
+    "VERIFICATION_SCOPE_SCHEMA_VERSION",
     "VERIFICATION_TIERS",
     "ImpactArtifact",
     "ImpactComparison",
@@ -71,10 +89,15 @@ __all__ = [
     "ImpactStore",
     "LoraSweepPoint",
     "LoraSweepRecord",
+    "VerificationScopeError",
+    "attach_verification_scope",
     "build_lm_eval_command",
+    "build_verification_scope",
     "canonical_sha256_json",
     "check_split_contamination",
     "compare_eval_runs",
+    "compute_scope_digest",
+    "compute_sha256_file",
     "detect_lm_eval_binary",
     "diff_model_xray",
     "evaluate_impact_gate",
@@ -82,6 +105,7 @@ __all__ = [
     "import_external_artifact",
     "ingest_external_report",
     "inspect_model_xray",
+    "load_verification_conclusion",
     "mcnemar_exact_test",
     "paired_bootstrap_ci",
     "parse_lm_eval_output",
@@ -89,4 +113,6 @@ __all__ = [
     "run_lm_eval_harness",
     "run_lora_scale_sweep",
     "validate_eval_run_payload",
+    "validate_verification_scope",
+    "verify_scope_against_artifacts",
 ]

@@ -804,6 +804,15 @@ export function RunComparePanel({ runs }: { runs: StudioRun[] }) {
                 <td>{runB.status}</td>
               </tr>
               <tr>
+                <td>{t("studio.historyData")}</td>
+                {[runA, runB].map((run, i) => <td key={i}>{String(run.config_summary?.manifest_artifact_id ||
+                  run.artifacts.sft_jsonl_path || run.config_summary?.dataset_digest || "—")}</td>)}
+              </tr>
+              {([["epochs", t("studio.epochs")], ["learning_rate", t("studio.learningRate")],
+                ["lora_r", t("studio.loraRank")]] as const).map(([field, label]) =>
+                <tr key={field}><td>{label}</td><td>{String(runA.config_summary?.[field] ?? "—")}</td>
+                  <td>{String(runB.config_summary?.[field] ?? "—")}</td></tr>)}
+              <tr>
                 <td>Loss</td>
                 <td>{String(runA.config_summary?.train_loss ?? numFromEvents(runA.events ?? [], "loss") ?? "—")}</td>
                 <td>{String(runB.config_summary?.train_loss ?? numFromEvents(runB.events ?? [], "loss") ?? "—")}</td>

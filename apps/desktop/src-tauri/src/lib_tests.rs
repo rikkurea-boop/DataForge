@@ -1021,6 +1021,19 @@ fn dropped_file_classification_covers_kinds_rejects_symlinks_and_hides_paths() {
 
     let wire = serde_json::to_string(&p_src).unwrap();
     assert!(!wire.contains(&dir.to_string_lossy().to_string()));
+    assert!(!wire.contains("skippedFiles"));
+    assert!(!wire.contains("skippedCount"));
+
+    let extra: Vec<PathBuf> = (1..=22)
+        .map(|i| dir.join(format!("extra-{i}.pdf")))
+        .collect();
+    let multi = attach_dropped_skipped_files(p_src.clone(), &extra);
+    assert_eq!(multi.skipped_count, 22);
+    assert_eq!(multi.skipped_files.len(), 20);
+    assert_eq!(multi.skipped_files[0], "extra-1.pdf");
+    let multi_wire = serde_json::to_string(&multi).unwrap();
+    assert!(!multi_wire.contains(&dir.to_string_lossy().to_string()));
+    assert!(multi_wire.contains("\"skippedCount\":22"));
 
     #[cfg(unix)]
     {

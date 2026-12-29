@@ -14,20 +14,106 @@ concurrency:
 permissions: {}
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Detect docs-only changes
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "push" ] && [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            OLD_SHA="$BASE_SHA"
+          else
+            OLD_SHA="$BEFORE_SHA"
+          fi
+
+          if [ -z "$OLD_SHA" ] || [ "$OLD_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${OLD_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          is_doc_path() {
+            case "$1" in
+              docs/site/*)
+                case "$1" in
+                  *.py|*.sh|*.rb|*.rs|*.ts|*.tsx|*.toml|*.lock) return 1 ;;
+                  *) return 0 ;;
+                esac
+                ;;
+              docs/*)
+                case "$1" in
+                  *.md|*.txt|*.rst|*.png|*.jpg|*.jpeg|*.svg|*.webp|*.gif|*.pdf|*.ico) return 0 ;;
+                  *) return 1 ;;
+                esac
+                ;;
+              */*)
+                return 1
+                ;;
+              *.md)
+                return 0
+                ;;
+              *)
+                return 1
+                ;;
+            esac
+          }
+
+          count=0
+          docs_only=true
+          while IFS= read -r -d '' path; do
+            count=$((count + 1))
+            if ! is_doc_path "$path"; then
+              docs_only=false
+              break
+            fi
+          done < <(git diff --name-only --no-renames -z "$OLD_SHA" "$HEAD_SHA")
+
+          if [ "$count" -eq 0 ]; then
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   test-suite:
     name: Test (${{ matrix.os_label }})
+    needs: changes
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            os_label: linux-x64
-          - os: windows-latest
-            os_label: windows-x64
-          - os: macos-15
-            os_label: macos-arm64
+        include: >-
+          ${{ needs.changes.outputs.docs_only == 'true'
+          && fromJSON('[{"os":"ubuntu-24.04","os_label":"linux-x64"}]')
+          || fromJSON('[{"os":"ubuntu-24.04","os_label":"linux-x64"},{"os":"windows-latest","os_label":"windows-x64"},{"os":"macos-15","os_label":"macos-arm64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os_label == 'macos-arm64' && 30 || 15 }}
     steps:

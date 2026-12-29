@@ -2294,6 +2294,58 @@ fn handle_live_rpc_with_ws(
             },
         );
     }
+    let expected_project_id_opt = payload
+        .get("expected_project_id")
+        .or_else(|| payload.get("expectedProjectId"))
+        .and_then(Value::as_str);
+    let expected_generation_opt = payload
+        .get("expected_generation")
+        .or_else(|| payload.get("expectedGeneration"))
+        .and_then(Value::as_u64);
+    let resolved_ws_for_gate = normalized
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    if spec.canonical != "workspace.init" {
+        let explicit_target_check =
+            expected_project_id_opt.is_some() || expected_generation_opt.is_some();
+        let target_path = resolved_ws_for_gate
+            .as_deref()
+            .or(fallback_ws.as_deref());
+        let require_workspace_gate = spec.mutates && spec.needs_workspace;
+        let should_gate = explicit_target_check
+            || (require_workspace_gate && (target.app_handle().is_some() || target_path.is_none()));
+        if should_gate {
+            let guard = match target.preferences().lock() {
+                Ok(g) => g,
+                Err(_) => return err_reply(id, "DF629: workspace state lock unavailable"),
+            };
+            if let Err(gate_err) = crate::workspace_prefs::verify_project_target(
+                &guard,
+                target_path,
+                expected_project_id_opt,
+                expected_generation_opt,
+                require_workspace_gate,
+            ) {
+                return err_reply_detail(
+                    id,
+                    ErrorDetail {
+                        code: gate_err.code.to_owned(),
+                        category: "project_gate".to_owned(),
+                        message: format!("{}: {}", gate_err.code, gate_err.message),
+                        hint: Some(
+                            "Select the intended project and refresh expected_project_id/expected_generation before retrying."
+                                .to_owned(),
+                        ),
+                        retryable: gate_err.code == "stale_session",
+                        exit_code: 10,
+                    },
+                );
+            }
+        }
+    }
 
     let op_id = Uuid::new_v4().to_string();
     let start = Instant::now();

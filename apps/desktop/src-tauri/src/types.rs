@@ -195,6 +195,8 @@ pub struct WorkspaceResult {
     pub created: Option<bool>,
     #[serde(default)]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -203,6 +205,14 @@ pub struct RecentWorkspaceItem {
     pub id: String,
     pub display_name: String,
     pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disambiguator: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -211,13 +221,45 @@ pub struct RecentWorkspacesResult {
     pub workspaces: Vec<RecentWorkspaceItem>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLibraryItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub display_name: String,
+    pub active: bool,
+    pub last_opened_at: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disambiguator: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLibraryResult {
+    pub projects: Vec<ProjectLibraryItem>,
+    #[serde(default)]
+    pub index_degraded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_location_label: Option<String>,
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct DroppedFilePayload {
     pub(super) display_name: String,
     pub(super) suffix: String,
     pub(super) size_bytes: u64,
     pub(super) kind: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) skipped_files: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub(super) skipped_count: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

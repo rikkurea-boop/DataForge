@@ -281,7 +281,7 @@ describe("DataForge desktop D3 product journey", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
     const title = await screen.findByRole("heading", { name: "Choose a workspace", level: 1 });
     await waitFor(() => expect(document.activeElement).toBe(title));
-    fireEvent.click(screen.getByRole("button", { name: "Open existing workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open existing project" }));
     expect(await screen.findByRole("heading", { name: "System check", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Local service connected")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "View system status" }));
@@ -291,7 +291,7 @@ describe("DataForge desktop D3 product journey", () => {
   it("selects one local file, shows the available profile, and submits through the existing backend", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open existing workspace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open existing project" }));
     await waitFor(() => expect(document.querySelector(".statusbar-workspace")).toHaveTextContent("df-work"));
     fireEvent.click(await screen.findByRole("button", { name: "Open DataForge" }));
     fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Data" }));
@@ -319,7 +319,7 @@ describe("DataForge desktop D3 product journey", () => {
   it("only analyzes a URL after an explicit click and requires re-analysis after URL edits", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open existing workspace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open existing project" }));
     await waitFor(() => expect(document.querySelector(".statusbar-workspace")).toHaveTextContent("df-work"));
     fireEvent.click(await screen.findByRole("button", { name: "Open DataForge" }));
     fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Data" }));
@@ -365,7 +365,7 @@ describe("DataForge desktop D3 product journey", () => {
   it("keeps reusable local ingestion separate from URLs and resets it for a new file selection", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open existing workspace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open existing project" }));
     await waitFor(() => expect(document.querySelector(".statusbar-workspace")).toHaveTextContent("df-work"));
     fireEvent.click(await screen.findByRole("button", { name: "Open DataForge" }));
     fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Data" }));

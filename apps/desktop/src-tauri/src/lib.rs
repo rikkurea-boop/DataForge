@@ -103,13 +103,29 @@ const SOURCE_DROP_EXTENSIONS: &[&str] = &[
 
 const RESEARCH_DROP_EXTENSIONS: &[&str] = &[".tex", ".bib", ".rst", ".zip", ".gz", ".tgz", ".tar"];
 const PAIRS_DROP_EXTENSIONS: &[&str] = &[".jsonl", ".csv", ".tsv"];
+const MAX_DROPPED_SKIPPED_PREVIEW: usize = 20;
 
-fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, DesktopDiagnostic> {
-    let display_name = path
-        .file_name()
+fn dropped_display_name(path: &Path) -> String {
+    path.file_name()
         .map(|name| name.to_string_lossy().chars().take(240).collect::<String>())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "file".to_owned());
+        .unwrap_or_else(|| "file".to_owned())
+}
+
+fn attach_dropped_skipped_files(mut payload: DroppedFilePayload, extra_paths: &[PathBuf]) -> DroppedFilePayload {
+    if !extra_paths.is_empty() {
+        payload.skipped_count = extra_paths.len();
+        payload.skipped_files = extra_paths
+            .iter()
+            .take(MAX_DROPPED_SKIPPED_PREVIEW)
+            .map(|path| dropped_display_name(path))
+            .collect();
+    }
+    payload
+}
+
+fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, DesktopDiagnostic> {
+    let display_name = dropped_display_name(path);
     let metadata = fs::symlink_metadata(path).map_err(|_| DesktopDiagnostic::new("DF102"))?;
     if !path.is_absolute() || metadata.file_type().is_symlink() {
         return Ok(DroppedFilePayload {
@@ -117,6 +133,7 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
             suffix: String::new(),
             size_bytes: 0,
             kind: "unsupported".to_owned(),
+            ..Default::default()
         });
     }
     if metadata.is_dir() {
@@ -150,6 +167,7 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
             } else {
                 "directory".to_owned()
             },
+            ..Default::default()
         });
     }
     if !metadata.is_file() {
@@ -158,6 +176,7 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
             suffix: String::new(),
             size_bytes: 0,
             kind: "unsupported".to_owned(),
+            ..Default::default()
         });
     }
     let suffix = path
@@ -181,6 +200,7 @@ fn classify_dropped_file_path(path: &Path) -> Result<DroppedFilePayload, Desktop
         suffix,
         size_bytes: metadata.len(),
         kind: kind.to_owned(),
+        ..Default::default()
     })
 }
 
@@ -2636,6 +2656,12 @@ pub fn run() {
             workspace_prefs::workspace_select_recent,
             workspace_prefs::workspace_init,
             workspace_prefs::workspace_clear,
+            workspace_prefs::project_library_list,
+            workspace_prefs::project_library_open,
+            workspace_prefs::project_library_create,
+            workspace_prefs::project_library_rename,
+            workspace_prefs::project_library_reconnect,
+            workspace_prefs::project_library_remove,
             source_select_file,
             source_accept_dropped,
             profile_list,
@@ -2721,6 +2747,7 @@ pub fn run() {
             research_map_commands::research_map,
             research_map_commands::research_accept_dropped,
             research_map_commands::research_pick_source,
+            research_map_commands::research_pick_sources,
             research_agent_runner::research_agent_models,
             voice_stt::research_agent_voice_start,
             voice_stt::research_agent_voice_stop,
@@ -2823,19 +2850,17 @@ pub fn run() {
                             "dataforge:drag-state",
                             serde_json::json!({ "dragging": false }),
                         );
-                        if let Some(first) = paths.first() {
-                            let payload = classify_dropped_file_path(first).unwrap_or_else(|_| {
+                        if let Some((first, extra)) = paths.split_first() {
+                            let base_payload = classify_dropped_file_path(first).unwrap_or_else(|_| {
                                 DroppedFilePayload {
-                                    display_name: first
-                                        .file_name()
-                                        .map(|name| name.to_string_lossy().chars().take(240).collect::<String>())
-                                        .filter(|name| !name.is_empty())
-                                        .unwrap_or_else(|| "file".to_owned()),
+                                    display_name: dropped_display_name(first),
                                     suffix: String::new(),
                                     size_bytes: 0,
                                     kind: "unsupported".to_owned(),
+                                    ..Default::default()
                                 }
                             });
+                            let payload = attach_dropped_skipped_files(base_payload, extra);
                             let preferences = window.state::<Arc<Mutex<WorkspacePreference>>>();
                             if let Ok(mut guard) = preferences.lock() {
                                 guard.selections.dropped_file = if payload.kind != "unsupported" {

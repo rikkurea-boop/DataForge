@@ -346,6 +346,8 @@ export type BackendStatus = {
 export type WorkspaceResult = {
   /** Frontend identity from the host's path-based recent-workspace ID. */
   workspaceId?: string;
+  /** Stable DF-121 project UUID read from .dataforge/project.json when available. */
+  projectId?: string | null;
   state: "not_selected" | "missing" | "valid" | "invalid" | "version_mismatch";
   created?: boolean | null;
   displayName?: string | null;
@@ -1236,6 +1238,7 @@ export type StudioVector = {
 };
 
 export type StudioRun = {
+  unavailable_artifacts?: string[];
   run_id: string;
   kind: "finetune" | "steering_extract" | "steering_eval" | "steering_bake" | "adapter_eval" | "model_export" | "weight_surgery";
   status: string;
@@ -1734,14 +1737,36 @@ export type VectorEditResult = {
   inspection: VectorInspectionResult;
 };
 
+export type ProjectLibraryStatus = "ready" | "needs_reconnect" | "invalid" | "missing";
+
 export type RecentWorkspaceItem = {
   id: string;
   displayName: string;
   active: boolean;
+  projectId?: string;
+  lastOpenedAt?: string;
+  status?: ProjectLibraryStatus;
+  disambiguator?: string;
 };
 
 export type RecentWorkspacesResult = {
   workspaces: RecentWorkspaceItem[];
+};
+
+export type ProjectLibraryItem = {
+  id: string;
+  projectId?: string;
+  displayName: string;
+  active: boolean;
+  lastOpenedAt: string;
+  status: ProjectLibraryStatus;
+  disambiguator?: string;
+};
+
+export type ProjectLibraryResult = {
+  projects: ProjectLibraryItem[];
+  indexDegraded?: boolean;
+  suggestedLocationLabel?: string;
 };
 
 export type StudioRunCancelResult = {
@@ -1765,6 +1790,8 @@ export type DroppedFileEventPayload = {
   suffix: string;
   sizeBytes: number;
   kind: "source" | "pairs" | "weights" | "research" | "directory" | "unsupported";
+  skippedFiles?: string[];
+  skippedCount?: number;
 };
 export type PluginInstallOperation = {
   install_id: string;
@@ -2363,6 +2390,7 @@ export interface BehaviorHandoffResult {
 type CommandPayloads = {
   research_accept_dropped: undefined;
   research_pick_source: { mode: "file" | "folder" };
+  research_pick_sources: undefined;
   research_map: { project: string; request: ResearchRequest };
   research_agent_engines: undefined;
   research_agent_install: { runId: string; engine: string };
@@ -2468,6 +2496,12 @@ type CommandPayloads = {
   workspace_select_recent: { id: string };
   workspace_init: undefined;
   workspace_clear: undefined;
+  project_library_list: undefined;
+  project_library_open: { id: string };
+  project_library_create: { name: string; useDefaultLocation: boolean };
+  project_library_rename: { id: string; displayName: string };
+  project_library_reconnect: { id: string };
+  project_library_remove: { id: string };
   source_select_file: undefined;
   source_accept_dropped: undefined;
   profile_list: undefined;
@@ -2853,6 +2887,8 @@ export const desktopIpc = {
     call<"research_accept_dropped", ResearchSourceSelection | null>("research_accept_dropped", undefined),
   researchPickSource: (mode: "file" | "folder") =>
     call<"research_pick_source", ResearchSourceSelection | null>("research_pick_source", { mode }),
+  researchPickSources: () =>
+    call<"research_pick_sources", ResearchSourceSelection[]>("research_pick_sources", undefined),
   researchAgentEngines: () =>
     call<"research_agent_engines", Paper2ExecAgentEnginesResponse>("research_agent_engines", undefined),
   researchAgentInstall: (runId: string, engine: string) =>
@@ -2886,6 +2922,9 @@ export const desktopIpc = {
             : R extends { action: "fidelity_get" } ? { fidelity_refs?: ClaimFidelitySummary[]; record?: ClaimRecord; ref?: ClaimFidelitySummary }
             : R extends { action: "simulate" } ? SimulationResult
             : R extends { action: "revision_propose" | "skill_export" | "oracle_verify" | "discrepancy_resolve" | "upgrade_v2" } ? Record<string, unknown>
+            : R extends { action: "batch_list" } ? { batches: ResearchBatchSummary[] }
+            : R extends { action: "batch_get" | "batch_ingest" | "batch_retry" | "batch_attach" } ? ResearchBatch
+            : R extends { action: "compat_get" | "compat_analyze" | "compat_constraints" } ? ResearchCompatPlan
             : ResearchProject
     >("research_map", { project, request }),
   behaviorList: (payload?: CommandPayloads["behavior_list"]) =>
@@ -2940,6 +2979,16 @@ export const desktopIpc = {
   workspaceSelectRecent: (id: string) => call<"workspace_select_recent", WorkspaceResult>("workspace_select_recent", { id }),
   initializeWorkspace: () => call<"workspace_init", WorkspaceResult>("workspace_init", undefined),
   clearWorkspace: () => call<"workspace_clear", WorkspaceResult>("workspace_clear", undefined),
+  projectLibraryList: () => call<"project_library_list", ProjectLibraryResult>("project_library_list", undefined),
+  projectLibraryOpen: (id: string) => call<"project_library_open", WorkspaceResult>("project_library_open", { id }),
+  projectLibraryCreate: (name: string, useDefaultLocation = true) =>
+    call<"project_library_create", WorkspaceResult>("project_library_create", { name, useDefaultLocation }),
+  projectLibraryRename: (id: string, displayName: string) =>
+    call<"project_library_rename", ProjectLibraryItem>("project_library_rename", { id, displayName }),
+  projectLibraryReconnect: (id: string) =>
+    call<"project_library_reconnect", WorkspaceResult>("project_library_reconnect", { id }),
+  projectLibraryRemove: (id: string) =>
+    call<"project_library_remove", ProjectLibraryResult>("project_library_remove", { id }),
   selectSourceFile: () => call<"source_select_file", SelectedFile | null>("source_select_file", undefined),
   acceptDroppedSource: () => call<"source_accept_dropped", SelectedFile | null>("source_accept_dropped", undefined),
   listProfiles: () => call<"profile_list", { profiles: ProfileCapability[] }>("profile_list", undefined),
@@ -3279,6 +3328,10 @@ export type ResearchProjectSummary = {
   source_type?: string | null;
   revision: number;
 };
+export type ResearchSkippedFile = {
+  path: string;
+  reason: string;
+};
 export type ResearchFindings = {
   math_fidelity?: string;
   pdf_extraction_status?: string;
@@ -3287,6 +3340,7 @@ export type ResearchFindings = {
   raw_source_sha256?: string;
   extracted_text_sha256?: string;
   source_type?: string;
+  directory_kind?: string | null;
   has_code?: boolean;
   missing_code?: boolean;
   paper_code_discrepancy?: boolean;
@@ -3294,6 +3348,11 @@ export type ResearchFindings = {
   security_flags?: string[];
   broken_links?: string[];
   missing_citations?: boolean;
+  text_extracted?: boolean;
+  multi_paper_detected?: boolean;
+  skipped_files?: ResearchSkippedFile[];
+  unreadable_files?: ResearchSkippedFile[];
+  ingest_warnings?: string[];
   requires_agent_compile?: boolean;
   social_content_hint?: string;
 };
@@ -3363,7 +3422,112 @@ export type ResearchProject = {
   }>;
   runs: ResearchRun[];
 };
+export type ResearchBatchAttachment = {
+  kind: "pdf" | "code_repo" | "appendix" | "note" | "other";
+  ref: string;
+  sha256?: string | null;
+  status: string;
+  error?: string | null;
+};
+export type ResearchBatchItem = {
+  item_id: string;
+  paper_id: string;
+  source_kind: "local_file" | "local_repo" | "url" | "note";
+  source_ref: string;
+  display_name: string;
+  title?: string | null;
+  content_sha256?: string | null;
+  version: number;
+  attachments: ResearchBatchAttachment[];
+  group_status: "standalone" | "grouped" | "needs_review";
+  group_note?: string | null;
+  status: "ingested" | "pending_fetch" | "unreadable" | "corrupt" | "duplicate" | "skipped" | "failed";
+  duplicate_of?: string | null;
+  text_extracted: boolean;
+  warnings: string[];
+  error?: string | null;
+};
+export type ResearchBatchSummaryCounts = {
+  total: number;
+  ingested: number;
+  pending_fetch: number;
+  duplicate: number;
+  unreadable: number;
+  corrupt: number;
+  skipped: number;
+  failed: number;
+  needs_review: number;
+};
+export type ResearchBatch = {
+  schema_version: string;
+  project_id: string;
+  dataforge_project_id?: string | null;
+  revision: number;
+  updated_at: string;
+  items: ResearchBatchItem[];
+  summary: ResearchBatchSummaryCounts;
+};
+export type ResearchBatchSummary = {
+  project_id: string;
+  dataforge_project_id?: string | null;
+  revision: number;
+  updated_at: string;
+  summary: ResearchBatchSummaryCounts;
+};
+export type ResearchCompatVerdict =
+  | "compatible"
+  | "compatible_sequential"
+  | "uncertain"
+  | "incompatible"
+  | "resource_exceeded"
+  | "not_applicable"
+  | "duplicate_method"
+  | "stale";
+export type ResearchCompatGroup = {
+  group_id: string;
+  methods: string[];
+  verdict: ResearchCompatVerdict;
+  recommended_order: string[];
+  minimal_failing_subset: string[];
+  reasons: { kind: string; members: string[]; message: string; missing_components?: string[]; region?: string; step?: string; rule?: string }[];
+  uncertain_notes: { kind: string; members: string[]; message: string }[];
+  sequential_hints: { region: string; order: string[]; steps: string[]; message: string }[];
+  generated_rules: { rule_id: string; expr: string; region: string; step: string; members: string[]; provenance: string }[];
+  resources: { vram_gb: number; ram_gb: number; disk_gb: number; estimated_minutes: number; missing_fields: string[]; measurement_status: string };
+  priority_score: number;
+  stale: boolean;
+};
+export type ResearchCompatConstraints = {
+  goal_tags: string[];
+  vram_budget_gb: number | null;
+  ram_budget_gb: number | null;
+  disk_budget_gb: number | null;
+  time_budget_minutes: number | null;
+  target_architecture_components: string[];
+  user_rules: { expr: string; rationale?: string }[];
+  max_groups: number;
+  max_subset_size: number;
+};
+export type ResearchCompatPlan = {
+  schema_version: string;
+  project_id: string;
+  revision: number;
+  updated_at: string;
+  constraints: ResearchCompatConstraints;
+  methods: { method_id: string; item_id: string; paper_id: string; purpose: string; provenance: string; stale: boolean; invalidated_reason?: string | null }[];
+  groups: ResearchCompatGroup[];
+  not_evaluated_groups: { methods: string[]; reason: string }[];
+  summary: Record<string, number>;
+};
 export type ResearchRequest =
+  | { action: "batch_list" }
+  | { action: "batch_get" }
+  | { action: "batch_ingest"; payload: { sources: unknown[]; dataforge_project_id?: string }; expected_revision?: number }
+  | { action: "batch_retry"; item_id: string; source?: string; expected_revision?: number }
+  | { action: "batch_attach"; item_id: string; attachment: { kind: string; ref: string }; expected_revision?: number }
+  | { action: "compat_get" }
+  | { action: "compat_analyze"; payload: { methods: unknown[]; constraints?: Partial<ResearchCompatConstraints> }; expected_revision?: number }
+  | { action: "compat_constraints"; payload: Partial<ResearchCompatConstraints> | { constraints: Partial<ResearchCompatConstraints> }; expected_revision?: number }
   | { action: "sessions" }
   | { action: "session_heartbeat"; session_id: string; status?: string; current_action?: string }
   | { action: "revision_propose"; expected_revision: number; payload: { target: string; note: string } }

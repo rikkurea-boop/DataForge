@@ -533,3 +533,37 @@ def test_whisper_and_vlm_recipes_enforce_durable_checkpoints_resume_and_digests(
     vlm_ns["CONFIG"]["bundle_digest"] = "sha256:" + "0" * 64  # type: ignore[index]
     with pytest.raises(ValueError, match="dataset_digest mismatch"):
         vlm_ns["_resolve_vlm_resume_checkpoint"]()  # type: ignore[operator]
+
+
+def test_downloaded_checkpoint_ingestion_checks_binding_before_resume(tmp_path: Path) -> None:
+    import zipfile
+
+    from dataforge_workbench.studio.models import StudioRunRecord
+    from dataforge_workbench.studio.service import StudioService
+
+    source = _create_sample_checkpoint(tmp_path / "source", provenance_trust="remote_self_reported")
+    archive = tmp_path / "checkpoint.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for member in source.iterdir():
+            zf.write(member, member.name)
+    service = StudioService(tmp_path)
+    service.runs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = "2026-12-28T00:00:00Z"
+    service._save_run(StudioRunRecord(
+        "ft-1", "finetune", "interrupted", "kaggle", "Qwen/Qwen2.5-0.5B-Instruct", "gpu", stamp, stamp,
+    ))
+    with pytest.raises(StudioError, match="dataset_digest mismatch"):
+        service._ingest_downloaded_checkpoint(
+            run_id="ft-1", checkpoint_zip_path=archive, expected_dataset_digest="sha256:" + "d" * 64,
+        )
+    assert "resumable" not in service._load_run("ft-1").config_summary
+    assert not list(service.studio_dir.glob("df_ckpt_ingest_*"))
+    result = service._ingest_downloaded_checkpoint(
+        run_id="ft-1", checkpoint_zip_path=archive, expected_dataset_digest="sha256:" + "b" * 64,
+        events=[{"stage": "training_paused"}],
+    )
+    assert result["status"] == "paused_checkpoint"
+    assert result["provenance_trust"] == "remote_digest_verified"
+    assert service._load_run("ft-1").config_summary["resumable"] is True
+    assert Path(result["checkpoint_path"]).is_dir()
+    assert not list(service.studio_dir.glob("df_ckpt_ingest_*"))

@@ -50,7 +50,7 @@ def _workflow_command(args: argparse.Namespace, json_output: bool) -> int:
             "artifact_root": args.artifact_root,
         }
         if command == "init":
-            data = init_workspace(**paths)
+            data = init_workspace(**paths, display_name=getattr(args, "name", None))
         elif command == "run":
             data = run_workspace(
                 **paths,

@@ -29,6 +29,14 @@ pub(crate) const RESEARCH_ACTIONS: &[&str] = &[
     "verification_request",
     "implementation_get",
     "formal_verify_request",
+    "batch_list",
+    "batch_get",
+    "batch_ingest",
+    "batch_retry",
+    "batch_attach",
+    "compat_get",
+    "compat_analyze",
+    "compat_constraints",
 ];
 
 pub(crate) fn research_tool_definitions() -> Value {
@@ -104,7 +112,17 @@ pub(crate) fn handle_research_tool_call(
         return Err("Unknown research argument".into());
     }
     if args.get("expected_revision").is_some()
-        && !matches!(action, "revision_propose" | "branch_create" | "run_execute")
+        && !matches!(
+            action,
+            "revision_propose"
+                | "branch_create"
+                | "run_execute"
+                | "batch_ingest"
+                | "batch_retry"
+                | "batch_attach"
+                | "compat_analyze"
+                | "compat_constraints"
+        )
     {
         return Err("This action does not support expected_revision".into());
     }
@@ -199,7 +217,7 @@ pub(crate) fn handle_research_tool_call(
         _ => action,
     };
     let mut argv = base(&cmd.replace('_', "-"));
-    if action != "project_list" {
+    if action != "project_list" && action != "batch_list" {
         argv.push(project.ok_or("Missing project_id")?.into());
     }
     if action == "run_get" {
@@ -215,7 +233,34 @@ pub(crate) fn handle_research_tool_call(
         return Err("revision_propose requires expected_revision".into());
     }
     let flags: &[&str] = match action {
-        "project_list" | "project_get" => &[],
+        "project_list" | "project_get" | "batch_list" | "batch_get" | "compat_get" => &[],
+        "compat_analyze" => {
+            if !payload["methods"].is_array() {
+                return Err("compat_analyze requires payload.methods array".into());
+            }
+            argv.extend(["--payload".into(), payload.to_string()]);
+            &[]
+        }
+        "compat_constraints" => {
+            argv.extend(["--payload".into(), payload.to_string()]);
+            &[]
+        }
+        "batch_ingest" => {
+            if !payload["sources"].is_array() {
+                return Err("batch_ingest requires payload.sources array".into());
+            }
+            argv.extend(["--payload".into(), payload.to_string()]);
+            &[]
+        }
+        "batch_retry" => &["item_id"],
+        "batch_attach" => {
+            let att = payload.get("attachment").unwrap_or(payload);
+            if !att.is_object() {
+                return Err("batch_attach requires attachment object".into());
+            }
+            argv.extend(["--payload".into(), att.to_string()]);
+            &["item_id"]
+        }
         "contract_submit" | "evidence_submit" => {
             let claim_id = field("claim_id")?;
             // fidelity-put replaces a whole record. Preserve the other sections when submitting a patch.
@@ -299,6 +344,7 @@ pub(crate) fn handle_research_tool_call(
         ("preview", "compare_to"),
         ("run_execute", "idempotency_key"),
         ("discrepancy_resolve", "rationale"),
+        ("batch_retry", "source"),
     ] {
         if a == action && payload.get(key).is_some() {
             argv.extend([format!("--{}", key.replace('_', "-")), field(key)?]);
@@ -423,5 +469,93 @@ mod tests {
             Ok(json!({"session_id":"s","nested":[{"broker_signature":"hidden","path":".secrets/key"}]}))
         }).unwrap();
         assert_eq!(reply, json!({"session_id":"s","nested":[{"path":null}]}));
+    }
+
+    #[test]
+    fn batch_actions_route_and_validate() {
+        handle_research_tool_call(Path::new("."), &json!({"action":"batch_list"}), |argv| {
+            assert_eq!(argv, ["research-map", "batch-list", "--workspace", ".", "--json"]);
+            Ok(json!({"batches":[]}))
+        }).unwrap();
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"batch_get","project_id":"b1"}),
+            |argv| {
+                assert_eq!(argv, ["research-map", "batch-get", "--workspace", ".", "--json", "b1"]);
+                Ok(json!({"project_id":"b1","items":[]}))
+            },
+        ).unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"batch_ingest","project_id":"b1","payload":{}}),
+            |_| panic!(),
+        ).is_err());
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"batch_ingest","project_id":"b1","expected_revision":2,"payload":{"sources":["https://arxiv.org/abs/2401.00001"]}}),
+            |argv| {
+                assert_eq!(argv[1], "batch-ingest");
+                assert_eq!(argv[5], "b1");
+                assert!(argv.contains(&"--payload".to_owned()));
+                assert!(argv.contains(&"--expected-revision".to_owned()));
+                Ok(json!({"project_id":"b1","revision":3}))
+            },
+        ).unwrap();
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"batch_retry","project_id":"b1","payload":{"item_id":"abc123","source":"/tmp/a.pdf"}}),
+            |argv| {
+                assert_eq!(argv, ["research-map", "batch-retry", "--workspace", ".", "--json", "b1", "--item-id", "abc123", "--source", "/tmp/a.pdf"]);
+                Ok(json!({"ok":true}))
+            },
+        ).unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"batch_ingest","project_id":"b1","payload":{"sources":[".secrets/x.pdf"]}}),
+            |_| panic!(),
+        ).is_err());
+    }
+
+    #[test]
+    fn compat_actions_route_and_validate() {
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"compat_get","project_id":"b1"}),
+            |argv| {
+                assert_eq!(argv, ["research-map", "compat-get", "--workspace", ".", "--json", "b1"]);
+                Ok(json!({"project_id":"b1","groups":[]}))
+            },
+        ).unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"compat_analyze","project_id":"b1","payload":{}}),
+            |_| panic!(),
+        ).is_err());
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"compat_analyze","project_id":"b1","expected_revision":1,"payload":{"methods":[]}}),
+            |argv| {
+                assert_eq!(argv[1], "compat-analyze");
+                assert_eq!(argv[5], "b1");
+                assert!(argv.contains(&"--payload".to_owned()));
+                assert!(argv.contains(&"--expected-revision".to_owned()));
+                Ok(json!({"project_id":"b1","revision":2}))
+            },
+        ).unwrap();
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"compat_constraints","project_id":"b1","payload":{"vram_budget_gb":8}}),
+            |argv| {
+                assert_eq!(argv[1], "compat-constraints");
+                assert_eq!(argv[5], "b1");
+                assert!(argv.contains(&"--payload".to_owned()));
+                Ok(json!({"project_id":"b1","revision":3}))
+            },
+        ).unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"compat_get","project_id":"b1","expected_revision":1}),
+            |_| panic!(),
+        ).is_err());
     }
 }

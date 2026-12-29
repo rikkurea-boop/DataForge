@@ -170,6 +170,18 @@ def _add_impact_commands(commands: argparse._SubParsersAction) -> None:
     sweep.add_argument("--scales", required=True, help="comma-separated LoRA scales, e.g. 0.0,0.5,1.0")
     sweep.add_argument("--disabled", action="store_true")
 
+    retrieval_gate = add("retrieval-gate")
+    retrieval_gate.add_argument("--cases", type=Path, required=True, help="JSON array (or {cases: [...]}) of query cases")
+    retrieval_gate.add_argument("--baseline", type=Path, required=True, help="baseline RetrievalRunResult JSON")
+    retrieval_gate.add_argument("--candidate", type=Path, required=True, help="candidate RetrievalRunResult JSON")
+    retrieval_gate.add_argument("--primary-metric", default="ndcg@10")
+    retrieval_gate.add_argument("--eval-split", choices=("dev", "holdout"), default="holdout")
+    retrieval_gate.add_argument("--min-query-count", type=int, default=20)
+
+    moe_balance = add("moe-balance")
+    moe_balance.add_argument("--profile", type=Path, required=True, help="candidate ExpertRoutingProfile JSON")
+    moe_balance.add_argument("--baseline", type=Path, default=None, help="optional baseline ExpertRoutingProfile JSON")
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dataforge")
@@ -200,7 +212,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
     demo = actions.add_parser("quickstart-demo", help="Run a synthetic surgery example")
     demo.add_argument("--output-dir", type=Path, required=True)
-    for action in (merge, quant, pareto, demo):
+
+    stack_preview = actions.add_parser("merge-stack-preview", help="Preview an ordered merge/surgery stack without mutating weights")
+    stack_preview.add_argument("--plan", type=Path, required=True, help="JSON list of steps or object with 'steps'")
+    stack_preview.add_argument("--tensors", type=Path, required=True, help="JSON object mapping tensor names to 2D matrices")
+    stack_preview.add_argument("--family", default="llm", help="model family policy key")
+
+    stack_gate = actions.add_parser("merge-stack-gate", help="Evaluate fail-closed GGUF export gate for a merge stack")
+    stack_gate.add_argument("--stack-id", required=True)
+    stack_gate.add_argument("--current-digest", required=True)
+    stack_gate.add_argument(
+        "--verdict",
+        required=True,
+        choices=("PASS", "FAIL", "STALE", "INCONCLUSIVE", "MISSING"),
+    )
+    stack_gate.add_argument("--evaluated-digest", default=None)
+
+    for action in (merge, quant, pareto, demo, stack_preview, stack_gate):
         _add_output_options(action)
 
     from ..benchmark.schema import DEFAULT_ENDPOINT
@@ -223,6 +251,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--json", action="store_true")
 
     initialize = commands.add_parser("init", help="create or reuse a local workspace")
+    initialize.add_argument("--name", dest="name", default=None, help="optional project display name")
     _add_workflow_options(initialize)
 
     run = commands.add_parser("run", help="run one local file through existing DataForge stages")
@@ -391,6 +420,38 @@ def _build_parser() -> argparse.ArgumentParser:
     studio_overview = studio_commands.add_parser("overview")
     studio_overview.add_argument("--workspace", type=Path, required=True)
     _add_output_options(studio_overview)
+
+    memory = studio_commands.add_parser("project-memory", help="read approved case and Studio run references")
+    memory.add_argument("--workspace", type=Path, required=True)
+    memory.add_argument("--project-id", required=True)
+    memory.add_argument("--query", default="")
+    memory.add_argument("--limit", type=int, default=20)
+    _add_output_options(memory)
+
+    research_mem = studio_commands.add_parser("research-memory", help="list immutable project-scoped research memory summaries")
+    research_mem.add_argument("--workspace", type=Path, required=True)
+    research_mem.add_argument("--project-id", required=True)
+    _add_output_options(research_mem)
+
+    idle_status = studio_commands.add_parser("idle-status", help="inspect opt-in idle research scheduler state (read-only)")
+    idle_status.add_argument("--workspace", type=Path, required=True)
+    idle_status.add_argument("--project-id", required=True)
+    _add_output_options(idle_status)
+
+    share_inspect = studio_commands.add_parser("share-inspect", help="inspect a received research sharing bundle without executing")
+    share_inspect.add_argument("--bundle", type=Path, required=True)
+    share_inspect.add_argument("--local-conditions", type=Path, required=True)
+    _add_output_options(share_inspect)
+
+    transfer_status = studio_commands.add_parser("transfer-status", help="read-only summary of cross-project transfer grants and proposals")
+    transfer_status.add_argument("--workspace", type=Path, required=True)
+    transfer_status.add_argument("--project-id", required=True)
+    _add_output_options(transfer_status)
+
+    coord_snapshot = studio_commands.add_parser("coordinator-snapshot", help="inspect cluster resource snapshot from a coordinator ledger")
+    coord_snapshot.add_argument("--ledger", type=Path, required=True)
+    coord_snapshot.add_argument("--now", type=float, default=None)
+    _add_output_options(coord_snapshot)
 
     studio_colab = studio_commands.add_parser("colab-status")
     studio_colab.add_argument("--workspace", type=Path, required=True)

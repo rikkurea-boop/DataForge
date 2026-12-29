@@ -1,8 +1,15 @@
 import { Icon, routeKeys, workspaceStateLabel, type Route, type OnboardingStep, type RouteId } from "./ShellShared";
 import { Suspense, lazy, memo } from "react";
-import { type BackendStatus, type JobDetail, type RecentWorkspaceItem, type WorkspaceResult } from "../desktopIpc";
+import {
+  type BackendStatus,
+  type JobDetail,
+  type ProjectLibraryItem,
+  type RecentWorkspaceItem,
+  type WorkspaceResult,
+} from "../desktopIpc";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n";
+import { ProjectLibraryPanel } from "./ProjectLibraryPanel";
 
 const HomeDataSummary = lazy(() => import("../DatasetReviewPages").then((m) => ({ default: memo(m.HomeDataSummary) })));
 
@@ -15,15 +22,33 @@ export function HomePage({
   backend,
   workspace,
   jobs,
+  projectLibrary = [],
+  indexDegraded = false,
+  suggestedLocationLabel = "DataForgeProjects",
+  busy = false,
   onChooseWorkspace,
   onInitializeWorkspace,
+  onCreateProject,
+  onOpenLibraryProject,
+  onReconnectProject,
+  onRenameProject,
+  onRemoveProject,
 }: {
   go: (id: RouteId) => string;
   backend: BackendStatus;
   workspace: WorkspaceResult;
   jobs: JobDetail[];
+  projectLibrary?: ProjectLibraryItem[];
+  indexDegraded?: boolean;
+  suggestedLocationLabel?: string;
+  busy?: boolean;
   onChooseWorkspace: () => void;
   onInitializeWorkspace: () => void;
+  onCreateProject?: (name: string, useDefaultLocation: boolean) => void;
+  onOpenLibraryProject?: (id: string) => void;
+  onReconnectProject?: (id: string) => void;
+  onRenameProject?: (id: string, displayName: string) => void;
+  onRemoveProject?: (id: string) => void;
 }) {
   const { t } = useI18n();
   const connectionMessage = backend.state === "starting"
@@ -90,6 +115,26 @@ export function HomePage({
           <WorkflowCard number="04" title={t("nav.eval")} icon="diagnostics" href={go("eval")} />
         </div>
       </section>
+
+      {onCreateProject && onOpenLibraryProject && onReconnectProject && onRenameProject && onRemoveProject && (
+        <section className="df-tui-box section-block" aria-label={t("projects.libraryTitle")}>
+          <div className="df-tui-legend">{t("projects.libraryTitle")}</div>
+          <ProjectLibraryPanel
+            projects={projectLibrary}
+            indexDegraded={indexDegraded}
+            suggestedLocationLabel={suggestedLocationLabel}
+            busy={busy}
+            backendReady={backend.state === "connected"}
+            compact
+            onCreateProject={onCreateProject}
+            onOpenExisting={onChooseWorkspace}
+            onOpenProject={onOpenLibraryProject}
+            onReconnectProject={onReconnectProject}
+            onRenameProject={onRenameProject}
+            onRemoveProject={onRemoveProject}
+          />
+        </section>
+      )}
 
       {workspace.state === "valid" && (
         <section className="df-tui-box recent-jobs" aria-labelledby="recent-jobs-title">
@@ -195,12 +240,20 @@ export function OnboardingPage({
   workspace,
   workspaceIntent,
   recentWorkspaces,
+  projectLibrary = [],
+  indexDegraded = false,
+  suggestedLocationLabel = "DataForgeProjects",
   busy,
   onBegin,
   onChooseWorkspace,
   onInitializeWorkspace,
   onClearWorkspace,
   onSwitchRecent,
+  onCreateProject,
+  onOpenLibraryProject,
+  onReconnectProject,
+  onRenameProject,
+  onRemoveProject,
   onOpenDataForge,
 }: {
   step: Exclude<OnboardingStep, null>;
@@ -208,15 +261,26 @@ export function OnboardingPage({
   workspace: WorkspaceResult;
   workspaceIntent: "open" | "create" | null;
   recentWorkspaces: RecentWorkspaceItem[];
+  projectLibrary?: ProjectLibraryItem[];
+  indexDegraded?: boolean;
+  suggestedLocationLabel?: string;
   busy: boolean;
   onBegin: () => void;
   onChooseWorkspace: (intent: "open" | "create") => void;
   onInitializeWorkspace: () => void;
   onClearWorkspace: () => void;
   onSwitchRecent: (id: string) => void;
+  onCreateProject?: (name: string, useDefaultLocation: boolean) => void;
+  onOpenLibraryProject?: (id: string) => void;
+  onReconnectProject?: (id: string) => void;
+  onRenameProject?: (id: string, displayName: string) => void;
+  onRemoveProject?: (id: string) => void;
   onOpenDataForge: () => void;
 }) {
   const { t } = useI18n();
+  const hasLibraryHandlers = Boolean(
+    onCreateProject && onOpenLibraryProject && onReconnectProject && onRenameProject && onRemoveProject,
+  );
   const switchableRecent = recentWorkspaces.filter((item) => !item.active);
   return (
     <section className="onboarding-surface" aria-labelledby="onboarding-title">
@@ -224,15 +288,45 @@ export function OnboardingPage({
         <div className="eyebrow">{t("onboarding.dataStaysLocal")}</div>
         <h2 id="onboarding-title">{t("onboarding.clearPlace")}</h2>
         <p>{t("onboarding.explainer")}</p>
-        <button className="primary-action" type="button" onClick={onBegin}>{t("onboarding.getStarted")}</button>
+        <div className="onboarding-actions">
+          <button className="primary-action" type="button" onClick={onBegin}>{t("onboarding.getStarted")}</button>
+        </div>
       </> : step === "workspace" ? <>
         <div className="eyebrow">{t("onboarding.step1")}</div>
         <h2 id="onboarding-title">{t("onboarding.openOrCreate")}</h2>
         <p>{t("onboarding.existingWorkspace")}</p>
-        <div className="onboarding-actions">
-          <button className="primary-action" type="button" onClick={() => onChooseWorkspace("open")} disabled={busy || backend.state !== "connected"}>{t("onboarding.openExisting")}</button>
-          <button className="secondary-action" type="button" onClick={() => onChooseWorkspace("create")} disabled={busy || backend.state !== "connected"}>{t("onboarding.chooseNewFolder")}</button>
-        </div>
+        {hasLibraryHandlers ? (
+          <>
+            <ProjectLibraryPanel
+              projects={projectLibrary}
+              indexDegraded={indexDegraded}
+              suggestedLocationLabel={suggestedLocationLabel}
+              busy={busy}
+              backendReady={backend.state === "connected"}
+              onCreateProject={onCreateProject!}
+              onOpenExisting={() => onChooseWorkspace("open")}
+              onOpenProject={onOpenLibraryProject!}
+              onReconnectProject={onReconnectProject!}
+              onRenameProject={onRenameProject!}
+              onRemoveProject={onRemoveProject!}
+            />
+            <div className="onboarding-actions">
+              <button
+                className="secondary-action"
+                type="button"
+                onClick={() => onChooseWorkspace("create")}
+                disabled={busy || backend.state !== "connected"}
+              >
+                {t("onboarding.chooseNewFolder")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="onboarding-actions">
+            <button className="primary-action" type="button" onClick={() => onChooseWorkspace("open")} disabled={busy || backend.state !== "connected"}>{t("onboarding.openExisting")}</button>
+            <button className="secondary-action" type="button" onClick={() => onChooseWorkspace("create")} disabled={busy || backend.state !== "connected"}>{t("onboarding.chooseNewFolder")}</button>
+          </div>
+        )}
         {(workspace.state === "invalid" || workspace.state === "version_mismatch") && (
           <WorkspaceRecoveryCard
             workspace={workspace}
@@ -250,7 +344,7 @@ export function OnboardingPage({
           <button className="primary-action" type="button" onClick={onInitializeWorkspace} disabled={busy}>{t("onboarding.createHere")}</button>
           <button className="secondary-action" type="button" onClick={() => onChooseWorkspace("open")} disabled={busy || backend.state !== "connected"}>{t("onboarding.chooseAnother")}</button>
         </div>}
-        {workspace.state !== "invalid" && workspace.state !== "version_mismatch" && switchableRecent.length > 0 && (
+        {!hasLibraryHandlers && workspace.state !== "invalid" && workspace.state !== "version_mismatch" && switchableRecent.length > 0 && (
           <div className="workspace-recovery-recent">
             <span>{t("workspace.recoveryRecentHeading")}</span>
             {switchableRecent.map((item) => (

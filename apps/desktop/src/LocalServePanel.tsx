@@ -90,6 +90,7 @@ const en = {
   probeSupportedMsg: "Tool calling supported.",
   probeUnsupportedMsg: "No valid get_local_time call received.",
   probeError: "Tool probe failed.",
+  snippetPlaceholderNote: "Snippets use the ${DATAFORGE_LOCAL_API_KEY} placeholder only—never paste real keys into shared configs or logs.",
   note: "Closing chat leaves local serving running. Stop closes the listener only. Quit also stops the local worker.",
 };
 const vi: Record<keyof typeof en, string> = {
@@ -114,6 +115,7 @@ const vi: Record<keyof typeof en, string> = {
   probeSupportedMsg: "Mô hình hỗ trợ gọi hàm (tool calling).",
   probeUnsupportedMsg: "Chưa nhận được lệnh get_local_time hợp lệ.",
   probeError: "Kiểm tra gọi hàm thất bại.",
+  snippetPlaceholderNote: "Đoạn mã chỉ dùng chỗ giữ ${DATAFORGE_LOCAL_API_KEY} — không dán khóa thật vào cấu hình chia sẻ hoặc nhật ký.",
   note: "Đóng chat không dừng phục vụ. Nút Dừng chỉ đóng cổng. Thoát Desktop cũng dừng tiến trình mô hình.",
 };
 
@@ -380,7 +382,7 @@ export function LocalServePanel({ language, selection, owner = null, chatView, t
             {language === "vi" ? "Khôi phục" : "Rollback"}
           </button>
         </div>}
-      {view && phase !== "unavailable" && phase !== "unconfirmed" && <p>{labels.model}: <code>{model}</code></p>}
+      {view && phase !== "unavailable" && phase !== "unconfirmed" && <p>{labels.model}: <code style={{ overflowWrap: "anywhere" }}>{model}</code></p>}
       {view?.port != null && <p>{labels.port}: <code>{view.port}</code></p>}
       <p>{labels.note}</p>
       <div className="d5-actions">
@@ -425,7 +427,9 @@ function ClientCard({ language, model, port, owner, busy }: {
   const [probe, setProbe] = useState<"notRun" | "checking" | "probeSupported" | "probeUnsupported" | "probeError">("notRun");
   const base = `http://127.0.0.1:${port}/v1`;
   const key = "${DATAFORGE_LOCAL_API_KEY}";
-  const tabs = ["OpenAI SDK / .env", "Continue / Cline / OpenCode", "Hermes (config.yaml)"];
+  const strings = translationCatalogs()[language];
+  const curl = `curl "${base}/chat/completions" -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`;
+  const tabs = ["OpenAI SDK / .env", "Continue / Cline / OpenCode", "Hermes (config.yaml)", "curl"];
   const snippets = [
     `# .env
 OPENAI_BASE_URL=${base}
@@ -444,10 +448,16 @@ model = "${model}"`,
   api_key: "${key}"
   streaming: false
 fallback_providers: []`,
-  ];
+    `# List served model
+curl -sS "${base}/models" \\
+  -H "Authorization: Bearer ${key}"
 
-  const strings = translationCatalogs()[language];
-  const curl = `curl "${base}/chat/completions" -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`;
+# Chat completion
+curl -sS "${base}/chat/completions" \\
+  -H "Authorization: Bearer ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}],"stream":false}'`,
+  ];
 
   async function copySnippet(text = snippets[tab]) {
     try {
@@ -470,7 +480,7 @@ fallback_providers: []`,
     }
   }
 
-  return <section className="studio-stack" aria-label={labels.connect}>
+  return <section className="studio-stack" style={{ minWidth: 0, maxWidth: "100%" }} aria-label={labels.connect}>
     <h4>{labels.connect}</h4>
     <div className="d5-actions">
       <code>{base}</code>
@@ -492,7 +502,8 @@ fallback_providers: []`,
       {tabs.map((title, index) => <button type="button" role="tab" key={title} aria-selected={tab === index}
         onClick={() => { setTab(index); setFeedback(null); }}>{title}</button>)}
     </div>
-    <pre role="tabpanel" aria-label={tabs[tab]} style={{ overflowX: "auto" }}>{snippets[tab]}</pre>
+    <pre role="tabpanel" aria-label={tabs[tab]} style={{ overflowX: "auto", minWidth: 0, maxWidth: "100%" }}>{snippets[tab]}</pre>
+    <small>{labels.snippetPlaceholderNote}</small>
     <div className="d5-actions">
       <button type="button" onClick={() => void copySnippet()}>{labels.snippet}</button>
       <span aria-live="polite">{feedback && labels[feedback]}</span>

@@ -391,12 +391,20 @@ it("previews placeholder-only snippets and verifies tools only after a successfu
       if (tab.textContent?.includes("Hermes")) {
         expect(preview).toHaveTextContent("fallback_providers: []");
         expect(preview).toHaveTextContent("api_mode: chat_completions");
+        expect(preview).toHaveTextContent(`default: "${selection.model}"`);
+      }
+      if (tab.textContent === "curl") {
+        expect(preview).toHaveTextContent("http://127.0.0.1:49152/v1/models");
+        expect(preview).toHaveTextContent("http://127.0.0.1:49152/v1/chat/completions");
+        expect(preview).toHaveTextContent("Authorization: Bearer ${DATAFORGE_LOCAL_API_KEY}");
+        expect(preview).toHaveTextContent(`"model":"${selection.model}"`);
       }
       click("Copy snippet");
       expect(await screen.findByText("Snippet copied.")).toBeVisible();
       expect(writeText).toHaveBeenLastCalledWith(preview.textContent);
     }
-    expect(writeText).toHaveBeenCalledTimes(3);
+    expect(writeText).toHaveBeenCalledTimes(4);
+    expect(screen.getByText(/placeholder only/i)).toBeVisible();
     click("Probe tools");
     expect(await screen.findByText("Tool Probe: Unverified")).toBeVisible();
     click("Probe tools");
@@ -425,4 +433,43 @@ it("shows the current gate and rolls back only to the supplied digest", () => {
   expect(screen.getByText(digest)).toBeVisible();
   fireEvent.click(action);
   expect(rollback.mock.calls).toEqual([[digest]]);
+});
+
+it("renders curl and Hermes snippets in Vietnamese without leaking API keys", async () => {
+  const f = fixture();
+  const privateSecret = `sk-secret-${crypto.randomUUID()}`;
+  const copyProfile = vi.fn().mockResolvedValue({
+    copied: true,
+    profileId: privateSecret,
+    label: "vi-cli",
+    baseUrl: "http://127.0.0.1:49152/v1",
+    model: selection.model,
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    render(panel({ ...f.owner, copyProfile }, "vi"));
+    click("Phục vụ trên máy");
+    await f.opened();
+    expect(screen.getByText("Kết nối ứng dụng cục bộ")).toBeVisible();
+    expect(screen.getByText(/không dán khóa thật/i)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Hermes (config.yaml)" }));
+    const hermesPanel = screen.getByRole("tabpanel", { name: "Hermes (config.yaml)" });
+    expect(hermesPanel).toHaveTextContent(`base_url: "http://127.0.0.1:49152/v1"`);
+    expect(hermesPanel).toHaveTextContent(`api_key: "\${DATAFORGE_LOCAL_API_KEY}"`);
+    expect(hermesPanel).toHaveTextContent("fallback_providers: []");
+
+    fireEvent.click(screen.getByRole("tab", { name: "curl" }));
+    const curlPanel = screen.getByRole("tabpanel", { name: "curl" });
+    expect(curlPanel).toHaveTextContent("http://127.0.0.1:49152/v1/chat/completions");
+    expect(curlPanel).toHaveTextContent("Authorization: Bearer ${DATAFORGE_LOCAL_API_KEY}");
+
+    click("Sao chép đoạn mã");
+    expect(await screen.findByText("Đã sao chép đoạn mã.")).toBeVisible();
+    expect(writeText).toHaveBeenLastCalledWith(curlPanel.textContent);
+    expect(document.body.innerHTML).not.toContain(privateSecret);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

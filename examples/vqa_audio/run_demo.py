@@ -190,4 +190,4 @@ if __name__ == "__main__":
             result = run(args.output_dir.absolute())
         except FileExistsError:
             parser.error("Choose a new --output-dir; existing paths are never reused")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(json.dumps(result, indent=2, ensure_ascii=True))

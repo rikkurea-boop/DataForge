@@ -9,6 +9,11 @@ from statistics import mean
 from typing import Any
 
 from .paired_stats import _best_of_n, _coverage_ratio, _field, _metric, _trials
+from .verification_scope import (
+    VerificationScopeError,
+    attach_verification_scope,
+    load_verification_conclusion,
+)
 
 IMPACT_GATE_SCHEMA = "dataforge.impact.gate.v1"
 _EXIT_CODES = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
@@ -108,6 +113,7 @@ def evaluate_impact_gate(
     xray: dict[str, Any] | None = None, release_artifact: Any = None, candidate_eval: Any = None,
     base_provenance: Mapping[str, Any] | None = None,
     candidate_provenance: Mapping[str, Any] | None = None,
+    verification_scope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the verdict and all applicable policy reasons for a comparison."""
     policy = policy or ImpactGatePolicy()
@@ -253,10 +259,32 @@ def evaluate_impact_gate(
         verdict = "INCONCLUSIVE"
     else:
         verdict = "FAIL" if failures else "INCONCLUSIVE" if inconclusive else "PASS"
-    return {
+    result: dict[str, Any] = {
         **provenance,
         "schema": IMPACT_GATE_SCHEMA, "verdict": verdict, "exit_code": _EXIT_CODES[verdict],
         "reasons": failures + inconclusive, "policy": policy_output,
         "score_source": score_source,
         "release_artifact_verified": verified and not stale and not metrics.get("artifact_issues"),
     }
+    if verification_scope is not None:
+        try:
+            loaded_scope = load_verification_conclusion(verification_scope)
+        except VerificationScopeError as exc:
+            inconclusive.append(f"verification_scope_{exc.code}: {exc}")
+            if verdict == "PASS":
+                verdict = "INCONCLUSIVE"
+            result["verdict"] = verdict
+            result["exit_code"] = _EXIT_CODES[verdict]
+            result["reasons"] = failures + inconclusive
+        else:
+            if loaded_scope.get("legacy_format") or not loaded_scope.get("scope_complete"):
+                inconclusive.append("verification_scope_incomplete: legacy or incomplete verification scope")
+                if verdict == "PASS":
+                    verdict = "INCONCLUSIVE"
+                result["verdict"] = verdict
+                result["exit_code"] = _EXIT_CODES[verdict]
+                result["reasons"] = failures + inconclusive
+                result["verification_scope"] = loaded_scope
+            else:
+                result = attach_verification_scope(result, loaded_scope)
+    return result

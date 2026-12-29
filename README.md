@@ -184,19 +184,19 @@ Need to go from **raw local files → QA-reviewed dataset → LoRA / steering / 
 
 ## Installation
 
-### Desktop App (`v1.4.1`)
+### Desktop App (`v1.4.2`)
 
-Download the latest published build from [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) or use direct links matching `pyproject.toml` (`1.4.1`):
+Download the latest published build from [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) or use direct links matching `pyproject.toml` (`1.4.2`):
 
-| Platform | Architecture | Installer / Direct Download (`v1.4.1`) | First-Launch Notes |
+| Platform | Architecture | Installer / Direct Download (`v1.4.2`) | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.4.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64-setup.exe) · [`DataForge_1.4.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.deb) · [`DataForge_1.4.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/DataForge_1.4.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.1_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.4.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64-setup.exe) · [`DataForge_1.4.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.deb) · [`DataForge_1.4.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.2_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
 
-Verify downloads with [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.1/SHA256SUMS.txt.minisig) (plus SLSA build provenance). If `v1.4.1` is not yet published in your release channel, use [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest).
+Verify `v1.4.2` downloads with [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Always check [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) for the newest published Desktop build.
 
-### CLI & Python Package (`dataforge-workbench`)
+### CLI & Python Package (`dataforge-workbench` `1.4.2`)
 
 Requires **Python 3.11+** (macOS, Linux, Windows):
 

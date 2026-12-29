@@ -248,8 +248,61 @@ class DesktopAdapter:
         self._plugin_install_state_lock = threading.Lock()
         self._plugin_install_operations: dict[str, dict[str, object]] = {}
         self._last_plugin_invocation_failure: dict[str, str] | None = None
+        self._bound_project_id: str | None = None
+        self._bound_generation: int | None = None
         self.commit_ledger = CommitLedger()
         self.scheduler = BoundedRequestScheduler()
+
+    def bind_project_session(self, project_id: str | None, generation: int | None = None) -> None:
+        """Bind or clear the adapter's active project session scope (DF-123)."""
+        self._bound_project_id = project_id.strip() if isinstance(project_id, str) and project_id.strip() else None
+        self._bound_generation = generation
+
+    def dispatch_for_project(
+        self,
+        request: DesktopRequest,
+        *,
+        expected_project_id: str | None,
+        expected_generation: int | None = None,
+        current_generation: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Dispatch a request with mandatory execution-time project target verification (DF-123).
+
+        Fails closed with ``ProjectGateError`` (``project_required``, ``project_mismatch``,
+        or ``stale_session``) before any write handler executes.
+        """
+        from dataforge_workbench.security.project_gate import (
+            ProjectGateError,
+            verify_project_target,
+        )
+
+        global_methods = {"health.ping", "profile.list", "shutdown"}
+        read_only_workspace_methods = {"workspace.check"}
+        if request.method not in global_methods:
+            raw_workspace = request.payload.get("workspace")
+            active_gen = self._bound_generation if current_generation is None else current_generation
+            if request.method == "workspace.init":
+                # workspace.init still refuses stale session tokens when provided.
+                if expected_generation is not None and active_gen is not None and expected_generation != active_gen:
+                    raise ProjectGateError(
+                        "stale_session",
+                        "Project session changed while workspace initialization was in flight.",
+                        expected_project_id=expected_project_id,
+                        expected_generation=expected_generation,
+                        actual_generation=active_gen,
+                    )
+            else:
+                require_expected = request.method not in read_only_workspace_methods
+                verify_project_target(
+                    self._path(raw_workspace) if isinstance(raw_workspace, str) and raw_workspace else None,
+                    expected_project_id=expected_project_id,
+                    require_expected=require_expected,
+                    expected_generation=expected_generation,
+                    actual_generation=active_gen,
+                    require_persisted_identity=require_expected,
+                )
+        return self.dispatch_idempotent(request, idempotency_key=idempotency_key)
 
     def close(self, *, wait: bool = True, timeout_s: float | None = None) -> None:
         if not wait:
@@ -551,6 +604,12 @@ class DesktopAdapter:
         from dataforge_workbench.diagnostics.artifacts import ArtifactVerifier
         from dataforge_workbench.diagnostics.engine import DiagnosticEngine
         from dataforge_workbench.diagnostics.state import SQLiteStateInspector
+        from dataforge_workbench.state.project_identity import (
+            PROJECT_METADATA_DIR_NAME,
+            PROJECT_METADATA_FILE_NAME,
+            ProjectIdentityError,
+            inspect_project_identity,
+        )
 
         try:
             metadata = workspace.lstat()
@@ -561,9 +620,11 @@ class DesktopAdapter:
         if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
             return {"state": "invalid"}
         state_path, artifact_path = self._workspace_paths(workspace)
+        meta_dir = workspace / PROJECT_METADATA_DIR_NAME
+        meta_file = meta_dir / PROJECT_METADATA_FILE_NAME
         try:
             root = workspace.resolve(strict=True)
-            for path in (state_path.parent, state_path, artifact_path):
+            for path in (state_path.parent, state_path, artifact_path, meta_dir, meta_file):
                 if path.is_symlink() or not path.resolve().is_relative_to(root):
                     return {"state": "invalid"}
         except (OSError, RuntimeError):
@@ -591,16 +652,37 @@ class DesktopAdapter:
             verifier = ArtifactVerifier(artifact_path)
             if not verifier.physical_available():
                 return {"state": "invalid"}
+            identity = inspect_project_identity(workspace, require_absolute=True)
+        except ProjectIdentityError:
+            return {"state": "invalid"}
         except Exception:  # noqa: BLE001 - never expose file or SQLite details in UI.
             return {"state": "invalid"}
-        return {"state": "valid"}
+        response: dict[str, Any] = {"state": "valid"}
+        if identity is not None:
+            response.update(identity.to_wire_dict())
+        return response
 
     def _workspace_init(self, workspace: Path) -> dict[str, Any]:
         from dataforge_workbench.desktop.errors import ProtocolFault
+        from dataforge_workbench.state.project_identity import (
+            ProjectIdentityError,
+            create_project,
+            ensure_project_identity,
+        )
 
         current = self._workspace_check(workspace)
         if current["state"] == "valid":
-            return {"state": "valid", "created": False}
+            try:
+                identity = ensure_project_identity(
+                    workspace,
+                    origin="opened_legacy",
+                    require_absolute=True,
+                )
+            except ProjectIdentityError as exc:
+                raise ProtocolFault(exc.diagnostic_code) from None
+            except Exception:  # noqa: BLE001 - keep raw filesystem details inside the sidecar.
+                raise ProtocolFault("DF002") from None
+            return {"state": "valid", "created": False, **identity.to_wire_dict()}
         if current["state"] != "missing":
             raise ProtocolFault("DF003")
         try:
@@ -611,18 +693,26 @@ class DesktopAdapter:
                 raise ProtocolFault("DF003")
             from dataforge_workbench.cli.single_node import init_workspace
 
-            init_workspace(
+            state_path, artifact_path = self._workspace_paths(workspace)
+            identity = create_project(
                 workspace,
-                state_db=self._workspace_paths(workspace)[0],
-                artifact_root=self._workspace_paths(workspace)[1],
+                initializer=lambda ws: init_workspace(
+                    ws,
+                    state_db=state_path,
+                    artifact_root=artifact_path,
+                    persist_identity=False,
+                ),
+                require_absolute=True,
             )
         except ProtocolFault:
             raise
+        except ProjectIdentityError as exc:
+            raise ProtocolFault(exc.diagnostic_code) from None
         except Exception:  # noqa: BLE001 - keep raw filesystem details inside the sidecar.
             raise ProtocolFault("DF002") from None
         if self._workspace_check(workspace)["state"] != "valid":
             raise ProtocolFault("DF003")
-        return {"state": "valid", "created": True}
+        return {"state": "valid", "created": True, **identity.to_wire_dict()}
 
     def _require_workspace(self, workspace: Path) -> None:
         from dataforge_workbench.desktop.errors import ProtocolFault

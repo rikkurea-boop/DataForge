@@ -1547,6 +1547,10 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 .eval-batch-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11px; line-height: 1.45; color: var(--text-primary); }
 .eval-export-hint { padding: 8px 10px; border: 0; background: transparent; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
 .eval-export-hint code { word-break: break-all; }
+.studio-run-toggle { align-self: flex-start; }
+.studio-run-evidence { padding: 12px; font-size: 13px; line-height: 1.5; background: var(--surface-recessed); overflow-wrap: anywhere; }
+.studio-run-evidence p { margin: 4px 0; }
+.studio-run-settings { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0; padding: 8px 0; border-block: 1px solid var(--line-soft); }
 .studio-run-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .studio-cancel-btn { min-height: 26px; padding: 3px 9px; font-size: 11px; border-color: var(--danger-strong); color: var(--danger-strong); }
 .studio-cancel-btn:hover:not(:disabled) { background: var(--surface-hover); }
@@ -2058,6 +2062,231 @@ mark.diff-del { padding: 0 2px; border-radius: 3px; background: var(--diff-del-b
 .workspace-recovery-chip:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* DF-122 Project library */
+.project-library {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.project-library-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.project-library-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-library-title-group h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.project-library-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+}
+.project-library-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-library-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--status-warn-border, #a97a26);
+  border-radius: 6px;
+  background: var(--status-warn-bg, rgba(169, 122, 38, 0.1));
+  font-size: 12px;
+}
+.project-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-raised, rgba(255, 255, 255, 0.02));
+}
+.project-create-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.project-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.project-create-field input,
+.project-library-search,
+.project-rename-form input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--surface-input, var(--surface-bg));
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.project-create-locations {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.project-create-radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.project-create-actions {
+  display: flex;
+  gap: 8px;
+}
+.project-form-error {
+  color: var(--status-danger-text, #d9534f);
+  font-size: 12px;
+}
+.project-recent-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-recent-label,
+.project-library-subhead {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+.project-recent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-disambiguator-inline {
+  opacity: 0.72;
+  font-size: 11px;
+}
+.project-library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.project-library-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-panel, transparent);
+}
+.project-library-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.project-library-item.is-active {
+  border-color: var(--accent);
+}
+.project-library-item.status-needs_reconnect {
+  border-color: var(--status-warn-border, #a97a26);
+}
+.project-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.project-item-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-item-name {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.project-disambiguator {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.project-status-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+}
+.project-status-badge.tone-ready {
+  color: var(--status-ok-text, #2ea043);
+  border-color: var(--status-ok-border, rgba(46, 160, 67, 0.4));
+}
+.project-status-badge.tone-needs_reconnect,
+.project-status-badge.tone-missing {
+  color: var(--status-warn-text, #c69026);
+  border-color: var(--status-warn-border, rgba(198, 144, 38, 0.45));
+}
+.project-status-badge.tone-invalid {
+  color: var(--status-danger-text, #d9534f);
+  border-color: var(--status-danger-border, rgba(217, 83, 79, 0.45));
+}
+.project-active-tag {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.project-item-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.project-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-rename-form input {
+  max-width: 260px;
 }
 
 .pane-loading {

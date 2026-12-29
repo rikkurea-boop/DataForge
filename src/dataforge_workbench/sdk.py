@@ -81,8 +81,13 @@ class DataForgeSDK:
     def check_compatibility(self, client_version: str) -> dict[str, Any]:
         return check_compatibility(client_version)
 
-    def create_model_git(self, db_path: Path | str) -> ModelGitStore:
-        return ModelGitStore(db_path)
+    def create_model_git(
+        self,
+        db_path: Path | str,
+        *,
+        blob_root: Path | str | None = None,
+    ) -> ModelGitStore:
+        return ModelGitStore(db_path, blob_root=blob_root)
 
     def compose_adapters(
         self,

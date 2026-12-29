@@ -95,19 +95,45 @@ def init_workspace(
     *,
     state_db: str | Path | None = None,
     artifact_root: str | Path | None = None,
+    display_name: str | None = None,
+    persist_identity: bool = True,
 ) -> dict[str, object]:
+    from dataforge_workbench.state.project_identity import (
+        ensure_project_identity,
+        validate_display_name,
+    )
+
+    if display_name is not None:
+        display_name = validate_display_name(display_name)
     root, state_path, artifact_path = workspace_paths(workspace, state_db=state_db, artifact_root=artifact_root)
+    was_new = not root.exists()
+    if not was_new and root.is_dir():
+        try:
+            was_new = next(root.iterdir(), None) is None
+        except OSError:
+            was_new = False
     root.mkdir(parents=True, exist_ok=True)
     artifact_store = LocalArtifactStore(artifact_path)
     with SQLiteSourceStateRepository(state_path) as state:
         migrations = [row["version"] for row in state.migration_rows()]
-    return {
+    result: dict[str, object] = {
         "workspace": str(root),
         "state_db": str(state_path),
         "artifact_root": str(artifact_store.root),
         "migrations": migrations,
         "created_or_reused": True,
     }
+    if persist_identity:
+        identity = ensure_project_identity(
+            root,
+            display_name=display_name,
+            origin="created" if was_new else "opened_legacy",
+        )
+        result["project_id"] = identity.project_id
+        result["display_name"] = identity.display_name
+        result["origin"] = identity.origin
+        result["project_schema_version"] = identity.schema_version
+    return result
 
 
 def _require_initialized(root: Path, state_path: Path, artifact_path: Path) -> None:

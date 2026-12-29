@@ -639,12 +639,14 @@ fn live_ipc_tcp_round_trip_exercises_status_ui_dry_run_batch_and_wait() {
     assert!(!err, "secrets dry_run failed: {dry_sec}");
     assert_eq!(dry_sec["normalizedPayload"]["value"], "[REDACTED]");
 
-    let (err, job_wait) = call(&mut srv, json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dataforge_job","arguments":{"action":"wait","job_id":"j-1","timeout_s":5}}}));
+    // Allow generous headroom on Windows CI, where each poll's discovery::open_private
+    // runs four PowerShell ACL checks (two polls = eight spawns under parallel test load).
+    let (err, job_wait) = call(&mut srv, json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dataforge_job","arguments":{"action":"wait","job_id":"j-1","timeout_s":30}}}));
     assert!(!err, "job wait failed: {job_wait}");
     assert_eq!(job_wait["done"], true);
     assert_eq!(job_wait["exitCode"], 0);
 
-    let (err, run_wait) = call(&mut srv, json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"dataforge_studio","arguments":{"action":"runs_wait","run_id":"r-1","timeout_s":5}}}));
+    let (err, run_wait) = call(&mut srv, json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"dataforge_studio","arguments":{"action":"runs_wait","run_id":"r-1","timeout_s":30}}}));
     assert!(!err, "runs_wait failed: {run_wait}");
     assert_eq!(run_wait["done"], true);
     assert_eq!(run_wait["exitCode"], 0);

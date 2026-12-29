@@ -64,6 +64,7 @@ import { SteeringCell } from "./studio/SteeringCell";
 import { RunHistoryCell } from "./studio/RunHistoryCell";
 import { ProTrainingCard } from "./studio/ProTrainingCard";
 import { WhisperMultimodalCard } from "./studio/WhisperMultimodalCard";
+import { AutoForgeWizard } from "./studio/AutoForgeWizard";
 
 export { EvalLabPage } from "./studio/EvalLabPage";
 
@@ -1504,6 +1505,45 @@ function ModelStudioContent({
             )}
           </div>
         )}
+        <AutoForgeWizard
+          language={language}
+          projectId={workspace?.projectId ?? workspace?.workspaceId ?? null}
+          projectName={workspace?.displayName ?? workspace?.projectId ?? null}
+          datasetLabel={
+            usesPreferencePairs
+              ? (preferenceTrait ? `Pairs: ${preferenceTrait}` : `${pairs.length} pairs`)
+              : (overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.displayName
+                ?? overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.datasetId
+                ?? manifestId)
+          }
+          trainingDataReady={trainingDataReady}
+          baseModel={baseModel}
+          objective={effectiveTrainingObjective}
+          executionMode={executionMode}
+          gpuPowerOn={gpuPowerOn}
+          busy={busy}
+          running={Boolean(activeFinetuneRun)}
+          invalidInputs={!validEpochs || !validLoraRank || (isPreferenceTraining && !validBeta)}
+          unsupportedMlxOptions={unsupportedMlxTraining}
+          vramEstimate={estimate}
+          proOverrides={proOverrides}
+          onChangeProParam={(key, value) => {
+            if (key === "target_modules") {
+              const targetVal = value as ProTrainingConfig["target_modules"];
+              setTargetModules(Array.isArray(targetVal) ? targetVal.join(", ") : targetVal ?? "");
+            }
+            setProValue(key, value);
+          }}
+          onResetProOverrides={() => {
+            setProOverrides({});
+            setTargetModules("");
+          }}
+          onRunAutoForge={launchDisabled ? undefined : launchFinetune}
+          onCancelAutoForge={activeFinetuneRun ? () => void cancelActiveRun(activeFinetuneRun.run_id) : undefined}
+          onOpenForgeImpact={() => {
+            window.location.hash = "/impact";
+          }}
+        />
         <div className="ft-layout">
           <section className="ft-tui-section">
             <h3 className="ft-tui-legend">[ 01 · {language === "vi" ? "MÔ HÌNH NỀN & DATASET" : "BASE MODEL & DATASET"} ]</h3>
@@ -1901,7 +1941,7 @@ function ModelStudioContent({
       )}
 
       {hasRuns && (activeCell === "all" || activeCell === "runs") && (
-        <RunHistoryCell {...{
+        <RunHistoryCell projectName={workspace?.displayName ?? workspace?.projectId} {...{
           hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
           cancelActiveRun, hideTelemetryOutputs,
         }} />

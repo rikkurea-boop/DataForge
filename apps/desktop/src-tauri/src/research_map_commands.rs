@@ -88,6 +88,31 @@ pub(super) enum Request {
         title: Option<String>,
         text: Option<String>,
     },
+    BatchList,
+    BatchGet,
+    BatchIngest {
+        payload: Value,
+        expected_revision: Option<u64>,
+    },
+    BatchRetry {
+        item_id: String,
+        source: Option<String>,
+        expected_revision: Option<u64>,
+    },
+    BatchAttach {
+        item_id: String,
+        attachment: Value,
+        expected_revision: Option<u64>,
+    },
+    CompatGet,
+    CompatAnalyze {
+        payload: Value,
+        expected_revision: Option<u64>,
+    },
+    CompatConstraints {
+        payload: Value,
+        expected_revision: Option<u64>,
+    },
     Branch {
         parent: String,
         id: String,
@@ -113,6 +138,11 @@ pub(super) async fn research_map(
         request,
         Request::Init { .. }
             | Request::Ingest { .. }
+            | Request::BatchIngest { .. }
+            | Request::BatchRetry { .. }
+            | Request::BatchAttach { .. }
+            | Request::CompatAnalyze { .. }
+            | Request::CompatConstraints { .. }
             | Request::Branch { .. }
             | Request::Run { .. }
             | Request::RevisionPropose { .. }
@@ -354,6 +384,83 @@ pub(super) async fn research_map(
                 ],
                 &[],
             ),
+            Request::BatchList => workbench_cli_args(cmd, "batch-list", ws, [], [], &[]),
+            Request::BatchGet => workbench_cli_args(cmd, "batch-get", ws, [project], [], &[]),
+            Request::BatchIngest {
+                payload,
+                expected_revision,
+            } => workbench_cli_args(
+                cmd,
+                "batch-ingest",
+                ws,
+                [project],
+                [
+                    ("--payload", Some(payload.to_string())),
+                    ("--expected-revision", expected_revision.map(|v| v.to_string())),
+                ],
+                &[],
+            ),
+            Request::BatchRetry {
+                item_id,
+                source,
+                expected_revision,
+            } => workbench_cli_args(
+                cmd,
+                "batch-retry",
+                ws,
+                [project],
+                [
+                    ("--item-id", Some(item_id)),
+                    ("--source", source.filter(|v| !v.trim().is_empty())),
+                    ("--expected-revision", expected_revision.map(|v| v.to_string())),
+                ],
+                &[],
+            ),
+            Request::BatchAttach {
+                item_id,
+                attachment,
+                expected_revision,
+            } => workbench_cli_args(
+                cmd,
+                "batch-attach",
+                ws,
+                [project],
+                [
+                    ("--item-id", Some(item_id)),
+                    ("--payload", Some(attachment.to_string())),
+                    ("--expected-revision", expected_revision.map(|v| v.to_string())),
+                ],
+                &[],
+            ),
+            Request::CompatGet => workbench_cli_args(cmd, "compat-get", ws, [project], [], &[]),
+            Request::CompatAnalyze {
+                payload,
+                expected_revision,
+            } => workbench_cli_args(
+                cmd,
+                "compat-analyze",
+                ws,
+                [project],
+                [
+                    ("--payload", Some(payload.to_string())),
+                    ("--expected-revision", expected_revision.map(|v| v.to_string())),
+                ],
+                &[],
+            ),
+            Request::CompatConstraints {
+                payload,
+                expected_revision,
+            } => workbench_cli_args(
+                cmd,
+                "compat-constraints",
+                ws,
+                [project],
+                [
+                    ("--payload", Some(payload.to_string())),
+                    ("--expected-revision", expected_revision.map(|v| v.to_string())),
+                ],
+                &[],
+            ),
             Request::Branch {
                 parent,
                 id,
@@ -513,6 +620,56 @@ pub(super) async fn research_pick_source(
         let guard = prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
         super::require_workspace_identity(&guard, &identity)?;
         Ok(Some(source))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn research_pick_sources(
+    app: tauri::AppHandle,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+) -> Result<Vec<ResearchSourceSelection>, DesktopDiagnostic> {
+    let prefs = Arc::clone(preferences.inner());
+    let check = Arc::clone(&prefs);
+    let identity = super::spawn_ipc(move || {
+        let guard = check.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+        let identity = super::workspace_identity(&guard)?;
+        if !super::has_initialized_workspace_layout(&identity.path) {
+            return Err(DesktopDiagnostic::new("DF003"));
+        }
+        Ok(identity)
+    })
+    .await?;
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    app.dialog()
+        .file()
+        .add_filter(
+            "Paper / Research sources",
+            &[
+                "pdf", "md", "txt", "tex", "bib", "rst", "zip", "tgz", "gz", "tar",
+            ],
+        )
+        .pick_files(move |selection| {
+            let _ = sender.blocking_send(selection);
+        });
+    let Some(selections) = receiver
+        .recv()
+        .await
+        .ok_or_else(|| DesktopDiagnostic::new("DF103"))?
+    else {
+        return Ok(Vec::new());
+    };
+    super::spawn_ipc(move || {
+        let mut out = Vec::with_capacity(selections.len());
+        for selection in selections {
+            let path = selection
+                .into_path()
+                .map_err(|_| DesktopDiagnostic::new("DF103"))?;
+            out.push(validate_research_source_path(&path)?);
+        }
+        let guard = prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+        super::require_workspace_identity(&guard, &identity)?;
+        Ok(out)
     })
     .await
 }

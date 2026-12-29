@@ -251,7 +251,7 @@ describe("Auditor D Studio refresh", () => {
       refresh = colabSetup.getByRole("button", { name: "Save Colab configuration" });
     } else {
       fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
-      const name = control === "Runs cell" ? "Run cell: Recent Studio runs" : "Refresh";
+      const name = control === "Runs cell" ? "Run cell: Project run history" : "Refresh";
       refresh = screen.getByRole("button", { name });
     }
     invokeMock.mockImplementation((command: string, payload?: Record<string, string>) =>

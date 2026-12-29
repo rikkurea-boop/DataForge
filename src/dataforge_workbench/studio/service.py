@@ -55,12 +55,20 @@ from dataforge_workbench.security.supply_chain import (
     validate_hf_revision,
 )
 
-from . import model_store, service_eval, service_multimodal, service_training, service_weights
+from . import (
+    model_store,
+    service_eval,
+    service_multimodal,
+    service_training,
+    service_weights,
+)
 from .bundles import (
     DEFAULT_WHISPER_MAX_DURATION_MS,
     MultimodalBundleStore,
     MultimodalSample,
 )
+from .checkpoint_manifest import verify_checkpoint_manifest
+from .checkpoint_store import CheckpointStore
 from .colab import (
     DEFAULT_COLAB_SPECS,
     ColabApiClient,
@@ -1822,6 +1830,19 @@ class StudioService:
                 # Cached summaries omit train_step events. Only persist full records.
                 self._load_run(path.stem)
                 summary = _run_list_summary(path)
+            # Check local training references outside the cached JSON. Files can move independently.
+            unavailable = []
+            for key in ("sft_jsonl_path", "adapter_zip_path"):
+                reference = summary["artifacts"].get(key)
+                if not reference:
+                    continue
+                try:
+                    with self._open_finetune_artifact(reference, key):
+                        pass
+                except (OSError, ValueError, StudioError):
+                    unavailable.append(key)
+            if unavailable:
+                summary["unavailable_artifacts"] = unavailable
             runs.append(summary)
         runs.sort(key=lambda item: item["updated_at"], reverse=True)
         return {"runs": runs}
@@ -2247,6 +2268,9 @@ class StudioService:
             "plan_digest": job_plan.plan_digest,
             **digest_metadata,
         }
+        if manifest_artifact_id and not records:
+            base_cfg_summary["manifest_artifact_id"] = manifest_artifact_id
+        base_cfg_summary["dataset_digest"] = dataset_digest
         if resolved_revision:
             base_cfg_summary["model_revision"] = resolved_revision
         if is_preference:

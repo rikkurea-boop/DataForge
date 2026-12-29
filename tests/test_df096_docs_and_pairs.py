@@ -7,6 +7,7 @@ import io
 import json
 import re
 import tomllib
+from collections.abc import Collection
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,14 @@ EXPECTED_CHECKSUM_FILES = (
     "SHA256SUMS.txt",
     "SHA256SUMS.txt.minisig",
 )
+# Decoupled from pyproject.toml: tracks the latest public GitHub Release with uploaded Desktop assets.
+PUBLISHED_DESKTOP_RELEASE_VERSION = "1.4.2"
+PUBLISHED_DESKTOP_RELEASE_ASSETS = frozenset(
+    {
+        *(f"DataForge_{PUBLISHED_DESKTOP_RELEASE_VERSION}_{suffix}" for suffix in EXPECTED_INSTALLER_SUFFIXES),
+        *EXPECTED_CHECKSUM_FILES,
+    }
+)
 
 
 def _pyproject_version() -> str:
@@ -38,7 +47,18 @@ def _pyproject_version() -> str:
     return str(data["project"]["version"])
 
 
-def _find_readme_download_mismatches(text: str, expected_version: str) -> list[str]:
+def _expected_desktop_assets(desktop_version: str) -> tuple[list[str], list[str]]:
+    installers = [f"DataForge_{desktop_version}_{suffix}" for suffix in EXPECTED_INSTALLER_SUFFIXES]
+    verifications = list(EXPECTED_CHECKSUM_FILES)
+    return installers, verifications
+
+
+def _find_readme_download_mismatches(
+    text: str,
+    desktop_version: str,
+    available_assets: Collection[str] | None = None,
+) -> list[str]:
+    """Validate README Desktop download links against the published Desktop release version and asset manifest."""
     errors: list[str] = []
     if "https://github.com/rikkurea-boop/DataForge/releases/latest" not in text:
         errors.append("missing releases/latest primary download CTA")
@@ -53,31 +73,58 @@ def _find_readme_download_mismatches(text: str, expected_version: str) -> list[s
     seen_assets: set[str] = set()
     for ver, asset in dl_versions:
         seen_assets.add(asset)
-        if ver != expected_version:
-            errors.append(f"download URL version mismatch: v{ver}/{asset} != v{expected_version}")
+        if ver != desktop_version:
+            errors.append(f"download URL version mismatch: v{ver}/{asset} != v{desktop_version}")
 
     for name_ver in re.findall(r"DataForge_([0-9]+\.[0-9]+\.[0-9]+)_", text):
-        if name_ver != expected_version:
-            errors.append(f"installer filename version mismatch: DataForge_{name_ver}_ != {expected_version}")
+        if name_ver != desktop_version:
+            errors.append(f"installer filename version mismatch: DataForge_{name_ver}_ != {desktop_version}")
 
-    for suffix in EXPECTED_INSTALLER_SUFFIXES:
-        expected_asset = f"DataForge_{expected_version}_{suffix}"
+    installers, verifications = _expected_desktop_assets(desktop_version)
+    for expected_asset in installers:
         if expected_asset not in seen_assets:
             errors.append(f"missing expected installer asset link: {expected_asset}")
 
-    for checksum_file in EXPECTED_CHECKSUM_FILES:
+    for checksum_file in verifications:
         if checksum_file not in seen_assets:
             errors.append(f"missing expected checksum/signature asset link: {checksum_file}")
+
+    if available_assets is not None:
+        manifest = set(available_assets)
+        for expected_asset in installers:
+            if expected_asset not in manifest:
+                errors.append(f"release manifest missing installer asset: {expected_asset}")
+        for checksum_file in verifications:
+            if checksum_file not in manifest:
+                errors.append(f"release manifest missing verification asset: {checksum_file}")
+        for linked_asset in sorted(seen_assets):
+            if linked_asset not in manifest:
+                errors.append(f"linked asset not present in release manifest: {linked_asset}")
 
     return errors
 
 
+def _build_synthetic_desktop_readme(desktop_version: str) -> str:
+    installers, verifications = _expected_desktop_assets(desktop_version)
+    base = f"https://github.com/rikkurea-boop/DataForge/releases/download/v{desktop_version}"
+    lines = ["[Download](https://github.com/rikkurea-boop/DataForge/releases/latest)"]
+    lines.extend(f"[{name}]({base}/{name})" for name in (*installers, *verifications))
+    return "\n".join(lines) + "\n"
+
+
 @pytest.mark.parametrize("readme_name", ("README.md", "README.vi.md"))
-def test_readme_download_links_match_pyproject_version(readme_name: str) -> None:
-    version = _pyproject_version()
+def test_readme_download_links_match_published_desktop_release(readme_name: str) -> None:
+    source_version = _pyproject_version()
     text = (REPO_ROOT / readme_name).read_text(encoding="utf-8")
-    mismatches = _find_readme_download_mismatches(text, version)
+    mismatches = _find_readme_download_mismatches(
+        text,
+        PUBLISHED_DESKTOP_RELEASE_VERSION,
+        available_assets=PUBLISHED_DESKTOP_RELEASE_ASSETS,
+    )
     assert mismatches == [], f"{readme_name}: {mismatches}"
+    assert f"v{PUBLISHED_DESKTOP_RELEASE_VERSION}" in text
+    if source_version != PUBLISHED_DESKTOP_RELEASE_VERSION:
+        assert source_version in text
 
 
 def test_readme_download_validator_catches_stale_version() -> None:
@@ -90,6 +137,53 @@ def test_readme_download_validator_catches_stale_version() -> None:
     assert any("v1.3.0/DataForge_1.3.0_aarch64.dmg != v1.4.0" in msg for msg in mismatches)
     assert any("v1.3.0/SHA256SUMS.txt != v1.4.0" in msg for msg in mismatches)
     assert any("DataForge_1.3.0_ != 1.4.0" in msg for msg in mismatches)
+
+
+def test_readme_download_validator_offline_manifest_simulation() -> None:
+    desktop_ver = "1.4.0"
+    installers, verifications = _expected_desktop_assets(desktop_ver)
+    full_manifest = set(installers) | set(verifications)
+    readme_text = _build_synthetic_desktop_readme(desktop_ver)
+
+    # All 5 installers + 2 verification files present -> pass.
+    assert _find_readme_download_mismatches(readme_text, desktop_ver, full_manifest) == []
+
+    # Missing 1 installer in manifest -> fail.
+    missing_installer = "DataForge_1.4.0_amd64.deb"
+    err_installer = _find_readme_download_mismatches(
+        readme_text,
+        desktop_ver,
+        full_manifest - {missing_installer},
+    )
+    assert any(f"release manifest missing installer asset: {missing_installer}" in msg for msg in err_installer)
+    assert any(f"linked asset not present in release manifest: {missing_installer}" in msg for msg in err_installer)
+
+    # Missing checksum / signature verification file in manifest -> fail.
+    for missing_ver in verifications:
+        err_ver = _find_readme_download_mismatches(
+            readme_text,
+            desktop_ver,
+            full_manifest - {missing_ver},
+        )
+        assert any(f"release manifest missing verification asset: {missing_ver}" in msg for msg in err_ver)
+        assert any(f"linked asset not present in release manifest: {missing_ver}" in msg for msg in err_ver)
+
+    # Source version ahead of published Desktop release -> pass when README matches Desktop release, fail when pointing to unreleased source version.
+    unreleased_source_ver = "1.4.2"
+    assert unreleased_source_ver != desktop_ver
+    assert _find_readme_download_mismatches(
+        f"Source/PyPI: {unreleased_source_ver}\n{readme_text}",
+        desktop_ver,
+        full_manifest,
+    ) == []
+    unreleased_readme = _build_synthetic_desktop_readme(unreleased_source_ver)
+    err_unreleased = _find_readme_download_mismatches(
+        unreleased_readme,
+        desktop_ver,
+        full_manifest,
+    )
+    assert any(f"v{unreleased_source_ver}/" in msg for msg in err_unreleased)
+    assert any(f"linked asset not present in release manifest: DataForge_{unreleased_source_ver}_" in msg for msg in err_unreleased)
 
 
 def test_readme_separates_plain_notes_and_sft_flows_and_mcp_binary() -> None:

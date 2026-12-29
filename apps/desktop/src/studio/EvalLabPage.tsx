@@ -40,12 +40,35 @@ import {
   readQueryParamFromHash,
 } from "./NotebookWidgets";
 import { isSeq2SeqModelName } from "./modelStudioConstants";
+import type { MergeStackStepModel } from "./MergeStackPanel";
 
 const BehaviorLabWorkspace = /* @__PURE__ */ lazy(() => import("../BehaviorLabWorkspace").then((m) => ({ default: m.BehaviorLabWorkspace })));
 const EvalLabV4Panel = /* @__PURE__ */ lazy(() => import("../EvalLabV4Panel").then((m) => ({ default: m.EvalLabV4Panel })));
 const HuggingFaceHubPushPanel = /* @__PURE__ */ lazy(() => import("../HuggingFaceHubPanel").then((m) => ({ default: m.HuggingFaceHubPushPanel })));
+const MergeStackPanel = /* @__PURE__ */ lazy(() => import("./MergeStackPanel").then((m) => ({ default: m.MergeStackPanel })));
 const VectorInspectorSection = /* @__PURE__ */ lazy(() => import("../WeightVectorInspector").then((m) => ({ default: m.VectorInspectorSection })));
 const WeightInspectorSection = /* @__PURE__ */ lazy(() => import("../WeightVectorInspector").then((m) => ({ default: m.WeightInspectorSection })));
+
+type MergeStackNoticeAction = "preview" | "export" | "undo";
+
+const MERGE_STACK_IPC_PENDING_COPY: Record<"en" | "vi", Record<MergeStackNoticeAction, string>> = {
+  en: {
+    preview:
+      "Live Tauri IPC execution for merge-stack preview is pending backend adapter selection. Use CLI parity: dforge surgery merge-stack-preview.",
+    export:
+      "Live Tauri IPC execution for GGUF export gating is pending backend adapter selection. Use CLI parity: dforge surgery merge-stack-gate.",
+    undo:
+      "Live Tauri IPC execution for snapshot undo is pending backend adapter selection. Use CLI parity: dforge surgery merge-stack-preview / merge-stack-gate.",
+  },
+  vi: {
+    preview:
+      "Thực thi Tauri IPC trực tiếp cho xem trước merge-stack đang chờ chọn adapter backend. Dùng CLI tương đương: dforge surgery merge-stack-preview.",
+    export:
+      "Thực thi Tauri IPC trực tiếp cho cổng xuất GGUF đang chờ chọn adapter backend. Dùng CLI tương đương: dforge surgery merge-stack-gate.",
+    undo:
+      "Thực thi Tauri IPC trực tiếp cho hoàn tác snapshot đang chờ chọn adapter backend. Dùng CLI tương đương: dforge surgery merge-stack-preview / merge-stack-gate.",
+  },
+};
 
 function EvalFormCell({ children, footer, ...cell }: ComponentProps<typeof ColabCell> & { footer?: ReactNode }) {
   return (
@@ -93,7 +116,7 @@ function EvalLabContent({
   onChooseWorkspace,
   onInitializeWorkspace,
 }: StudioPageProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
   const draftWsKey = workspace?.workspaceId || "__default__";
@@ -135,6 +158,17 @@ function EvalLabContent({
   const [streamOutputName, setStreamOutputName] = useState(() => initialDraft.streamOutputName ?? "");
   const [streamResult, setStreamResult] = useState<StudioStreamBakeResult | null>(null);
   const [streamingBusy, setStreamingBusy] = useState(false);
+  const [mergeStackSteps, setMergeStackSteps] = useState<MergeStackStepModel[]>([]);
+  const [mergeStackNoticeAction, setMergeStackNoticeAction] = useState<MergeStackNoticeAction | null>(null);
+  const handleMergeStackPreview = useCallback(() => {
+    setMergeStackNoticeAction("preview");
+  }, []);
+  const handleMergeStackExport = useCallback(() => {
+    setMergeStackNoticeAction("export");
+  }, []);
+  const handleMergeStackUndo = useCallback(() => {
+    setMergeStackNoticeAction("undo");
+  }, []);
   const [confirmedStreamTarget, setConfirmedStreamTarget] = useState<string | null>(null);
   const streamTarget = JSON.stringify([streamSourcePath.trim(), streamMode, streamVectorId, streamAlpha, streamLayerScale, streamLayersText, streamSubmodules, streamOutputName.trim()]);
   const streamConfirmed = confirmedStreamTarget === streamTarget;
@@ -224,6 +258,11 @@ function EvalLabContent({
     try {
       const ov = await desktopIpc.studioOverview();
       if (!isCurrent()) return;
+      const hashRun = readQueryParamFromHash("run");
+      if (hashRun && !ov.runs.some(run => run.run_id === hashRun) && ov.counts.runs > ov.runs.length) {
+        ov.runs = (await desktopIpc.studioRunsList()).runs;
+        if (!isCurrent()) return;
+      }
       setVectors(ov.vectors);
       setStudioRuns(ov.runs);
       const ftRuns = ov.runs.filter((run) => run.kind === "finetune");
@@ -243,8 +282,14 @@ function EvalLabContent({
         if (prev && ov.vectors.some((v) => v.vector_id === prev)) return prev;
         return ov.vectors[0]?.vector_id ?? "";
       });
-      const selectable = ftRuns.filter((run) => Boolean(run.artifacts.adapter_zip_path));
-      const hashRun = readQueryParamFromHash("run");
+      const selectable = ftRuns.filter((run) => run.artifacts.adapter_zip_path &&
+        !run.unavailable_artifacts?.includes("adapter_zip_path"));
+      if (hashRun && !selectable.some(run => run.run_id === hashRun)) {
+        setSelectedRunId("");
+        setExportRunId("");
+        setErrorMsg(tRef.current("studio.historyMissing"));
+        return;
+      }
       const preferredRunId =
         hashRun && selectable.some((run) => run.run_id === hashRun)
           ? hashRun
@@ -311,8 +356,9 @@ function EvalLabContent({
       }
       const hashRun = readQueryParamFromHash("run");
       if (hashRun) {
-        setSelectedRunId(hashRun);
-        setExportRunId(hashRun);
+        setSelectedRunId("");
+        setExportRunId("");
+        if (ready) void refreshEvalOverview();
         setActiveCell("adapters");
       }
       const hashVector = readQueryParamFromHash("vector");
@@ -323,7 +369,7 @@ function EvalLabContent({
     };
     window.addEventListener("hashchange", syncHashParams);
     return () => window.removeEventListener("hashchange", syncHashParams);
-  }, []);
+  }, [ready, refreshEvalOverview]);
 
   async function runAdapterCompare() {
     if (!selectedRunId || !adapterPrompt.trim() || busy) return;
@@ -466,7 +512,7 @@ function EvalLabContent({
   const downloadedAdapters = useMemo(() => finetuneRuns.filter(
     (run) => Boolean(run.artifacts.adapter_zip_path) || run.status === "completed",
   ), [finetuneRuns]);
-  const selectableAdapters = useMemo(() => finetuneRuns.filter((run) => Boolean(run.artifacts.adapter_zip_path)), [finetuneRuns]);
+  const selectableAdapters = useMemo(() => finetuneRuns.filter((run) => run.artifacts.adapter_zip_path && !run.unavailable_artifacts?.includes("adapter_zip_path")), [finetuneRuns]);
   const selectedExportAdapter = selectableAdapters.find((run) => run.run_id === exportRunId);
   const exportIsSeq2Seq = selectedExportAdapter
     ? isSeq2SeqModelName(selectedExportAdapter.base_model)
@@ -551,6 +597,7 @@ function EvalLabContent({
     setAdapterComparison(null);
     setComparison(null);
     setStreamResult(null);
+    setMergeStackNoticeAction(null);
     setExportResult(null);
     setErrorMsg(null);
   }
@@ -797,28 +844,59 @@ function EvalLabContent({
       </>
       )}
       {(["all", "adapters", "steering", "surgery"].includes(activeCell)) && (
-        <div className="eval-tui-2col">
-          <Suspense fallback={null}>
-            <WeightInspectorSection
-              runs={finetuneRuns}
-              selectedAdapterRunId={selectedRunId}
-              vectors={vectors}
-              onBakeBusy={setStreamingBusy}
-              droppedWeightPath={droppedWeightPath}
-              onOverviewChanged={refreshEvalOverview}
-              onAdapterEdited={setSelectedRunId}
-              busy={busy || streamingBusy}
-            />
-          </Suspense>
-          <Suspense fallback={null}>
-            <VectorInspectorSection
-              selectedVectorId={selectedVectorId}
-              onOverviewChanged={refreshEvalOverview}
-              onVectorCreated={setSelectedVectorId}
-              busy={busy}
-            />
-          </Suspense>
-        </div>
+        <>
+          <div className="eval-tui-2col">
+            <Suspense fallback={null}>
+              <WeightInspectorSection
+                runs={finetuneRuns}
+                selectedAdapterRunId={selectedRunId}
+                vectors={vectors}
+                onBakeBusy={setStreamingBusy}
+                droppedWeightPath={droppedWeightPath}
+                onOverviewChanged={refreshEvalOverview}
+                onAdapterEdited={setSelectedRunId}
+                busy={busy || streamingBusy}
+              />
+            </Suspense>
+            <Suspense fallback={null}>
+              <VectorInspectorSection
+                selectedVectorId={selectedVectorId}
+                onOverviewChanged={refreshEvalOverview}
+                onVectorCreated={setSelectedVectorId}
+                busy={busy}
+              />
+            </Suspense>
+          </div>
+          {["all", "surgery"].includes(activeCell) && (
+            <div className="studio-stack" data-testid="eval-merge-stack-section">
+              <Suspense fallback={null}>
+                <MergeStackPanel
+                  locale={language}
+                  stackId={streamOutputName.trim() || "default-merge-stack"}
+                  steps={mergeStackSteps}
+                  impactVerdict="MISSING"
+                  currentDigest=""
+                  evaluatedDigest={null}
+                  busy={busy || streamingBusy}
+                  onStepsChange={setMergeStackSteps}
+                  onPreview={handleMergeStackPreview}
+                  onExportGguf={handleMergeStackExport}
+                  onUndoSnapshot={handleMergeStackUndo}
+                />
+              </Suspense>
+              {mergeStackNoticeAction && (
+                <p
+                  className="d5-subcopy studio-boundary-note"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="merge-stack-ipc-notice"
+                >
+                  {MERGE_STACK_IPC_PENDING_COPY[language][mergeStackNoticeAction]}
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
       {(activeCell === "all" || activeCell === "surgery") && (
       <EvalFormCell

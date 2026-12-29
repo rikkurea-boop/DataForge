@@ -22,6 +22,8 @@ Real 4-column hardware capability snapshots (`DF-044` / `DF-080`, receipts: `DF0
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Apple Silicon 16 GB (`arm64`) | `llama-server` `1.2.0 (build 13368)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / `f16` → `f16` | `0.0982` | `0.2729 GiB` (`279.48 MiB`) RSS | `91.94` / `6.30, 6.44` | `208.73` / `208.88, 210.21` | `measured_on_target` |
 | Apple Silicon 16 GB (`arm64`) | LM Studio (`lms ps`) | — | — | — | — | — | `not_measured` (no active server) |
+| Linux `x64` GPU | `llama-server` CUDA | — | — | — | — | — | `not_measured` (no GPU diagnostic receipt on this host) |
+| Apple Silicon 16 GB / RTX 2060 SUPER 8 GB | `llama-server` `7B`–`70B` models / live Hermes tool loop | — | — | — | — | — | `not_measured` (do not extrapolate `SmolLM2-135M` receipts) |
 | Windows `x64` RTX 2060 SUPER 8 GB | `llama-server` CUDA `0.3.0-dev (b10679)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / `f16` → `f16` | `0.0982` | `721.29` cold / `510.34` warm MiB RSS · `+263.0 MiB` VRAM | `15594.19` (CUDA init) / `27.76, 22.50` | `96.58` / `151.95, 152.07` (`371.36 / 365.61` engine) | `measured_on_target` |
 | Windows `x64` RTX 2060 SUPER 8 GB | `llama-server` CUDA `0.3.0-dev (b10679)` · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `4096` / `1` / `f16` → `f16` | `0.0982` | `504.93` cold / `505.00` warm MiB RSS · `+307.0 MiB` VRAM | `92.49` / `27.48, 31.11` | `190.41` / `148.14, 147.35` (`343.47 / 355.69` engine) | `measured_on_target` |
 | Windows `x64` RTX 2060 SUPER 8 GB | LM Studio (`lms` `f2451dc`) · `SmolLM2-135M-Instruct-Q4_K_M.gguf` | `2048` / `1` / default (`lms`) | `0.0982` | `884.57` cold / `888.15` warm MiB RSS (combined) · `+266.0 MiB` VRAM | `168.84` / `33.15, 29.12` | `225.82` / `168.30, 159.21` | `measured_on_target` |
@@ -60,7 +62,17 @@ These checks verify `v1.1.0` software gates and 3-OS reference Local Serving run
 
 | Recipe / Variant | Capability ID | Release tier | Execution support | Verification status | Hardware run status |
 | --- | --- | --- | --- | --- | --- |
-| `llm.sft_dora_rslora.v1` (`variant="rslora"`) | `llm.sft_rslora.v1` | `experimental_opt_in` | `executable` | `synthetic_verified` | **Pending real PyTorch/GPU run** (no `torch`/CUDA on local DF-106 host) |
+| `llm.sft_dora_rslora.v1` (`variant="rslora"`) | `llm.sft_rslora.v1` | `experimental_opt_in` | `executable` | `synthetic_verified` | **Pending real PyTorch/GPU run** (`not_measured` on Apple Silicon, Linux GPU, RTX 2060 SUPER 8 GB, and remote/Colab GPUs) |
+
+### Hardware status ledger for `llm.sft_rslora.v1`, live `llama-server` diagnostics, and DF-112 presets
+
+| Surface / Capability | Apple Silicon 16 GB (`arm64`) | Linux `x64` | Windows `x64` RTX 2060 SUPER 8 GB | Remote / Colab GPU |
+| --- | --- | --- | --- | --- |
+| `llm.sft_rslora.v1` (real PyTorch training + reload + holdout) | `not_measured` | `not_measured` (CPU mock tests only) | `not_measured` | `not_measured` |
+| Live `llama-server` diagnostic (`SmolLM2-135M-Instruct-Q4_K_M`) | `measured_on_target` (`DF044_DF080_APPLE_SILICON_16GB.md`) | CPU loopback/PSS QA only (see `Checks in 1.1.0`); CUDA `not_measured` | `measured_on_target` (`DF044_DF080_RTX2060_SUPER_8GB.md`) | `not_measured` |
+| DF-112 presets (`Qwen3`, `Llama 3.2`, `Gemma 3`, `Gemma 4 E2B`, `DeepSeek-R1-Distill`) | `not_measured` (template metadata only) | `not_measured` (template metadata only) | `not_measured` (template metadata only) | `not_measured` (template metadata only) |
+
+> **Honesty note (`DF-112`):** The `MODEL_FAMILY_PRESETS` entries in `src/dataforge_workbench/studio/finetune_templates.py` provide validated LoRA module/quantization defaults and tokenizer-bundled chat-template guidance only. They are **not** certified hardware training runs. Do not extrapolate `Qwen2.5-0.5B` or `SmolLM2-135M` receipts to `Qwen3`, `Llama 3.2`, `Gemma 3`, `Gemma 4 E2B`, or `DeepSeek-R1-Distill`.
 
 The `rslora` variant compiles a real PEFT/Transformers runner (`LoraConfig(use_rslora=True, use_dora=False)`, scaling `alpha / sqrt(r)`) that fails closed on missing ML dependencies, 0 training steps, zero weight update, missing `adapter_config.json` / `adapter_model.safetensors`, invalid `use_rslora` metadata, or failed reload/smoke checks, and passes artifacts through `training_acceptance.py` (keeping `reload_status` / `inference_status` / `holdout_status` strictly `"not_checked"` when omitted). Contract-tested end-to-end with mocked lightweight PyTorch/PEFT modules in `tests/test_df106_rslora_e2e.py` (**synthetic test only — not real GPU/torch evidence**). Prior repo note: `V140_PHASE3_PRE_RELEASE_QA.md` references an isolated dual-OS QA row (`DoRA+rsLoRA`), but no standalone rsLoRA executor script, saved adapter artifact, SHA-256 receipt, or holdout evaluation file exists in the repository; `benchmarks/wave4_colab/results/worker.py` explicitly rejects `use_rslora` in `surgery()`.
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 _SEQ2SEQ_MODEL_MARKERS: tuple[str, ...] = (
     "nllb",
@@ -1258,3 +1259,235 @@ def _render_lisa_callback_helper() -> str:
             return control
 
     return _LisaLayerCallback()'''
+
+
+@dataclass(frozen=True)
+class ModelFamilyPreset:
+    """Bounded fine-tuning preset metadata for a modern open-weight model family.
+
+    Chat formatting always delegates to the checkpoint's bundled tokenizer template
+    via `_safe_apply_chat_template`; no unverified special tokens are hardcoded here.
+    """
+
+    preset_id: str
+    family: str
+    display_name: str
+    default_model_id: str
+    example_model_ids: tuple[str, ...]
+    target_family: Literal["text_causal", "text_seq2seq"]
+    chat_template_source: Literal["tokenizer_builtin"]
+    default_target_modules: tuple[str, ...]
+    recommended_lora_r: int
+    recommended_lora_alpha: int
+    recommended_max_seq_length: int
+    recommended_quantization: Literal["none", "4bit", "8bit"]
+    approx_params_b: float | None
+    vram_guidance: str
+    requires_cuda_for_quantization: bool
+    supports_thinking_flag: bool
+    notes: str
+
+    def to_pro_config_dict(self) -> dict[str, Any]:
+        """Return a `ProTrainingConfig`-compatible override dict for this preset."""
+        return {
+            "lora_alpha": self.recommended_lora_alpha,
+            "target_modules": list(self.default_target_modules),
+            "quantization_mode": self.recommended_quantization,
+        }
+
+
+_STANDARD_CAUSAL_LORA_MODULES: tuple[str, ...] = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj",
+)
+
+MODEL_FAMILY_PRESETS: dict[str, ModelFamilyPreset] = {
+    "qwen3-4b": ModelFamilyPreset(
+        preset_id="qwen3-4b",
+        family="qwen3",
+        display_name="Qwen3 4B",
+        default_model_id="Qwen/Qwen3-4B",
+        example_model_ids=(
+            "Qwen/Qwen3-0.6B",
+            "Qwen/Qwen3-4B",
+            "unsloth/Qwen3-0.6B-unsloth-bnb-4bit",
+        ),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=32,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=4.0,
+        vram_guidance="Heuristic only — run studio.estimate_vram before launch (not measured on repo GPU).",
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=True,
+        notes=(
+            "Uses tokenizer-bundled chat_template via _safe_apply_chat_template (supports enable_thinking). "
+            "On Apple MPS or CPU, override quantization_mode='none' and select an unquantized checkpoint."
+        ),
+    ),
+    "qwen3-8b": ModelFamilyPreset(
+        preset_id="qwen3-8b",
+        family="qwen3",
+        display_name="Qwen3 8B",
+        default_model_id="Qwen/Qwen3-8B",
+        example_model_ids=("Qwen/Qwen3-8B",),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=32,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=8.0,
+        vram_guidance="Heuristic only — run studio.estimate_vram before launch (not measured on repo GPU).",
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=True,
+        notes=(
+            "Uses tokenizer-bundled chat_template via _safe_apply_chat_template (supports enable_thinking). "
+            "4-bit/8-bit BitsAndBytes quantization requires NVIDIA CUDA."
+        ),
+    ),
+    "llama-3.2": ModelFamilyPreset(
+        preset_id="llama-3.2",
+        family="llama-3.2",
+        display_name="Llama 3.2 (1B / 3B)",
+        default_model_id="meta-llama/Llama-3.2-3B-Instruct",
+        example_model_ids=(
+            "meta-llama/Llama-3.2-1B-Instruct",
+            "meta-llama/Llama-3.2-3B-Instruct",
+            "unsloth/Llama-3.2-1B-Instruct-bnb-4bit",
+            "unsloth/Llama-3.2-3B-Instruct-bnb-4bit",
+        ),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=16,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=3.0,
+        vram_guidance="Heuristic only — run studio.estimate_vram before launch (not measured on repo GPU).",
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=False,
+        notes=(
+            "meta-llama/* checkpoints may require HF_TOKEN and accepted license terms. "
+            "Uses tokenizer-bundled chat_template; Unsloth bnb-4bit variants require NVIDIA CUDA."
+        ),
+    ),
+    "gemma-3": ModelFamilyPreset(
+        preset_id="gemma-3",
+        family="gemma-3",
+        display_name="Gemma 3 (1B / 4B / 12B)",
+        default_model_id="google/gemma-3-4b-it",
+        example_model_ids=(
+            "google/gemma-3-1b-it",
+            "google/gemma-3-4b-it",
+            "google/gemma-3-12b-it",
+        ),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=32,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=4.0,
+        vram_guidance="Heuristic only — run studio.estimate_vram before launch (not measured on repo GPU).",
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=False,
+        notes=(
+            "google/* checkpoints may require HF_TOKEN and accepted license terms. "
+            "Uses tokenizer-bundled chat_template via _safe_apply_chat_template; no special tokens are hardcoded."
+        ),
+    ),
+    "gemma-4": ModelFamilyPreset(
+        preset_id="gemma-4",
+        family="gemma-4",
+        display_name="Gemma 4 (E2B / text LoRA)",
+        default_model_id="google/gemma-4-E2B-it",
+        example_model_ids=("google/gemma-4-E2B-it",),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=32,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=None,
+        vram_guidance=(
+            "Unverified / not_measured — Gemma 4 E2B effective vs total parameter footprint must be checked "
+            "on the target checkpoint and runtime before launching a run."
+        ),
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=False,
+        notes=(
+            "Gemma 4 E2B chat template and special tokens are loaded exclusively from the checkpoint tokenizer "
+            "via _safe_apply_chat_template. Confirm architecture and chat-template compatibility with the installed "
+            "transformers version before training; no repo hardware run is recorded."
+        ),
+    ),
+    "deepseek-r1-distill": ModelFamilyPreset(
+        preset_id="deepseek-r1-distill",
+        family="deepseek",
+        display_name="DeepSeek-R1 Distill",
+        default_model_id="deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+        example_model_ids=(
+            "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+            "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+            "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+        ),
+        target_family="text_causal",
+        chat_template_source="tokenizer_builtin",
+        default_target_modules=_STANDARD_CAUSAL_LORA_MODULES,
+        recommended_lora_r=16,
+        recommended_lora_alpha=32,
+        recommended_max_seq_length=2048,
+        recommended_quantization="4bit",
+        approx_params_b=7.0,
+        vram_guidance="Heuristic only — run studio.estimate_vram before launch (not measured on repo GPU).",
+        requires_cuda_for_quantization=True,
+        supports_thinking_flag=False,
+        notes=(
+            "Covers Qwen- and Llama-backbone DeepSeek-R1 distillations using tokenizer-bundled chat_template. "
+            "Preserve reasoning-trace formatting in SFT datasets when fine-tuning chain-of-thought behavior."
+        ),
+    ),
+}
+
+
+def list_model_family_presets() -> tuple[ModelFamilyPreset, ...]:
+    """Return all built-in open-weight model family presets in deterministic order."""
+    return tuple(MODEL_FAMILY_PRESETS.values())
+
+
+def get_model_family_preset(preset_id: str) -> ModelFamilyPreset | None:
+    """Look up a built-in model family preset by canonical ID."""
+    return MODEL_FAMILY_PRESETS.get(preset_id.strip().lower())
+
+
+def resolve_model_family_preset(base_model: str) -> ModelFamilyPreset | None:
+    """Match a Hugging Face model ID against built-in modern family presets."""
+    lowered = base_model.strip().lower()
+    if not lowered:
+        return None
+    if "deepseek" in lowered:
+        return MODEL_FAMILY_PRESETS["deepseek-r1-distill"]
+    if "gemma-4" in lowered or "gemma4" in lowered:
+        return MODEL_FAMILY_PRESETS["gemma-4"]
+    if "gemma-3" in lowered or "gemma3" in lowered:
+        return MODEL_FAMILY_PRESETS["gemma-3"]
+    if "llama-3.2" in lowered or "llama3.2" in lowered:
+        return MODEL_FAMILY_PRESETS["llama-3.2"]
+    if "qwen3" in lowered or "qwen-3" in lowered:
+        if "8b" in lowered:
+            return MODEL_FAMILY_PRESETS["qwen3-8b"]
+        return MODEL_FAMILY_PRESETS["qwen3-4b"]
+    return None

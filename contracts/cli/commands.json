@@ -450,6 +450,17 @@
           "subcommands": []
         },
         {
+          "name": "moe-balance",
+          "options": [
+            "--baseline",
+            "--json",
+            "--no-live",
+            "--profile",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "report",
           "options": [
             "--aa-noise-band",
@@ -466,6 +477,21 @@
             "--release-artifact-id",
             "--require-stat-sig-improvement",
             "--stem",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "retrieval-gate",
+          "options": [
+            "--baseline",
+            "--candidate",
+            "--cases",
+            "--eval-split",
+            "--json",
+            "--min-query-count",
+            "--no-live",
+            "--primary-metric",
             "--workspace"
           ],
           "subcommands": []
@@ -498,6 +524,7 @@
       "options": [
         "--artifact-root",
         "--json",
+        "--name",
         "--no-live",
         "--state-db",
         "--workspace"
@@ -748,6 +775,56 @@
           "subcommands": []
         },
         {
+          "name": "batch-attach",
+          "options": [
+            "--expected-revision",
+            "--item-id",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "batch-get",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "batch-ingest",
+          "options": [
+            "--dataforge-project-id",
+            "--expected-revision",
+            "--json",
+            "--payload",
+            "--source",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "batch-list",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "batch-retry",
+          "options": [
+            "--expected-revision",
+            "--item-id",
+            "--json",
+            "--source",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "branch",
           "options": [
             "--branch-id",
@@ -762,6 +839,34 @@
         },
         {
           "name": "compare",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compat-analyze",
+          "options": [
+            "--expected-revision",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compat-constraints",
+          "options": [
+            "--expected-revision",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "compat-get",
           "options": [
             "--json",
             "--workspace"
@@ -1074,6 +1179,17 @@
           "subcommands": []
         },
         {
+          "name": "skill-search",
+          "options": [
+            "--json",
+            "--limit",
+            "--project-id",
+            "--query",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "smoke-check",
           "options": [
             "--json",
@@ -1292,6 +1408,16 @@
           "subcommands": []
         },
         {
+          "name": "coordinator-snapshot",
+          "options": [
+            "--json",
+            "--ledger",
+            "--no-live",
+            "--now"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "finetune",
           "options": [
             "--base-model",
@@ -1304,6 +1430,16 @@
             "--no-live",
             "--runtime-spec",
             "--vaccine-vector-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "idle-status",
+          "options": [
+            "--json",
+            "--no-live",
+            "--project-id",
             "--workspace"
           ],
           "subcommands": []
@@ -1341,6 +1477,38 @@
           "subcommands": []
         },
         {
+          "name": "project-memory",
+          "options": [
+            "--json",
+            "--limit",
+            "--no-live",
+            "--project-id",
+            "--query",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "research-memory",
+          "options": [
+            "--json",
+            "--no-live",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "share-inspect",
+          "options": [
+            "--bundle",
+            "--json",
+            "--local-conditions",
+            "--no-live"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "steer-compare",
           "options": [
             "--alpha",
@@ -1367,6 +1535,16 @@
             "--workspace"
           ],
           "subcommands": []
+        },
+        {
+          "name": "transfer-status",
+          "options": [
+            "--json",
+            "--no-live",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
         }
       ]
     },
@@ -1384,6 +1562,29 @@
             "--no-live",
             "--output",
             "--receipt"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "merge-stack-gate",
+          "options": [
+            "--current-digest",
+            "--evaluated-digest",
+            "--json",
+            "--no-live",
+            "--stack-id",
+            "--verdict"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "merge-stack-preview",
+          "options": [
+            "--family",
+            "--json",
+            "--no-live",
+            "--plan",
+            "--tensors"
           ],
           "subcommands": []
         },

@@ -4,6 +4,30 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2026-12-29
+
+### Added
+- **Project Library, Isolation & Full Run History (`DF-121`–`DF-124`, `DF-129`, `DF-150`):**
+  - Added project-scoped workspace identities with multi-entry gating (`A → B → A` isolation), project library drawer with diacritic-insensitive search and safe unlink, and read-only project memory.
+  - Added searchable full run history and fork drawer separating trial branches from serving promotion decisions.
+- **AutoForge 6-Stage One-Click Fine-Tune Wizard (`DF-111`, `DF-115`):**
+  - Added fail-closed AutoForge planning core and simplified 6-stage desktop UI (Dataset Audit → Hardware Preflight → GPU Release → Fine-Tune → Export & SHA-256 → Forge Impact Gate) with 18 Pro overrides tucked behind Advanced Settings.
+  - Intentionally kept model swapping outside the AutoForge training pipeline; explicit manual swaps stay available via `model_swap` / Forge Impact.
+- **Weight Surgery & Merge Stack UI (`DF-116`), Local Long-Memory v1 (`DF-113`), & Wave 4–8 Modules:**
+  - Added `MergeStackPanel` lazy-mounted inside Eval Lab (`Weight Surgery` view) with fail-closed `MISSING` default, plus 10 additive CLI subcommands across `surgery`, `studio`, `impact`, and `research-map`.
+  - Added open prior-art local memory (`SQLite FTS5` + hierarchical summary helpers), Paper2Skill retrieval, opt-in skill learning, idle research scheduler (OFF by default), sanitized local research sharing, cross-project transfer default-deny governance, retrieval/MoE eval gates, agent handoff with monotonic fencing tokens, and independent verification core.
+- **Paper2Exec Batch & Hardware Presets (`DF-112`, `DF-151`–`DF-156`):**
+  - Added multi-source batch planning with conflict resolution, updated model presets (`Qwen3`, `Llama 3.2`, `Gemma 3/4`, `DeepSeek`), and unified Local Serve settings inside Local AI.
+
+### Fixed
+- **Windows CI & Release Reliability (`DF-108`, `DF-109`):**
+  - Increased wait deadlines in `mcp_tests.rs` to eliminate Windows `Get-Acl` timeout flakes.
+  - Added docs-only change detection in `ci-3os.yml` so docs commits avoid unnecessary `macos-15` queue cancellations while keeping full 3-OS checks for code and releases.
+  - Emitted ASCII-safe JSON (`ensure_ascii=True`) in `examples/vqa_audio/run_demo.py` for Windows `cp1252` pipes.
+- **AutoForge UI Polish & Contrast (`DF-115`):**
+  - Decluttered redundant helper annotations, widened stage card grid minimum to prevent narrow vertical wrapping, replaced awkward Vietnamese wording, and fixed light-theme contrast on `Unverified` badges using `theme.css` tokens.
+- **Checkpoint Verification (`DF-159`):** Fixed missing import during downloaded checkpoint ZIP verification.
+
 ## [1.4.1] - 2026-12-27
 
 ### Added

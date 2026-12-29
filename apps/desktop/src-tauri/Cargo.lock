@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "dataforge-desktop"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "keyring",
  "libc",

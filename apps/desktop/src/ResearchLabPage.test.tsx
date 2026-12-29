@@ -562,3 +562,257 @@ it("reconnects an idle session in one click via session_heartbeat and collapses 
   expect(await screen.findByText(/Connected CLI · Fairy-CLI/)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
 });
+
+it.each(["en", "vi"])("warns when multiple files are dropped in browser (%s)", (language) => {
+  vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
+  const vn = language === "vi";
+  render(<LanguageProvider><ResearchLabPage /></LanguageProvider>);
+  const zone = screen.getByText(vn ? /Kéo thả PDF/ : /Drop PDF/);
+  const first = new File(["a"], "paper-a.pdf");
+  const second = new File(["b"], "paper-b.pdf");
+  fireEvent.drop(zone, { dataTransfer: { files: [first, second] } });
+
+  expect(screen.getByDisplayValue("paper-a.pdf")).toBeTruthy();
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("paper-b.pdf");
+  expect(alert.textContent).toContain(vn ? "Đã bỏ qua 1 tệp bổ sung" : "1 extra file(s) skipped");
+});
+
+it("warns when a native multi-file drop skips extra files", async () => {
+  const handled = vi.fn();
+  invoke.mockImplementation(async (command) =>
+    command === "research_accept_dropped"
+      ? { path: "/fixtures/paper-a.pdf", displayName: "paper-a.pdf", suffix: ".pdf", isDir: false }
+      : { projects: [] },
+  );
+  const pending = {
+    nonce: 42,
+    payload: {
+      displayName: "paper-a.pdf",
+      kind: "research" as const,
+      suffix: ".pdf",
+      sizeBytes: 100,
+      skippedFiles: ["paper-b.pdf", "paper-c.pdf"],
+      skippedCount: 2,
+    },
+  };
+  render(
+    <LanguageProvider>
+      <ResearchLabPage ready pendingResearchDrop={pending} onResearchDropHandled={handled} />
+    </LanguageProvider>,
+  );
+  expect(await screen.findByDisplayValue("/fixtures/paper-a.pdf")).toBeTruthy();
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("2 extra file(s) skipped");
+  expect(alert.textContent).toContain("paper-b.pdf");
+  expect(alert.textContent).toContain("paper-c.pdf");
+});
+
+it("displays backend ingest warnings, skipped files, unreadable files and textNotExtracted", async () => {
+  const project = demoProject("m2n2");
+  const draft = {
+    ...project,
+    id: "multi-pdf-draft",
+    map: {
+      ...project.map,
+      executable: false,
+      draft_status: "needs_review",
+      sources: [],
+      findings: {
+        source_type: "local_repo",
+        directory_kind: "multi_pdf_folder",
+        math_fidelity: "source_missing",
+        text_extracted: false,
+        multi_paper_detected: true,
+        skipped_files: [
+          { path: "a.pdf", reason: "multiple_pdfs_in_directory" },
+          { path: "b.pdf", reason: "multiple_pdfs_in_directory" },
+        ],
+        unreadable_files: [{ path: "scan.pdf", reason: "scanned_or_image_only_pdf" }],
+        ingest_warnings: ["Detected 2 PDF files in directory (a.pdf, b.pdf)."],
+      },
+    },
+  };
+  invoke.mockImplementation(async (_, { request }) =>
+    request.action === "list" ? { projects: [draft] } : draft,
+  );
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+  expect(await screen.findByText(/Detected 2 PDF files/)).toBeTruthy();
+  expect(screen.getByText(/No readable paper text was extracted/)).toBeTruthy();
+  expect(screen.getByText(/Multiple paper documents were detected/)).toBeTruthy();
+  expect(screen.getByText("a.pdf")).toBeTruthy();
+  expect(screen.getByText("b.pdf")).toBeTruthy();
+  expect(screen.getByText("scan.pdf")).toBeTruthy();
+});
+
+it.each(["en", "vi"])("submits multi-source batch and retries failed item (%s)", async (language) => {
+  vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
+  const batchAfterIngest = {
+    schema_version: "1.0",
+    project_id: "batch-study",
+    dataforge_project_id: null,
+    revision: 1,
+    updated_at: "2026-12-28T14:30:00Z",
+    summary: { total: 2, ingested: 1, pending_fetch: 0, duplicate: 0, unreadable: 0, corrupt: 0, skipped: 0, failed: 1, needs_review: 1 },
+    items: [
+      {
+        item_id: "item-ok",
+        paper_id: "paper-ok",
+        source_kind: "local_file",
+        source_ref: "/fixtures/paper-a.pdf",
+        display_name: "paper-a.pdf",
+        content_sha256: "a".repeat(64),
+        version: 1,
+        attachments: [],
+        group_status: "needs_review",
+        group_note: "Same title, different content",
+        status: "ingested",
+        text_extracted: true,
+        warnings: [],
+        error: null,
+      },
+      {
+        item_id: "item-bad",
+        paper_id: "paper-bad",
+        source_kind: "local_file",
+        source_ref: "/fixtures/corrupt.pdf",
+        display_name: "corrupt.pdf",
+        content_sha256: null,
+        version: 1,
+        attachments: [],
+        group_status: "standalone",
+        status: "failed",
+        text_extracted: false,
+        warnings: [],
+        error: "Source not found",
+      },
+    ],
+  };
+  const batchAfterRetry = {
+    ...batchAfterIngest,
+    revision: 2,
+    summary: { ...batchAfterIngest.summary, ingested: 2, failed: 0 },
+    items: [
+      batchAfterIngest.items[0],
+      { ...batchAfterIngest.items[1], status: "ingested", text_extracted: true, error: null },
+    ],
+  };
+  invoke.mockImplementation(async (_cmd, { request }) => {
+    if (request.action === "list") return { projects: [] };
+    if (request.action === "batch_list") return { batches: [] };
+    if (request.action === "batch_ingest") return batchAfterIngest;
+    if (request.action === "batch_retry") return batchAfterRetry;
+    return {};
+  });
+
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
+  fireEvent.click(screen.getByTestId("paper2exec-tab-batch"));
+  fireEvent.change(screen.getByTestId("paper2exec-batch-urls"), {
+    target: { value: "/fixtures/paper-a.pdf\n/fixtures/corrupt.pdf" },
+  });
+  fireEvent.click(screen.getByTestId("paper2exec-batch-submit"));
+
+  expect(await screen.findByText("paper-a.pdf")).toBeTruthy();
+  expect(screen.getByText("corrupt.pdf")).toBeTruthy();
+  expect(screen.getByText(language === "vi" ? /không tự gộp theo tiêu đề/ : /not auto-merged by title/)).toBeTruthy();
+
+  fireEvent.click(screen.getByTestId("batch-retry-item-bad"));
+  expect(await screen.findByText(language === "vi" ? /2 đã nạp/ : /2 ingested/)).toBeTruthy();
+});
+
+it.each(["en", "vi"] as const)("DF-153 compatibility plan renders verdicts, minimal failing subset, and re-runs constraints (%s)", async (language) => {
+  vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
+  const batch = {
+    schema_version: "1.0",
+    project_id: "compat-study",
+    revision: 1,
+    updated_at: "2026-12-28T00:00:00Z",
+    summary: { total: 2, ingested: 2, pending_fetch: 0, duplicate: 0, unreadable: 0, corrupt: 0, skipped: 0, failed: 0, needs_review: 0 },
+    items: [
+      {
+        item_id: "item-a",
+        paper_id: "p-a",
+        source_kind: "local_file",
+        source_ref: "/fixtures/a.pdf",
+        display_name: "a.pdf",
+        content_sha256: "a".repeat(64),
+        version: 1,
+        attachments: [],
+        group_status: "standalone",
+        status: "ingested",
+        text_extracted: true,
+        warnings: [],
+        error: null,
+      },
+    ],
+  };
+  const compatPlan = {
+    schema_version: "1.0",
+    project_id: "compat-study",
+    revision: 1,
+    updated_at: "2026-12-28T00:00:00Z",
+    constraints: {
+      goal_tags: ["translation"],
+      vram_budget_gb: 16,
+      ram_budget_gb: null,
+      disk_budget_gb: null,
+      time_budget_minutes: null,
+      target_architecture_components: ["attention", "embeddings"],
+      user_rules: [],
+      max_groups: 32,
+      max_subset_size: 4,
+    },
+    methods: [],
+    groups: [
+      {
+        group_id: "grp-conflict",
+        methods: ["freeze_x", "update_x"],
+        verdict: "incompatible",
+        recommended_order: [],
+        minimal_failing_subset: ["freeze_x", "update_x"],
+        reasons: [{ kind: "weight_region_conflict", members: ["freeze_x", "update_x"], message: "Direct conflict on embeddings at step_1" }],
+        uncertain_notes: [],
+        sequential_hints: [],
+        generated_rules: [],
+        resources: { vram_gb: 8, ram_gb: 0, disk_gb: 0, estimated_minutes: 0, missing_fields: [], measurement_status: "estimated" },
+        priority_score: 3,
+        stale: false,
+      },
+    ],
+    not_evaluated_groups: [{ methods: ["m1", "m2", "m3"], reason: "max_groups" }],
+    summary: { total_methods: 2, evaluated_groups: 1, not_evaluated_groups: 1, incompatible: 1, uncertain: 0, stale: 0 },
+  };
+  const compatUpdated = {
+    ...compatPlan,
+    revision: 2,
+    constraints: { ...compatPlan.constraints, vram_budget_gb: 8 },
+  };
+  const seen: { payload: Record<string, unknown> | null } = { payload: null };
+  invoke.mockImplementation(async (_cmd, { request }) => {
+    if (request.action === "list") return { projects: [] };
+    if (request.action === "batch_list") return { batches: [] };
+    if (request.action === "batch_ingest") return batch;
+    if (request.action === "compat_get") return compatPlan;
+    if (request.action === "compat_constraints") {
+      seen.payload = request.payload as Record<string, unknown>;
+      return compatUpdated;
+    }
+    return {};
+  });
+
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
+  fireEvent.click(screen.getByTestId("paper2exec-tab-batch"));
+  fireEvent.change(screen.getByTestId("paper2exec-batch-urls"), { target: { value: "/fixtures/a.pdf" } });
+  fireEvent.click(screen.getByTestId("paper2exec-batch-submit"));
+
+  expect(await screen.findByTestId("paper2exec-compat-summary")).toBeTruthy();
+  expect(screen.getByTestId("compat-group-grp-conflict").textContent).toContain("incompatible");
+  expect(screen.getByTestId("compat-skipped-note").textContent).toContain("1");
+
+  fireEvent.change(screen.getByTestId("paper2exec-compat-vram"), { target: { value: "8" } });
+  fireEvent.click(screen.getByTestId("paper2exec-compat-rerun"));
+  expect(await screen.findByTestId("paper2exec-compat-summary")).toBeTruthy();
+  expect(seen.payload).not.toBeNull();
+  expect(seen.payload?.vram_budget_gb).toBe(8);
+});

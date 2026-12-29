@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -65,10 +66,49 @@ class TestGgufLibrary(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.shared_store = self.root / "shared-models"
+        env_patch = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.home),
+                "USERPROFILE": str(self.home),
+                "LOCALAPPDATA": str(self.home / "Local"),
+                "DATAFORGE_MODEL_STORE_DIR": str(self.shared_store),
+            },
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.src = self.root / FILENAME
         self.src.write_bytes(fixture())
         self.library = self.root / "studio" / "hf"
         self.client = HuggingFaceHubClient(opener=lambda *_: self.fail("unexpected network"))
+
+    def _write_store_entry(
+        self,
+        base: Path,
+        folder_name: str,
+        repo_id: str,
+        revision: str,
+        filename: str,
+        body: bytes,
+    ) -> tuple[Path, str]:
+        folder = base / folder_name
+        folder.mkdir(parents=True)
+        path = folder / filename
+        path.write_bytes(body)
+        digest = hashlib.sha256(body).hexdigest()
+        manifest = {
+            "repo_id": repo_id,
+            "revision": revision,
+            "kind": "model",
+            "gguf_origin": {"source": "hub"},
+            "files": [{"path": filename, "sha256": digest, "size": len(body)}],
+            "total_bytes": len(body),
+        }
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return folder, digest
 
     def cli(self, *args: str) -> dict:
         parser = argparse.ArgumentParser()
@@ -447,3 +487,85 @@ class TestGgufLibrary(unittest.TestCase):
             self.assertIsNone(free_disk_bytes(self.library))
         self.assertEqual(estimate_model_hardware_fit(10**9)["fit_tier"], "UNKNOWN")
         self.assertEqual(estimate_model_hardware_fit(10**9, ram_bytes=1024**2)["fit_tier"], "TOO_LARGE")
+
+    def test_empty_shared_store_with_workspace_store(self):
+        from dataforge_workbench.studio.model_store import model_store_get_config
+
+        self.shared_store.mkdir(parents=True)
+        self.assertEqual(model_store_get_config()["directory"], str(self.shared_store))
+        self.assertEqual(self.cli("downloads")["pulled_models"], [])
+
+        self.worker("import", str(self.src))
+        items = self.cli("downloads")["pulled_models"]
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertTrue(Path(item["local_dir"]).is_relative_to(self.library / "models"))
+        self.assertEqual(item["gguf_origin"]["source"], "unknown")
+        self.assertIsNone(item["gguf_origin"]["repo_id"])
+        self.assertEqual(item["gguf_origin"]["files"][0]["sha256"], hashlib.sha256(fixture()).hexdigest())
+        self.assertEqual(list(self.shared_store.iterdir()), [])
+
+    def test_shared_store_merges_with_workspace_store(self):
+        shared_one_body = chat_fixture([("general.name", "shared-one")])
+        shared_two_body = chat_fixture([("general.name", "shared-two")])
+        shared_one_dir, shared_one_sha = self._write_store_entry(
+            self.shared_store,
+            "org--shared-one--bbbbbbbbbbbb",
+            "org/shared-one",
+            "b" * 40,
+            "shared-one-Q4_K_M.gguf",
+            shared_one_body,
+        )
+        shared_two_dir, shared_two_sha = self._write_store_entry(
+            self.shared_store,
+            "org--shared-two--cccccccccccc",
+            "org/shared-two",
+            "c" * 40,
+            "shared-two-Q8_0.gguf",
+            shared_two_body,
+        )
+        self.worker("import", str(self.src))
+        ws_sha = hashlib.sha256(fixture()).hexdigest()
+
+        items = self.cli("downloads")["pulled_models"]
+        self.assertEqual(len(items), 3)
+
+        workspace_item = items[0]
+        self.assertTrue(Path(workspace_item["local_dir"]).is_relative_to(self.library / "models"))
+        self.assertEqual(workspace_item["gguf_origin"]["source"], "unknown")
+        self.assertIsNone(workspace_item["gguf_origin"]["repo_id"])
+        self.assertEqual(workspace_item["gguf_origin"]["files"][0]["sha256"], ws_sha)
+
+        shared_items = items[1:]
+        for item in shared_items:
+            self.assertTrue(Path(item["local_dir"]).is_relative_to(self.shared_store))
+        by_repo = {item["repo_id"]: item for item in shared_items}
+        self.assertEqual(set(by_repo), {"org/shared-one", "org/shared-two"})
+
+        one = by_repo["org/shared-one"]
+        self.assertEqual(one["local_dir"], str(shared_one_dir))
+        self.assertEqual(one["artifact_path"], str(shared_one_dir / "shared-one-Q4_K_M.gguf"))
+        self.assertEqual(
+            (one["gguf_origin"]["source"], one["gguf_origin"]["repo_id"], one["gguf_origin"]["revision"]),
+            ("hub", "org/shared-one", "b" * 40),
+        )
+        self.assertEqual(
+            one["gguf_origin"]["files"],
+            [{"filename": "shared-one-Q4_K_M.gguf", "sha256": shared_one_sha}],
+        )
+
+        two = by_repo["org/shared-two"]
+        self.assertEqual(two["local_dir"], str(shared_two_dir))
+        self.assertEqual(two["artifact_path"], str(shared_two_dir / "shared-two-Q8_0.gguf"))
+        self.assertEqual(
+            (two["gguf_origin"]["source"], two["gguf_origin"]["repo_id"], two["gguf_origin"]["revision"]),
+            ("hub", "org/shared-two", "c" * 40),
+        )
+        self.assertEqual(
+            two["gguf_origin"]["files"],
+            [{"filename": "shared-two-Q8_0.gguf", "sha256": shared_two_sha}],
+        )
+
+        verified = self.worker("verify", one["gguf_verify_id"])
+        self.assertEqual(verified["verified_gguf"], one["gguf_verify_id"])
+        self.assertEqual(verified["pulled_models"][0]["chat_preflight"]["model_sha256"], shared_one_sha)
