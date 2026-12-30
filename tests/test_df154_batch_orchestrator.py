@@ -554,6 +554,17 @@ def test_df153_incompatible_df155_halted_and_comparison_mismatch_rejected(tmp_pa
         change_needed="freeze or adapt",
         independent_approved_groups=["grp-c"],
     )
+    bundles_halted = _factorial_bundles()
+    bundles_halted[0]["compatibility_group_id"] = "grp-ab"
+    pending = plan_batch_orchestration(
+        ws, "proj-halted", "previous", base_checkpoint_id="ckpt-1", held_out_eval_id="eval-1",
+        eval_digest=EVAL_DIGEST, model_version="m1", scoring_version="s1", bundles=bundles_halted,
+    )
+    approve_batch_orchestration(
+        ws, "proj-halted", "previous", human_actor="alice", actor_kind="human",
+        approved_bundle_ids=pending["execution_order"], expected_bundles_digest=pending["bundles_digest"],
+        budget_limit=_default_budget(),
+    )
     explain_and_halt(
         ws,
         "proj-halted",
@@ -562,8 +573,12 @@ def test_df153_incompatible_df155_halted_and_comparison_mismatch_rejected(tmp_pa
         rationale="Wait for user choice",
         idempotency_key="halt-cf-1",
     )
-    bundles_halted = _factorial_bundles()
-    bundles_halted[0]["compatibility_group_id"] = "grp-ab"
+    with pytest.raises(BatchOrchestrationError) as late:
+        run_orchestration_bundle(
+            ws, "proj-halted", "previous", "arm-ab", idempotency_key="late",
+            runner=lambda ctx: pytest.fail("halted bundle ran"),
+        )
+    assert late.value.code == "conflict_halted"
     with pytest.raises(BatchOrchestrationError) as exc2:
         plan_batch_orchestration(
             ws,
@@ -701,3 +716,89 @@ def test_two_actor_handoff_and_expected_revision_cas(tmp_path: Path) -> None:
     assert loaded["bundles"]["arm-a"]["attempts"] == 1
     actors_seen = [entry["actor"] for entry in loaded["history"]]
     assert "agent-1" in actors_seen and "alice" in actors_seen and "agent-2" in actors_seen
+
+
+def _prediction_batch(ws, held_out, model, outputs, *, budget=None, wrong_branch=False):
+    import json
+
+    from dataforge_workbench.cli.research_tools import research_tool
+    from dataforge_workbench.state import create_project
+    from dataforge_workbench.studio.fork_history_ops import resolve_model_git_db_path
+
+    pid = create_project(ws, display_name="Local experiment").project_id
+    pins = research_tool(ws, pid, {"operation": "batch-held-out", "inputs": {"held_out": held_out}})
+    train = ws / "train.jsonl"
+    train.write_text('{"prompt":"train","completion":"example"}\n')
+    ds = {"name":"train", "path":str(train), "row_count":1, "version":"v1", "split":"train"}
+    with ModelGitStore(resolve_model_git_db_path(ws)) as store:
+        base = store.save_checkpoint(pid, "main", dataset=ds, base_model=model, auto_create_branch=True)
+        sha = store.get_checkpoint(pid, base["checkpoint_id"])["base_model"]["sha256"]
+        plan = plan_batch_orchestration(
+            ws, pid, "paired", base_checkpoint_id=base["checkpoint_id"], held_out_eval_id="words",
+            model_version=sha, bundles=_factorial_bundles(), budget_limit=budget, **pins,
+        )
+        approve_batch_orchestration(
+            ws, pid, "paired", human_actor="alice", actor_kind="human",
+            approved_bundle_ids=[bid for bid in plan["execution_order"] if plan["bundles"][bid]["status"] == "scheduled"],
+            expected_bundles_digest=compute_bundles_digest([b for b in plan["bundles"].values() if b["status"]=="scheduled"]), budget_limit=budget or _default_budget(),
+        )
+
+        def run(ctx):
+            bid = ctx["bundle_id"]
+            report = {k: ctx[k] for k in ("eval_digest","held_out_eval_id","model_version","branch_id","base_checkpoint_id")}
+            report.update(code_digest=plan["bundles"][bid]["code_digest"], adapter_sha256=None,
+                          predictions=outputs[bid]["predictions"])
+            if wrong_branch and bid == "arm-a":
+                report["branch_id"] = "other"
+            path = ws / "predictions.json"
+            path.write_text(json.dumps(report))
+            store.save_checkpoint(
+                pid, ctx["branch_name"], dataset=ds, base_model=model, output_files=[path],
+                config={"prefix":outputs[bid].get("prompt_prefix",bid)},
+            )
+            return {"score":0.12, "paired_measurement":False, "cost_summary":{
+                "wall_seconds":outputs[bid].get("wall",0.1),"gpu_minutes":0,"cost_usd":0,"calls":1,
+            }}
+
+        state = execute_orchestration(ws, pid, "paired", runner=run, model_git_store=store)
+    return pid, {"operation":"batch-measure", "inputs":{
+        "orchestration_id":"paired", "held_out":held_out, "expected_revision":state["revision"],
+    }}
+
+
+@pytest.mark.parametrize("case", ["full", "limited", "wrong_branch", "missing_id"])
+def test_checkpoint_predictions(tmp_path, case):
+    from dataforge_workbench.cli.research_tools import research_tool
+
+    model = tmp_path / "tiny-model"
+    tmp_path = tmp_path / "workspace"
+    tmp_path.mkdir()
+    model.write_bytes(b"fixture")
+    rows = [{"id":"x","prompt":"cat","expected":"meo"},{"id":"y","prompt":"dog","expected":"cho"}]
+    outputs = {k: {"predictions":{"x":"wrong","y":"cho"}} for k in ["control","arm-a","arm-b","arm-ab"]}
+    outputs["arm-a"]["predictions"]["x"] = "meo"
+    outputs["arm-b"]["predictions"]["y"] = "wrong"
+    if case == "missing_id":
+        del outputs["arm-a"]["predictions"]["x"]
+    budget = dict(_default_budget(), max_calls=3) if case == "limited" else None
+    pid, payload = _prediction_batch(tmp_path,rows,model,outputs,budget=budget,wrong_branch=case=="wrong_branch")
+    with pytest.raises(ValueError, match="Unsupported"):
+        research_tool(tmp_path,pid,payload)
+    rows.reverse()
+    with pytest.raises(ValueError, match="digest"):
+        research_tool(tmp_path,pid,payload,review=True)
+    rows.reverse()
+    if case in ("wrong_branch","missing_id"):
+        with pytest.raises(ValueError, match="provenance|same held-out"):
+            research_tool(tmp_path,pid,payload,review=True)
+        return
+    result = research_tool(tmp_path,pid,payload,review=True)
+    arms = {a["bundle_id"]:a for a in result["arms"]}
+    assert arms["control"]["score"] == 0.5
+    assert arms["arm-a"]["improved_count"] == arms["arm-b"]["regressed_count"] == 1
+    assert result["verification_scope"]["verdict"] == "INCONCLUSIVE"
+    assert result["attribution_complete"] == (case == "full")
+    if case == "limited":
+        assert result["not_run_bundles"][0]["bundle_id"] == "arm-ab"
+    with pytest.raises(RevisionConflictError):
+        research_tool(tmp_path,pid,payload,review=True)

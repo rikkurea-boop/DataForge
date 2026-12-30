@@ -583,3 +583,14 @@
 .research-claim > summary .paper2exec-status-pill { margin-left: auto; text-align: right; }
 .paper2exec-stepper li + li::before { content: "› "; color: var(--text-secondary); }
 .research-lab > .paper2exec-project-meta small { margin: 0; }
+
+.research-tools { margin: 12px 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 8px; }
+.research-tools summary { cursor: pointer; font-weight: 600; }
+.research-tools fieldset { display: grid; gap: 10px; min-width: 0; padding: 12px 0 0; border: none; }
+.research-tools :is(select, textarea) { display: block; width: 100%; margin-top: 4px; }
+.research-tools pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.research-lab .research-tools { padding: 16px; border: 1px solid var(--line-soft); background: var(--surface); }
+.research-tools textarea, .research-tools pre { font: 13px/1.5 monospace; padding: 10px; background: var(--canvas); border-radius: 6px; }
+.research-tools :is(textarea, select, input) { box-sizing: border-box; max-width: 100%; color: inherit; border: 1px solid var(--line-soft); }
+.research-tools :is(select, input:not([type=checkbox])) { padding: 8px; background: var(--canvas); border-radius: 6px; }
+.research-tools button { justify-self: start; }

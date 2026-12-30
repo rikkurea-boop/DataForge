@@ -1137,6 +1137,11 @@ pub(super) fn build_command_dispatch(
                         payload: Value::Object(obj),
                     }
                 }
+                "fork-history" | "fork-branch" | "fork-serve-check" | "fork-capture" | "fork-train" | "project-memory" | "research-memory" => {
+                    DispatchPlan::SidecarCli {
+                        args: build_sidecar_cli_args("studio", args, opts, true),
+                    }
+                }
                 _ => return Err(format!("unknown studio subcommand: {sub}")),
             }
         }
@@ -1394,6 +1399,9 @@ pub(super) fn build_command_dispatch(
         "behavior" | "research-map" => DispatchPlan::SidecarCli {
             args: build_sidecar_cli_args(cmd, args, opts, true),
         },
+        "research-tool" => DispatchPlan::SidecarCli {
+            args: build_sidecar_cli_args(cmd, args, opts, false),
+        },
         "bench" | "verify-bundle" | "sandbox" => DispatchPlan::SidecarCli {
             args: build_sidecar_cli_args(cmd, args, opts, false),
         },
@@ -1430,4 +1438,45 @@ pub(super) fn build_command_dispatch(
         payload["dryRun"] = Value::Bool(opts.dry_run);
     }
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_fork_and_research_tool_dispatch_to_sidecar_cli() {
+        let opts = CliGlobalOpts::default();
+        for sub in [
+            "fork-history",
+            "fork-branch",
+            "fork-serve-check",
+            "fork-capture",
+            "fork-train",
+            "project-memory",
+            "research-memory",
+        ] {
+            let plan = build_command_dispatch(
+                "studio",
+                &[sub.to_owned()],
+                &opts,
+            )
+            .expect("studio subcommand should dispatch");
+            match plan {
+                DispatchPlan::SidecarCli { args } => {
+                    assert_eq!(args.first().map(String::as_str), Some("studio"));
+                    assert_eq!(args.get(1).map(String::as_str), Some(sub));
+                }
+                other => panic!("expected SidecarCli for studio {sub}, got {other:?}"),
+            }
+        }
+        let plan = build_command_dispatch("research-tool", &["catalog".to_owned()], &opts)
+            .expect("research-tool should dispatch");
+        match plan {
+            DispatchPlan::SidecarCli { args } => {
+                assert_eq!(args, vec!["research-tool", "catalog"]);
+            }
+            other => panic!("expected SidecarCli for research-tool, got {other:?}"),
+        }
+    }
 }

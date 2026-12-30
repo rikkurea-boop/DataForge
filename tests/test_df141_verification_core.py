@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import os
 import stat
 import subprocess
 import sys
@@ -232,7 +231,6 @@ def test_df126_invalid_and_legacy_samples_parity() -> None:
     assert core.load_verification_conclusion(legacy)["verdict"] == "UNVERIFIED"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_df138_receipt_integrity_parity_valid_and_tampered(tmp_path: Path) -> None:
     fake_lean = _write_fake_lean(tmp_path)
     spec = _lean_obligation_spec(lean_executable=fake_lean)
@@ -491,14 +489,18 @@ def test_optional_runtime_absence_returns_honest_unverified(tmp_path: Path) -> N
     assert "lean_runtime_unavailable" in lean_res["receipt"]["verification_scope"]["not_checked"]
 
     # Fake Lean CLI success path returns proved & PASS with valid DF-126 scope and HMAC.
-    if os.name == "nt":
-        pytest.skip("executable fake Lean fixture needs POSIX shebang")
     fake_lean = _write_fake_lean(tmp_path)
     ok_lean = core.verify_obligation(
         _lean_obligation_spec(),
         workspace_root=tmp_path,
         lean_executable=fake_lean,
     )
+    mismatch = core.verify_obligation(
+        _lean_obligation_spec(lean_toolchain="leanprover/lean4:v4.16.0"),
+        workspace_root=tmp_path,
+        lean_executable=fake_lean,
+    )
+    assert mismatch["receipt"]["reason_code"] == "toolchain_version_mismatch"
     assert ok_lean["status"] == "proved"
     assert ok_lean["verdict"] == "PASS"
     assert ok_lean["runtime_available"] is True

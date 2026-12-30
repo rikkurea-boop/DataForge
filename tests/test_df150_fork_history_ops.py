@@ -394,3 +394,86 @@ def test_cross_project_isolation_blocks_fork_diff_and_serve(tmp_path: Path) -> N
             ws_b, pid_b, ckpt_a["checkpoint_id"], confirmed=True, evidence_present=True
         )
     assert serve_exc.value.reason == "checkpoint_not_found"
+
+
+def test_cli_fork_creates_visible_draft_and_rejects_stale_or_wrong_project(tmp_path, capsys):
+    import json
+
+    from dataforge_workbench.cli.main import main
+
+    ws, pid = _init_project(tmp_path)
+    files = _write_artifacts(tmp_path / "files")
+    with ModelGitStore(resolve_model_git_db_path(ws)) as store:
+        checkpoint = _save_milestone(
+            store, pid, "main", name="M1", base=files["base"], dataset=files["dataset"],
+            adapter=files["m1"], config={}, run_id="run-1", auto_create_branch=True,
+        )["checkpoint_id"]
+
+    def cli(operation, *args, project_id=pid, error=False):
+        rc = main(["studio", operation, "--workspace", str(ws), "--project-id", project_id, "--json", *args])
+        report = json.loads(capsys.readouterr().out)
+        assert bool(rc) == error, report
+        if not error:
+            return report["data"]
+
+    first = cli("fork-history")
+    params = ["--checkpoint-id", checkpoint, "--fencing-token", str(first["fencing_token"]), "--new-branch-name"]
+    cli("fork-branch", *params, "wrong", project_id="other", error=True)
+    fork = cli("fork-branch", *params, "exp/from-m1")
+    assert fork["serving_model_changed"] is False
+    cli("fork-branch", *params, "stale", error=True)
+    refreshed = cli("fork-history")
+    assert refreshed["fencing_token"] == first["fencing_token"] + 1
+    assert len(refreshed["milestones"]) == 2
+    draft = next(item for item in refreshed["milestones"] if item["is_draft"])
+    assert draft["checkpoint_id"] == fork["draft_checkpoint_id"]
+    assert draft["parent_checkpoint_id"] == checkpoint
+    assert draft["name"] == "exp/from-m1"
+
+
+def test_history_rejects_linked_database(tmp_path):
+    ws, pid = _init_project(tmp_path)
+    target = tmp_path / "other.sqlite"
+    target.touch()
+    try:
+        resolve_model_git_db_path(ws).symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ForkHistoryError, match="regular file"):
+        list_all_milestones(ws, pid)
+    assert target.read_bytes() == b""
+
+
+def test_promotion_binds_report_to_model_and_session(tmp_path: Path) -> None:
+    import hashlib
+    import json
+    import runpy
+
+    from dataforge_workbench.studio.fork_history_ops import check_fork_promotion
+
+    helpers = runpy.run_path(str(Path(__file__).with_name("test_df127_swap_evidence_binding.py")))
+    ws, pid = _init_project(tmp_path)
+    files = _write_artifacts(ws / "training")
+    art = helpers["_make_artifacts"](ws)
+    report = helpers["_make_comparison"](art["base_sha"], art["cand_sha"])
+    raw = json.dumps(report).encode()
+    art["ev_path"].write_bytes(raw)
+    art["ev_sha"] = hashlib.sha256(raw).hexdigest()
+    scope = helpers["_make_scope"](art, sample_count=report["summary"]["holdout_total"])
+    with ModelGitStore(resolve_model_git_db_path(ws)) as store:
+        item = store.save_checkpoint(
+            pid, "main", dataset={"name": "test", "split":"train", "version": "v1", "path": str(files["dataset"])},
+            base_model=art["cand_path"], config={}, auto_create_branch=True,
+            eval_evidence_ref={"verification_scope": scope, "snapshot_id": "e" * 64},
+        )
+    key = item["checkpoint_id"]
+    args = {"active_sha256": art["base_sha"], "fencing_token": 0, "confirmed": True}
+    checked = check_fork_promotion(ws, pid, key, **args)
+    assert checked["candidate_sha256"] == art["cand_sha"]
+    assert list_all_milestones(ws, pid)["serving_checkpoint_id"] is None
+    for invalid in [{"confirmed": False}, {"fencing_token": 1}, {"active_sha256": art["cand_sha"]}]:
+        with pytest.raises(ForkHistoryError):
+            check_fork_promotion(ws, pid, key, **(args | invalid))
+    art["ev_path"].write_text("{}")
+    with pytest.raises(ForkHistoryError, match="Report changed"):
+        check_fork_promotion(ws, pid, key, **args)

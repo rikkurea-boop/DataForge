@@ -36,6 +36,7 @@ struct McpConfig {
     opts: CliGlobalOpts,
     max_bytes: usize,
     print_config: Option<String>,
+    install_target: Option<String>,
     show_help: bool,
 }
 
@@ -111,6 +112,31 @@ pub(crate) fn run_mcp_cli(args: &[String], base_opts: &CliGlobalOpts) -> i32 {
         }
     }
 
+    if let Some(ref target) = cfg.install_target {
+        match crate::mcp_setup::install_mcp_clients(Some(target.as_str()), None) {
+            Ok(report) => {
+                match serde_json::to_string_pretty(&report) {
+                    Ok(out) => {
+                        println!("{out}");
+                        return if report.results.iter().any(|r| r.status == "error") {
+                            1
+                        } else {
+                            0
+                        };
+                    }
+                    Err(err) => {
+                        eprintln!("dataforge mcp: failed to serialize install report: {err}");
+                        return 1;
+                    }
+                }
+            }
+            Err(msg) => {
+                eprintln!("dataforge mcp: {msg}");
+                return 2;
+            }
+        }
+    }
+
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut server = McpServer::new(cfg);
@@ -154,6 +180,7 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
         .unwrap_or(DEFAULT_MAX_BYTES)
         .clamp(MIN_MAX_BYTES, MAX_MAX_BYTES);
     let mut print_config: Option<String> = None;
+    let mut install_target: Option<String> = None;
     let mut profile = String::from("default");
     let mut show_help = false;
 
@@ -205,6 +232,11 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
         }
         if let Some(val) = arg.strip_prefix("--print-config=") {
             print_config = Some(normalize_config_client(val)?);
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--install=") {
+            install_target = Some(val.trim().to_owned());
             i += 1;
             continue;
         }
@@ -270,6 +302,15 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
                     i += 1;
                 }
             }
+            "--install" => {
+                if let Some(next) = args.get(i + 1).filter(|s| !s.starts_with('-')) {
+                    install_target = Some(next.trim().to_owned());
+                    i += 2;
+                } else {
+                    install_target = Some("all".to_owned());
+                    i += 1;
+                }
+            }
             other => {
                 return Err(format!("unknown mcp option '{other}' (run `dforge mcp --help`)"));
             }
@@ -281,6 +322,7 @@ fn parse_mcp_args(args: &[String], base_opts: &CliGlobalOpts) -> Result<McpConfi
         opts,
         max_bytes,
         print_config,
+        install_target,
         show_help,
     })
 }
@@ -300,7 +342,7 @@ fn normalize_config_client(raw: &str) -> Result<String, String> {
     }
 }
 
-fn resolve_mcp_command() -> String {
+pub(crate) fn resolve_mcp_command() -> String {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) {
             if matches!(
@@ -324,6 +366,33 @@ fn resolve_mcp_command() -> String {
         return exe.to_string_lossy().into_owned();
     }
     "dforge".to_owned()
+}
+
+pub(crate) fn mcp_launch_entries() -> (String, Vec<String>, Vec<String>) {
+    let cmd = resolve_mcp_command();
+    let is_gui_binary = PathBuf::from(&cmd)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|stem| {
+            !matches!(
+                stem.to_ascii_lowercase().as_str(),
+                "dforge" | "dataforge" | "dataforge-cli" | "df-cli" | "df"
+            )
+        });
+    let mut default_args = Vec::new();
+    let mut paper2exec_args = Vec::new();
+    if is_gui_binary {
+        default_args.push("--cli".to_owned());
+        paper2exec_args.push("--cli".to_owned());
+    }
+    default_args.extend(["mcp".to_owned(), "--launch".to_owned()]);
+    paper2exec_args.extend([
+        "mcp".to_owned(),
+        "--profile".to_owned(),
+        crate::mcp_research::RESEARCH_PROFILE.to_owned(),
+        "--launch".to_owned(),
+    ]);
+    (cmd, default_args, paper2exec_args)
 }
 
 fn mcp_command_and_args(cfg: &McpConfig) -> (String, Vec<String>) {
@@ -428,6 +497,7 @@ OPTIONS:
   --max-bytes <N>         Max bytes per tool response (default: {DEFAULT_MAX_BYTES}, range: {MIN_MAX_BYTES}..{MAX_MAX_BYTES})
   --timeout <SECS>        Override RPC / wait timeout in seconds
   --print-config [CLIENT] Print MCP client config (claude|cursor|vscode|antigravity|codex)
+  --install [CLIENT|all]  Auto-register DataForge MCP (default: all detected clients)
   -h, --help              Show this help message"
     )
 }
@@ -657,7 +727,10 @@ impl McpServer {
             if name != crate::mcp_research::RESEARCH_TOOL_NAME {
                 return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, "Tool unavailable in paper2exec");
             }
-            let workspace = PathBuf::from(self.cfg.opts.workspace.as_deref().unwrap_or("."));
+            let workspace = match self.resolve_research_workspace() {
+                Ok(ws) => ws,
+                Err(msg) => return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, &msg),
+            };
             let result = crate::mcp_research::handle_research_tool_call(
                 &workspace, &Value::Object(args), |argv| {
                     use crate::cli_sidecar_passthrough::{resolve_sidecar_target, SidecarCliTarget};
@@ -740,6 +813,38 @@ impl McpServer {
                 }]
             }),
         )
+    }
+
+    fn resolve_research_workspace(&self) -> Result<PathBuf, String> {
+        if let Some(ref ws) = self.cfg.opts.workspace {
+            return Ok(PathBuf::from(ws));
+        }
+        if self.cfg.opts.headless {
+            return Ok(PathBuf::from("."));
+        }
+        let connect_secs = if self.cfg.opts.launch { 8 } else { 3 };
+        let deadline = Instant::now() + Duration::from_secs(connect_secs);
+        let mut conn = LiveConn::connect_until(&self.cfg.opts, self.cfg.opts.launch, deadline)
+            .map_err(|_| {
+                "DataForge Desktop Live IPC is offline. Open DataForge.app, pass --launch, or specify --workspace."
+                    .to_owned()
+            })?;
+        let live_status = conn
+            .request("live.status", json!({}))
+            .map_err(|e| format!("Failed to query DataForge Desktop workspace: {}", e.message))?;
+        if let Some(ws) = live_status
+            .get("activeWorkspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Ok(PathBuf::from(ws))
+        } else {
+            Err(
+                "No active workspace open in DataForge Desktop. Open a project in DataForge or pass --workspace."
+                    .to_owned(),
+            )
+        }
     }
 
     fn effective_opts(&self, args: &Map<String, Value>) -> Result<CliGlobalOpts, ErrorDetail> {
@@ -975,23 +1080,7 @@ impl McpServer {
                 ],
             ),
             "dataforge_studio" => self.tool_studio(args),
-            "dataforge_eval" => self.dispatch_action_table(
-                args,
-                &[
-                    ("steering_extract", "studio.steering.extract"),
-                    ("steering_compare", "studio.steering.compare"),
-                    ("adapter_compare", "studio.adapter.compare"),
-                    ("model_export", "studio.model.export"),
-                    ("weights_inspect", "studio.weights.inspect"),
-                    ("weights_edit", "studio.weights.edit"),
-                    ("weights_stream_bake", "studio.weights.stream_bake"),
-                    ("vector_inspect", "studio.vector.inspect"),
-                    ("vector_edit", "studio.vector.edit"),
-                    ("eval_run_rubric", "studio.eval.run_rubric"),
-                    ("eval_results_list", "studio.eval.results.list"),
-                    ("eval_diff_runs", "studio.eval.diff_runs"),
-                ],
-            ),
+            "dataforge_eval" => self.tool_eval(args),
             "dataforge_hub" => self.tool_hub(args),
             "dataforge_schema" => self.tool_schema(args),
             "dataforge_rpc" => self.tool_rpc(args),
@@ -1223,6 +1312,224 @@ impl McpServer {
                 ("kaggle_reattach_run", "studio.kaggle.reattach_run"),
             ],
         )
+    }
+
+    fn tool_eval(&self, args: &Map<String, Value>) -> Result<Value, ErrorDetail> {
+        let action = req_str(args, "action")?;
+        if let Some(convert_action) = action.strip_prefix("convert_") {
+            return self.tool_convert_action(convert_action, args);
+        }
+        self.dispatch_action_table(
+            args,
+            &[
+                ("steering_extract", "studio.steering.extract"),
+                ("steering_compare", "studio.steering.compare"),
+                ("adapter_compare", "studio.adapter.compare"),
+                ("model_export", "studio.model.export"),
+                ("weights_inspect", "studio.weights.inspect"),
+                ("weights_edit", "studio.weights.edit"),
+                ("weights_stream_bake", "studio.weights.stream_bake"),
+                ("vector_inspect", "studio.vector.inspect"),
+                ("vector_edit", "studio.vector.edit"),
+                ("eval_run_rubric", "studio.eval.run_rubric"),
+                ("eval_results_list", "studio.eval.results.list"),
+                ("eval_diff_runs", "studio.eval.diff_runs"),
+            ],
+        )
+    }
+
+    fn tool_convert_action(
+        &self,
+        action: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Value, ErrorDetail> {
+        use crate::cli_sidecar_passthrough::execute_sidecar_cli_captured;
+        let check_pos = |label: &str, value: &str| -> Result<String, ErrorDetail> {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') {
+                return Err(invalid_param_err(&format!(
+                    "parameter '{label}' must be a non-empty value not starting with '-'"
+                )));
+            }
+            Ok(trimmed.to_owned())
+        };
+        let cli_sub = match action {
+            "presets" => "presets",
+            "toolchains" => "toolchains",
+            "inspect" => "inspect",
+            "recipes" => "recipes",
+            "learn_recipe" => "learn-recipe",
+            "preflight" => "plan",
+            "run" => "run",
+            "verify" => "verify",
+            "format_schema" => "format-schema",
+            "format_validate" => "format-validate",
+            "format_plan" => "format-plan",
+            "format_run" => "format-run",
+            "format_verify" => "format-verify",
+            "format_inspect" => "format-inspect",
+            _ => {
+                return Err(invalid_param_err(&format!(
+                    "unsupported convert action 'convert_{action}'"
+                )))
+            }
+        };
+        let opts = self.effective_opts(args)?;
+        let mut cli_args = vec!["convert".to_owned(), cli_sub.to_owned()];
+        match action {
+            "presets" => {
+                if opt_bool(args, "all")?.unwrap_or(false) {
+                    cli_args.push("--all".to_owned());
+                }
+            }
+            "toolchains" | "recipes" => {}
+            "inspect" => {
+                cli_args.push(check_pos("source_path", req_str(args, "source_path")?)?);
+            }
+            "learn_recipe" => {
+                cli_args.extend([
+                    "--source".to_owned(),
+                    check_pos("source_path", req_str(args, "source_path")?)?,
+                ]);
+                if let Some(id) = opt_nonempty_str(args, "recipe_id")? {
+                    cli_args.extend(["--id".to_owned(), check_pos("recipe_id", id)?]);
+                }
+                if let Some(name) = opt_nonempty_str(args, "name")? {
+                    cli_args.extend(["--name".to_owned(), check_pos("name", name)?]);
+                }
+            }
+            "preflight" => {
+                cli_args.push(check_pos("source_path", req_str(args, "source_path")?)?);
+                cli_args.extend([
+                    "--preset".to_owned(),
+                    check_pos("preset", req_str(args, "preset")?)?,
+                ]);
+                if let Some(out) = opt_nonempty_str(args, "output")? {
+                    cli_args.extend(["--output".to_owned(), check_pos("output", out)?]);
+                }
+                if let Some(bm) = opt_nonempty_str(args, "base_model")? {
+                    cli_args.extend(["--base-model".to_owned(), check_pos("base_model", bm)?]);
+                }
+                if let Some(gs) = opt_u64(args, "group_size")? {
+                    cli_args.extend(["--group-size".to_owned(), gs.to_string()]);
+                }
+                if opt_bool(args, "allow_lossy")?.unwrap_or(false) {
+                    cli_args.push("--allow-lossy".to_owned());
+                }
+                if let Some(recipe) = opt_nonempty_str(args, "recipe_id")? {
+                    cli_args.extend(["--recipe".to_owned(), check_pos("recipe_id", recipe)?]);
+                }
+            }
+            "run" => {
+                cli_args.push(check_pos("source_path", req_str(args, "source_path")?)?);
+                cli_args.extend([
+                    "--preset".to_owned(),
+                    check_pos("preset", req_str(args, "preset")?)?,
+                    "--output".to_owned(),
+                    check_pos("output", req_str(args, "output")?)?,
+                ]);
+                if let Some(bm) = opt_nonempty_str(args, "base_model")? {
+                    cli_args.extend(["--base-model".to_owned(), check_pos("base_model", bm)?]);
+                }
+                if opts.dry_run {
+                    cli_args.push("--dry-run".to_owned());
+                }
+                if let Some(im) = opt_nonempty_str(args, "imatrix")? {
+                    cli_args.extend(["--imatrix".to_owned(), check_pos("imatrix", im)?]);
+                }
+                if let Some(exp) = opt_u64(args, "experts")? {
+                    cli_args.extend(["--experts".to_owned(), exp.to_string()]);
+                }
+                if let Some(k) = opt_u64(args, "top_k")? {
+                    cli_args.extend(["--top-k".to_owned(), k.to_string()]);
+                }
+                if let Some(gs) = opt_u64(args, "group_size")? {
+                    cli_args.extend(["--group-size".to_owned(), gs.to_string()]);
+                }
+                if opt_bool(args, "allow_lossy")?.unwrap_or(false) {
+                    cli_args.push("--allow-lossy".to_owned());
+                }
+                if let Some(recipe) = opt_nonempty_str(args, "recipe_id")? {
+                    cli_args.extend(["--recipe".to_owned(), check_pos("recipe_id", recipe)?]);
+                }
+            }
+            "verify" => {
+                cli_args.push(check_pos("output_path", req_str(args, "output_path")?)?);
+            }
+            "format_schema" => {}
+            "format_validate" => {
+                cli_args.extend(["--spec".to_owned(), req_str(args, "spec")?.to_owned()]);
+            }
+            "format_plan" => {
+                cli_args.push(check_pos("source_path", req_str(args, "source_path")?)?);
+                if let Some(fr) = opt_nonempty_str(args, "format_ref")? {
+                    cli_args.extend(["--format-ref".to_owned(), check_pos("format_ref", fr)?]);
+                }
+                if let Some(sp) = opt_nonempty_str(args, "spec")? {
+                    cli_args.extend(["--spec".to_owned(), sp.to_owned()]);
+                }
+                if let Some(ws) = opt_nonempty_str(args, "workspace_root")? {
+                    cli_args.extend(["--workspace-root".to_owned(), check_pos("workspace_root", ws)?]);
+                }
+                if opt_bool(args, "allow_lossy")?.unwrap_or(false) {
+                    cli_args.push("--allow-lossy".to_owned());
+                }
+            }
+            "format_run" => {
+                cli_args.push(check_pos("source_path", req_str(args, "source_path")?)?);
+                cli_args.extend([
+                    "--output".to_owned(),
+                    check_pos("output", req_str(args, "output")?)?,
+                ]);
+                if let Some(fr) = opt_nonempty_str(args, "format_ref")? {
+                    cli_args.extend(["--format-ref".to_owned(), check_pos("format_ref", fr)?]);
+                }
+                if let Some(sp) = opt_nonempty_str(args, "spec")? {
+                    cli_args.extend(["--spec".to_owned(), sp.to_owned()]);
+                }
+                if let Some(dg) = opt_nonempty_str(args, "expected_digest")? {
+                    cli_args.extend(["--expected-digest".to_owned(), check_pos("expected_digest", dg)?]);
+                }
+                if let Some(ws) = opt_nonempty_str(args, "workspace_root")? {
+                    cli_args.extend(["--workspace-root".to_owned(), check_pos("workspace_root", ws)?]);
+                }
+                if opt_bool(args, "overwrite")?.unwrap_or(false) {
+                    cli_args.push("--overwrite".to_owned());
+                }
+                if opt_bool(args, "allow_lossy")?.unwrap_or(false) {
+                    cli_args.push("--allow-lossy".to_owned());
+                }
+            }
+            "format_verify" => {
+                cli_args.push(check_pos("output_path", req_str(args, "output_path")?)?);
+                if let Some(src) = opt_nonempty_str(args, "source_path")? {
+                    cli_args.extend(["--source".to_owned(), check_pos("source_path", src)?]);
+                }
+            }
+            "format_inspect" => {
+                cli_args.push(check_pos("path", req_str(args, "path")?)?);
+            }
+            _ => unreachable!(),
+        }
+        cli_args.push("--json".to_owned());
+
+        let raw_cmd = format!("dataforge convert {cli_sub}");
+        let res = execute_sidecar_cli_captured(&cli_args, std::time::Instant::now(), &raw_cmd);
+        if !res.data.is_null() {
+            return Ok(res.data);
+        }
+        Err(ErrorDetail {
+            code: "DF624".to_owned(),
+            category: "runtime".to_owned(),
+            message: if res.output.is_empty() {
+                format!("convert CLI failed with exit code {}", res.exit_code)
+            } else {
+                res.output
+            },
+            hint: None,
+            retryable: false,
+            exit_code: res.exit_code,
+        })
     }
 
     fn tool_hub(&self, args: &Map<String, Value>) -> Result<Value, ErrorDetail> {
@@ -1823,7 +2130,11 @@ const TOOLS: &[ToolSpec] = &[
         schema: || action_schema(&[
             "steering_extract", "steering_compare", "adapter_compare", "model_export",
             "weights_inspect", "weights_edit", "weights_stream_bake", "vector_inspect", "vector_edit",
-            "eval_run_rubric", "eval_results_list", "eval_diff_runs"
+            "eval_run_rubric", "eval_results_list", "eval_diff_runs",
+            "convert_presets", "convert_toolchains", "convert_inspect", "convert_recipes",
+            "convert_learn_recipe", "convert_preflight", "convert_run", "convert_verify",
+            "convert_format_schema", "convert_format_validate", "convert_format_plan",
+            "convert_format_run", "convert_format_verify", "convert_format_inspect"
         ], json!({
             "run_id": { "type": "string" },
             "run_ids": { "type": "array" },
@@ -1837,6 +2148,17 @@ const TOOLS: &[ToolSpec] = &[
             "output_name": { "type": "string" },
             "export_format": { "type": "string" },
             "source_path": { "type": "string" },
+            "preset": { "type": "string" },
+            "recipe_id": { "type": "string" },
+            "name": { "type": "string" },
+            "output": { "type": "string" },
+            "output_path": { "type": "string" },
+            "imatrix": { "type": "string" },
+            "experts": { "type": "integer" },
+            "top_k": { "type": "integer" },
+            "group_size": { "type": "integer" },
+            "allow_lossy": { "type": "boolean" },
+            "all": { "type": "boolean" },
             "payload": { "type": "object", "description": "Optional extra action parameters" }
         })),
     },

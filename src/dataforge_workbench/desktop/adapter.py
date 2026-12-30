@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import inspect
 import json
@@ -72,7 +73,7 @@ _LOGGER = logging.getLogger(__name__)
 def _finetune_options(payload: dict[str, object]) -> dict[str, Any]:
     options: dict[str, Any] = {
         key: str(payload[key])
-        for key in ("training_objective", "preference_source", "resume_from_checkpoint")
+        for key in ("training_objective", "preference_source", "resume_from_checkpoint", "model_revision")
         if payload.get(key)
     }
     if trait := str(payload.get("pair_trait_filter") or "").strip():
@@ -281,7 +282,7 @@ class DesktopAdapter:
         read_only_workspace_methods = {"workspace.check"}
         if request.method not in global_methods:
             raw_workspace = request.payload.get("workspace")
-            active_gen = self._bound_generation if current_generation is None else current_generation
+            active_gen = self._bound_generation if self._bound_generation is not None else current_generation
             if request.method == "workspace.init":
                 # workspace.init still refuses stale session tokens when provided.
                 if expected_generation is not None and active_gen is not None and expected_generation != active_gen:
@@ -352,6 +353,16 @@ class DesktopAdapter:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Execute a request with ARCH-04 commit-state tracking and idempotent replay."""
+        workspace = request.payload.get("workspace")
+        if workspace and request.method not in {"workspace.init", "workspace.check"} and self._bound_project_id:
+            from dataforge_workbench.security.project_gate import verify_project_target
+
+            verify_project_target(self._path(workspace), expected_project_id=self._bound_project_id)
+        if idempotency_key and workspace:
+            # A retry key can recur across workspaces or project IDs. Never replay another project's result.
+            scope_key = f"{self._bound_project_id or ''}:{os.path.normpath(str(workspace))}"
+            scope = hashlib.sha256(scope_key.encode()).hexdigest()
+            idempotency_key = f"{scope}:{idempotency_key}"
         replayed, record = self.commit_ledger.begin(
             request.request_id,
             request.method,

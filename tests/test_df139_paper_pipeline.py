@@ -799,3 +799,302 @@ def test_real_os_sandbox_runner_integration(tmp_path: Path) -> None:
     assert ran["isolated_run"]["executed_external_code"] is False
     assert ran["isolated_run"]["verified"] is True
     assert ran["isolated_run"]["observed_metric"] == pytest.approx(0.82)
+
+
+def _run_to_reproduction(
+    tmp_path: Path,
+    pipeline_id: str,
+    *,
+    source_lineage: dict[str, str] | None = None,
+    prior_pipeline_id: str | None = None,
+    versions: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    extracted = extract_method_stage(
+        tmp_path,
+        "proj-a",
+        pipeline_id,
+        paper_id="arxiv-2501-00001",
+        paper_title="Deterministic Verification Method",
+        claims=[{"id": "claim-main", "statement": "Improves held-out accuracy"}],
+        evidence_refs=[{"id": "eq-1", "kind": "equation", "sha256": _DUMMY_SHA}],
+        target_metric="accuracy",
+        script_text=_base_script(),
+        budget_limit=dict(_BUDGET),
+        paper_baseline_metric=0.82,
+        versions=versions
+        or {
+            "app_version": "1.0.0",
+            "model_id": "base-model",
+            "model_sha256": _MODEL_SHA,
+            "dataset_version": "ds-v1",
+            "evaluator_version": "eval-v1",
+        },
+        source_lineage=source_lineage,
+        prior_pipeline_id=prior_pipeline_id,
+    )
+    approve_paper_pipeline(
+        tmp_path,
+        "proj-a",
+        pipeline_id,
+        expected_bundle_digest=extracted["bundle_digest"],
+        actor_id="alice",
+        actor_kind="human",
+        budget_limit=dict(_BUDGET),
+    )
+    runner, _ = _mock_runner(metric=0.82)
+    run_isolated_stage(tmp_path, "proj-a", pipeline_id, runner=runner)
+    return record_reproduction_stage(
+        tmp_path,
+        "proj-a",
+        pipeline_id,
+        paper_baseline=0.82,
+        candidate_metric=0.82,
+        tolerance=0.01,
+    )
+
+
+def _signed_held_out_artifact(**overrides: Any) -> dict[str, Any]:
+    from dataforge_workbench.research_map.schema_v2 import canonical_bytes
+
+    body: dict[str, Any] = {
+        "held_out_eval_id": "eval-2026-q1",
+        "eval_digest": _EVAL_DIGEST,
+        "baseline_score": 0.70,
+        "candidate_score": 0.76,
+        "improved_count": 20,
+        "regressed_count": 2,
+        "unchanged_count": 28,
+        "cost_summary": {"runtime_seconds": 0.3, "cost_usd": 0.02},
+        **overrides,
+    }
+    body["content_sha256"] = sha256(canonical_bytes(body)).hexdigest()
+    return body
+
+
+def test_direct_held_out_artifact_and_digest_guards(tmp_path: Path) -> None:
+    _run_to_reproduction(tmp_path, "pipe-art-ok")
+    dataset_sha = sha256(b"dataset-v1").hexdigest()
+    artifact = _signed_held_out_artifact(dataset_digest=dataset_sha)
+
+    benefit = record_project_benefit_stage(
+        tmp_path,
+        "proj-a",
+        "pipe-art-ok",
+        held_out_eval_id="eval-2026-q1",
+        eval_digest=None,
+        baseline_score=None,
+        candidate_score=None,
+        held_out_artifact=artifact,
+    )
+    b = benefit["benefit"]
+    assert b["benefit_verdict"] == "improved"
+    assert b["held_out_source"] == "direct_artifact"
+    assert b["eval_digest"] == _EVAL_DIGEST
+    assert b["baseline_score"] == pytest.approx(0.70)
+    assert b["candidate_score"] == pytest.approx(0.76)
+    assert b["improved_count"] == 20
+    assert b["regressed_count"] == 2
+    assert b["held_out_artifact_digest"] == artifact["content_sha256"]
+    assert b["source_lineage"]["dataset_digest"] == dataset_sha
+    assert any(
+        ref["kind"] == "held_out_artifact" and ref["sha256"] == artifact["content_sha256"]
+        for ref in b["verification_scope"]["evidence_refs"]
+    )
+
+    # Non-SHA256 eval_digest fails closed.
+    _run_to_reproduction(tmp_path, "pipe-bad-digest")
+    with pytest.raises(PaperPipelineError) as exc_hex:
+        record_project_benefit_stage(
+            tmp_path,
+            "proj-a",
+            "pipe-bad-digest",
+            held_out_eval_id="eval-2026-q1",
+            eval_digest="not-a-valid-sha256",
+            baseline_score=0.70,
+            candidate_score=0.76,
+        )
+    assert exc_hex.value.code == "invalid_input"
+
+    # Mismatched eval_id in artifact fails closed.
+    with pytest.raises(PaperPipelineError) as exc_id:
+        record_project_benefit_stage(
+            tmp_path,
+            "proj-a",
+            "pipe-bad-digest",
+            held_out_eval_id="eval-other",
+            eval_digest=_EVAL_DIGEST,
+            baseline_score=None,
+            candidate_score=None,
+            held_out_artifact=artifact,
+        )
+    assert exc_id.value.code == "digest_mismatch"
+
+    # Tampered artifact content_sha256 fails closed.
+    tampered = dict(artifact)
+    tampered["candidate_score"] = 0.99
+    with pytest.raises(PaperPipelineError) as exc_tamper:
+        record_project_benefit_stage(
+            tmp_path,
+            "proj-a",
+            "pipe-bad-digest",
+            held_out_eval_id="eval-2026-q1",
+            eval_digest=_EVAL_DIGEST,
+            baseline_score=None,
+            candidate_score=None,
+            held_out_artifact=tampered,
+        )
+    assert exc_tamper.value.code == "digest_mismatch"
+
+    # Caller metric contradicting artifact fails closed.
+    with pytest.raises(PaperPipelineError) as exc_metric:
+        record_project_benefit_stage(
+            tmp_path,
+            "proj-a",
+            "pipe-bad-digest",
+            held_out_eval_id="eval-2026-q1",
+            eval_digest=_EVAL_DIGEST,
+            baseline_score=0.70,
+            candidate_score=0.95,
+            held_out_artifact=artifact,
+        )
+    assert exc_metric.value.code == "digest_mismatch"
+
+
+def test_prior_run_lineage_cross_check(tmp_path: Path) -> None:
+    ds_v1 = sha256(b"dataset-v1").hexdigest()
+    ds_v2 = sha256(b"dataset-v2").hexdigest()
+    src_v1 = sha256(b"source-v1").hexdigest()
+    base_lineage = {
+        "dataset_digest": ds_v1,
+        "source_digest": src_v1,
+        "base_checkpoint_id": "ckpt-base-1",
+    }
+
+    # Prior baseline run.
+    _run_to_reproduction(tmp_path, "pipe-prior", source_lineage=base_lineage)
+    record_project_benefit_stage(
+        tmp_path,
+        "proj-a",
+        "pipe-prior",
+        held_out_eval_id="eval-2026-q1",
+        eval_digest=_EVAL_DIGEST,
+        baseline_score=0.70,
+        candidate_score=0.72,
+    )
+
+    # Matching lineage allows positive conclusion and non-draft handoff.
+    _run_to_reproduction(
+        tmp_path,
+        "pipe-next-ok",
+        source_lineage=base_lineage,
+        prior_pipeline_id="pipe-prior",
+    )
+    ok_benefit = record_project_benefit_stage(
+        tmp_path,
+        "proj-a",
+        "pipe-next-ok",
+        held_out_eval_id="eval-2026-q1",
+        eval_digest=_EVAL_DIGEST,
+        baseline_score=None,
+        candidate_score=None,
+        held_out_artifact=_signed_held_out_artifact(**base_lineage),
+    )
+    assert ok_benefit["benefit"]["benefit_verdict"] == "improved"
+    assert ok_benefit["benefit"]["lineage_check"]["status"] == "matched"
+    assert ok_benefit["benefit"]["lineage_check"]["mismatches"] == []
+    assert any(
+        ref["kind"] == "prior_run_lineage_check"
+        for ref in ok_benefit["benefit"]["verification_scope"]["evidence_refs"]
+    )
+    handoff = build_studio_handoff_for_pipeline(
+        tmp_path,
+        "proj-a",
+        "pipe-next-ok",
+        _studio_project(),
+        "main",
+        smoke_check_report={"all_passed": True, "elapsed_ms": 15},
+    )
+    assert handoff["evidence_verified"] is True
+
+    # Diverged dataset_digest & base_checkpoint_id marks INCONCLUSIVE and blocks handoff.
+    _run_to_reproduction(
+        tmp_path,
+        "pipe-next-diverged",
+        source_lineage={
+            "dataset_digest": ds_v2,
+            "source_digest": src_v1,
+            "base_checkpoint_id": "ckpt-other",
+        },
+        prior_pipeline_id="pipe-prior",
+    )
+    div_benefit = record_project_benefit_stage(
+        tmp_path,
+        "proj-a",
+        "pipe-next-diverged",
+        held_out_eval_id="eval-2026-q1",
+        eval_digest=_EVAL_DIGEST,
+        baseline_score=0.70,
+        candidate_score=0.80,
+    )
+    assert div_benefit["benefit"]["benefit_verdict"] == "INCONCLUSIVE"
+    assert div_benefit["benefit"]["verification_scope"]["verdict"] == "INCONCLUSIVE"
+    assert div_benefit["benefit"]["reason_code"] == "prior_run_lineage_mismatch"
+    assert div_benefit["benefit"]["lineage_check"]["status"] == "diverged"
+    assert "dataset_digest:diverged" in div_benefit["benefit"]["lineage_check"]["mismatches"]
+    assert "base_checkpoint_id:diverged" in div_benefit["benefit"]["lineage_check"]["mismatches"]
+    with pytest.raises(PaperPipelineError) as exc_handoff:
+        build_studio_handoff_for_pipeline(
+            tmp_path,
+            "proj-a",
+            "pipe-next-diverged",
+            _studio_project(),
+            "main",
+            smoke_check_report={"all_passed": True, "elapsed_ms": 15},
+        )
+    assert exc_handoff.value.code == "stage_violation"
+
+    # Missing prior_pipeline_id fails closed.
+    _run_to_reproduction(tmp_path, "pipe-missing-prior", prior_pipeline_id="pipe-does-not-exist")
+    with pytest.raises(PaperPipelineError) as exc_missing:
+        record_project_benefit_stage(
+            tmp_path,
+            "proj-a",
+            "pipe-missing-prior",
+            held_out_eval_id="eval-2026-q1",
+            eval_digest=_EVAL_DIGEST,
+            baseline_score=0.70,
+            candidate_score=0.80,
+        )
+    assert exc_missing.value.code == "lineage_mismatch"
+
+    # External prior_run_lineage with diverged eval_digest marks INCONCLUSIVE.
+    _run_to_reproduction(tmp_path, "pipe-ext-prior", source_lineage=base_lineage)
+    ext_benefit = record_project_benefit_stage(
+        tmp_path,
+        "proj-a",
+        "pipe-ext-prior",
+        held_out_eval_id="eval-2026-q1",
+        eval_digest=_EVAL_DIGEST,
+        baseline_score=0.70,
+        candidate_score=0.80,
+        prior_run_lineage={
+            "run_id": "run-prev-99",
+            "dataset_digest": ds_v1,
+            "base_checkpoint_id": "ckpt-base-1",
+            "eval_digest": sha256(b"different-held-out").hexdigest(),
+        },
+    )
+    assert ext_benefit["benefit"]["benefit_verdict"] == "INCONCLUSIVE"
+    assert ext_benefit["benefit"]["lineage_check"]["prior_run_id"] == "run-prev-99"
+    assert "eval_digest:diverged" in ext_benefit["benefit"]["lineage_check"]["mismatches"]
+
+
+def test_research_tool_catalog_exposes_held_out_and_lineage_inputs(tmp_path: Path) -> None:
+    from dataforge_workbench.cli.research_tools import research_tool
+
+    catalog = research_tool(tmp_path, "proj-a", {"operation": "catalog"})
+    benefit_inputs = catalog["requires_review"]["paper-benefit"]
+    assert benefit_inputs["held_out_artifact"] == "optional"
+    assert benefit_inputs["source_lineage"] == "optional"
+    assert benefit_inputs["prior_pipeline_id"] == "optional"
+    assert benefit_inputs["prior_run_lineage"] == "optional"

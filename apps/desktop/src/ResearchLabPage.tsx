@@ -1,3 +1,4 @@
+import { ResearchTools } from "./ResearchTools";
 import { useEffect, useRef, useState } from "react";
 import {
   desktopIpc, subscribeResearchRefresh,
@@ -22,22 +23,25 @@ const rules: ResearchRule[] = ["highest_score", "complementarity", "uniform"];
 const candidates = ["B", "C", "D"] as const;
 const sessionDrafts = new Map<string, ResearchProject>();
 
-function classifyClientSourceType(raw: string, mode: "link" | "file"): string {
+function classifyClientSourceType(raw: string, picked?: { isDir: boolean }): string {
+  if (picked) {
+    return picked.isDir ? "local_repo" : "local_file";
+  }
   const value = raw.trim();
-  if (mode === "file") {
-    return /\.[a-z0-9]{1,8}$/i.test(value) ? "local_file" : "local_repo";
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      const host = parsed.hostname.toLowerCase();
+      if (host === "arxiv.org" || host.endsWith(".arxiv.org")) return "arxiv";
+      if (host === "github.com" || host === "gitlab.com" || host === "bitbucket.org") return "github";
+      if (host === "x.com" || host === "www.x.com" || host === "twitter.com" || host === "www.twitter.com") return "x_post";
+      if (host === "facebook.com" || host === "www.facebook.com" || host === "m.facebook.com" || host === "fb.com" || host === "fb.watch") return "facebook_post";
+      return "web_url";
+    } catch {
+      return "web_url";
+    }
   }
-  try {
-    const parsed = new URL(value);
-    const host = parsed.hostname.toLowerCase();
-    if (host === "arxiv.org" || host.endsWith(".arxiv.org")) return "arxiv";
-    if (host === "github.com" || host === "gitlab.com" || host === "bitbucket.org") return "github";
-    if (host === "x.com" || host === "www.x.com" || host === "twitter.com" || host === "www.twitter.com") return "x_post";
-    if (host === "facebook.com" || host === "www.facebook.com" || host === "m.facebook.com" || host === "fb.com" || host === "fb.watch") return "facebook_post";
-    return "web_url";
-  } catch {
-    return "web_url";
-  }
+  return /\.[a-z0-9]{1,8}$/i.test(value) ? "local_file" : "local_repo";
 }
 
 function isSocialSourceType(sourceType: string): boolean {
@@ -122,8 +126,9 @@ function usePaperHeader(native: boolean, context: {
   const id = opened?.id ?? "";
   const [activeAgent, setActiveAgent] = useState<ResearchSession>();
   const [lastAgent, setLastAgent] = useState<ResearchSession>();
-  const [showAgentPanel, setShowAgentPanel] = useState<boolean>();
   const [reconnectingTop, setReconnectingTop] = useState(false);
+  const [connectingMcp, setConnectingMcp] = useState(false);
+  const [mcpConnectStatus, setMcpConnectStatus] = useState("");
   const [quickExportStatus, setQuickExportStatus] = useState("");
 
   useEffect(() => {
@@ -173,11 +178,32 @@ function usePaperHeader(native: boolean, context: {
         stale: false,
       });
       setLastAgent(undefined);
-      setShowAgentPanel(false);
     } catch {
       setQuickExportStatus(vi ? "Không thể kết nối lại phiên" : "Could not reconnect session");
     } finally {
       setReconnectingTop(false);
+    }
+  }
+
+  async function connectMcpDirectly() {
+    if (!native || connectingMcp) return;
+    setConnectingMcp(true);
+    setMcpConnectStatus("");
+    try {
+      const report = await desktopIpc.mcpSetupInstall("all");
+      const installed = report.results.filter(item => item.status === "installed").length;
+      const errors = report.results.filter(item => item.status === "error");
+      if (errors.length > 0) {
+        setMcpConnectStatus((vi ? "Lỗi MCP: " : "MCP error: ") + errors.map(e => e.label).join(", "));
+      } else if (installed > 0) {
+        setMcpConnectStatus(vi ? `Đã đăng ký MCP (${installed} AI)` : `Registered MCP (${installed} AI)`);
+      } else {
+        setMcpConnectStatus(vi ? "MCP đã đăng ký sẵn" : "MCP already registered");
+      }
+    } catch {
+      setMcpConnectStatus(vi ? "Không thể đăng ký MCP" : "Could not register MCP");
+    } finally {
+      setConnectingMcp(false);
     }
   }
 
@@ -194,12 +220,11 @@ function usePaperHeader(native: boolean, context: {
 
 
   const hasAgentConnection = Boolean(activeAgent || lastAgent);
-  const expanded = showAgentPanel ?? (!opened && !activeAgent);
   const kind = activeAgent?.client_kind?.toUpperCase() || "MCP/CLI";
   const status = activeAgent
     ? [opened ? (vi ? "Agent đã kết nối " : "Connected ") + kind : t("paper2exec.connected"),
         activeAgent.agent_name, !opened && activeAgent.current_action].filter(Boolean).join(" · ")
-    : (vi ? "Chờ Agent" : "Waiting for Agent") + " · MCP/CLI";
+    : (vi ? "Chờ Agent" : "Waiting for Agent") + " · MCP";
   const header = (
     <header className="paper2exec-header">
       <div>
@@ -211,17 +236,16 @@ function usePaperHeader(native: boolean, context: {
             : id + (context.project ? " · r" + context.project.revision : "")}</span>
           <span className="paper2exec-pill">{vi ? "Không tự chạy mã khi nhập gói" : "Never auto-executes on import"}</span>
         </div>
-        <p className="paper2exec-sub">{vi
-          ? "Tách cứng Lớp Biên dịch (Agent ngoài) khỏi Lớp Thực thi (OS Sandbox fail-closed)."
-          : "Strictly separates the Compilation Layer (external Agent) from Execution (fail-closed OS Sandbox)."}</p>
       </div>
       <div className="paper2exec-project-meta">
         <button type="button" className="secondary-action paper2exec-agent" data-live={!!activeAgent}
           aria-description={status}
-          aria-label={activeAgent && !expanded ? (vi ? "Cấu hình" : "Setup") : undefined}
-          aria-expanded={expanded} onClick={() => setShowAgentPanel(!expanded)}>
+          disabled={connectingMcp}
+          title={vi ? "Bấm để tự động đăng ký MCP ngay" : "Click to auto-register MCP now"}
+          onClick={() => void connectMcpDirectly()}>
           <span aria-hidden="true">{activeAgent ? "● " : "○ "}</span>{status}
         </button>
+        {mcpConnectStatus && <span role="status">{mcpConnectStatus}</span>}
         {!activeAgent && lastAgent?.session_id && native && (
           <button type="button" className="secondary-action" disabled={reconnectingTop}
             title={lastAgent.agent_name} onClick={() => void reconnectTopSession()}>
@@ -241,81 +265,7 @@ function usePaperHeader(native: boolean, context: {
       </div>
     </header>
   );
-  return { header, hasAgentConnection, panel: expanded && <AgentConnectionPanel projectId={id} /> };
-}
-
-function AgentConnectionPanel({ projectId }: { projectId: string }) {
-  const { t, language } = useI18n();
-  const [tab, setTab] = useState<"mcp" | "cli">("mcp");
-  const [copied, setCopied] = useState(false);
-  const mcpSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        dataforge: {
-          command: "dataforge-desktop",
-          args: ["--cli", "mcp", "--profile", "paper2exec", "--workspace", "<workspace>"],
-        },
-      },
-    },
-    null,
-    2,
-  );
-  const cliSnippet = projectId
-    ? `dataforge research-map session-register --workspace "<workspace>" --agent-name "Agent" --client-kind cli --project-id ${projectId} --json\ndataforge research-map inspect --workspace "<workspace>" ${projectId} --json\ndataforge research-map preview --workspace "<workspace>" ${projectId} --branch main --json`
-    : `dataforge research-map list-projects --workspace "<workspace>" --json\ndataforge research-map ingest "<url-or-path>" --workspace "<workspace>" --project-id <id> --json`;
-  const activeSnippet = tab === "mcp" ? mcpSnippet : cliSnippet;
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(activeSnippet);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
-    }
-  }
-
-  return (
-    <section className="paper2exec-card paper2exec-agent-gate" aria-labelledby="paper2exec-agent-title">
-      <h3 id="paper2exec-agent-title">{language === "vi" ? "Kết nối Agent (MCP / CLI)" : t("paper2exec.agentGateTitle")}</h3>
-      <p className="paper2exec-sub">{t("paper2exec.agentGateBody")}</p>
-      <div className="paper2exec-tabs" role="tablist" aria-label={t("paper2exec.agentGateTitle")}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "mcp"}
-          className={`secondary-action${tab === "mcp" ? " is-active" : ""}`}
-          onClick={() => {
-            setTab("mcp");
-            setCopied(false);
-          }}
-        >
-          {t("paper2exec.tabMcp")}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "cli"}
-          className={`secondary-action${tab === "cli" ? " is-active" : ""}`}
-          onClick={() => {
-            setTab("cli");
-            setCopied(false);
-          }}
-        >
-          {t("paper2exec.tabCli")}
-        </button>
-        <button type="button" className="secondary-action paper2exec-copy-btn" onClick={() => void handleCopy()}>
-          {copied ? t("paper2exec.copiedBtn") : t("paper2exec.copyBtn")}
-        </button>
-      </div>
-      {tab === "mcp" && <div className="paper2exec-sub">
-        <code>dataforge-desktop --cli mcp --profile paper2exec</code> · {t("paper2exec.workspaceHint")}
-      </div>}
-      <pre className="paper2exec-code">
-        <code>{activeSnippet}</code>
-      </pre>
-    </section>
-  );
+  return { header, hasAgentConnection };
 }
 
 type ResearchLabProps = {
@@ -325,6 +275,8 @@ type ResearchLabProps = {
   onResearchDropHandled?: () => void;
 };
 
+type PickedResearchSource = ResearchSourceSelection & { nameOnly?: boolean };
+
 export function ResearchLabPage({
   ready = false, isDraggingFile, pendingResearchDrop, onResearchDropHandled,
 }: ResearchLabProps) {
@@ -332,10 +284,9 @@ export function ResearchLabPage({
   const vi = language === "vi";
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [generation, reopen] = useState(0);
-  const [importMode, setImportMode] = useState<"link" | "file" | "batch">("link");
   const [batchProjectId, setBatchProjectId] = useState("batch-study");
-  const [batchText, setBatchText] = useState("");
-  const [batchPicked, setBatchPicked] = useState<ResearchSourceSelection[]>([]);
+  const [sourceText, setSourceText] = useState("");
+  const [pickedSources, setPickedSources] = useState<PickedResearchSource[]>([]);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [activeBatch, setActiveBatch] = useState<ResearchBatch | null>(null);
@@ -346,39 +297,58 @@ export function ResearchLabPage({
   const [compatArch, setCompatArch] = useState("");
   const [compatBusy, setCompatBusy] = useState(false);
   const [compatError, setCompatError] = useState<string | null>(null);
-  const [sourceInput, setSourceInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
   const [socialText, setSocialText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [savedProjects, setSavedProjects] = useState<ResearchProjectSummary[]>([]);
 
-  const { header, panel } = usePaperHeader(ready && !activeProjectId, { count: savedProjects.length });
+  const { header } = usePaperHeader(ready && !activeProjectId, { count: savedProjects.length });
   const [localDragOver, setLocalDragOver] = useState(false);
-  const [pickedLabel, setPickedLabel] = useState<{ displayName: string; isDir: boolean; nameOnly?: boolean } | null>(null);
-  const [skippedDropFiles, setSkippedDropFiles] = useState<{ files: string[]; total: number } | null>(null);
   const consumed = useRef<ResearchLabProps["pendingResearchDrop"]>(null);
   const selectionRequest = useRef(0);
 
-  function selectSource(selection: Pick<ResearchSourceSelection, "path" | "displayName" | "isDir">, nameOnly = false) {
+  function appendPickedSources(items: PickedResearchSource[]) {
+    if (items.length === 0) return;
     setActiveProjectId(null);
-    setImportMode("file");
-    setSourceInput(selection.path);
-    setPickedLabel({ displayName: selection.displayName, isDir: selection.isDir, nameOnly });
+    setPickedSources((prev) => {
+      const seen = new Set(prev.map((item) => item.path));
+      return [...prev, ...items.filter((item) => {
+        if (!item.path || seen.has(item.path)) return false;
+        seen.add(item.path);
+        return true;
+      })];
+    });
     setImportError(null);
+    setBatchError(null);
   }
 
-  async function chooseSource(mode: "file" | "folder" | "drop") {
+  async function chooseSources(mode: "files" | "folder" | "drop") {
     const request = ++selectionRequest.current;
     try {
-      const selection = mode === "drop"
-        ? await desktopIpc.researchAcceptDropped()
-        : await desktopIpc.researchPickSource(mode);
+      let selections: ResearchSourceSelection[] = [];
+      if (mode === "drop") {
+        try {
+          selections = await desktopIpc.researchAcceptDroppedAll();
+        } catch {
+          selections = [];
+        }
+        if (!Array.isArray(selections) || selections.length === 0) {
+          const single = await desktopIpc.researchAcceptDropped();
+          if (single) selections = [single];
+        }
+      } else if (mode === "folder") {
+        const folder = await desktopIpc.researchPickSource("folder");
+        if (folder) selections = [folder];
+      } else {
+        selections = await desktopIpc.researchPickSources();
+      }
       if (request !== selectionRequest.current) return;
-      if (selection) {
-        if (mode !== "drop") setSkippedDropFiles(null);
-        selectSource(selection);
-      } else if (mode === "drop") setImportError(t("paper2exec.selectionError"));
+      if (selections.length > 0) {
+        appendPickedSources(selections);
+      } else if (mode === "drop") {
+        setImportError(t("paper2exec.selectionError"));
+      }
     } catch {
       if (request === selectionRequest.current) setImportError(t("paper2exec.selectionError"));
     }
@@ -388,21 +358,44 @@ export function ResearchLabPage({
     if (!ready || !pendingResearchDrop || consumed.current === pendingResearchDrop) return;
     consumed.current = pendingResearchDrop;
     setActiveProjectId(null);
-    setImportMode("file");
-    setSourceInput("");
-    setPickedLabel(null);
-    const extraFiles = pendingResearchDrop.payload.skippedFiles ?? [];
-    const extraCount = pendingResearchDrop.payload.skippedCount ?? extraFiles.length;
-    setSkippedDropFiles(extraCount > 0 ? { files: extraFiles, total: extraCount } : null);
-    void chooseSource("drop").finally(() => onResearchDropHandled?.());
+    void chooseSources("drop").finally(() => onResearchDropHandled?.());
   }, [ready, pendingResearchDrop, onResearchDropHandled]);
 
-  const detectedSourceType = importMode === "file" && pickedLabel
-    ? pickedLabel.isDir ? "local_repo" : "local_file"
-    : importMode === "batch"
-      ? "batch"
-      : classifyClientSourceType(sourceInput, "link");
-  const showSocialFallback = importMode === "link" && isSocialSourceType(detectedSourceType);
+  const textLines = sourceText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const validPicked = pickedSources.filter((item) => !item.nameOnly);
+  const hasNameOnly = pickedSources.some((item) => item.nameOnly);
+  const resolvedSources = (() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of validPicked) {
+      if (!seen.has(item.path)) {
+        seen.add(item.path);
+        out.push(item.path);
+      }
+    }
+    for (const line of textLines) {
+      if (!seen.has(line)) {
+        seen.add(line);
+        out.push(line);
+      }
+    }
+    return out;
+  })();
+  const totalCount = resolvedSources.length;
+  const detectedMode: "empty" | "single" | "batch" = totalCount >= 2 ? "batch" : totalCount === 1 ? "single" : "empty";
+  const singleSource = detectedMode === "single" ? resolvedSources[0] : "";
+  const singlePickedMatch = detectedMode === "single"
+    ? validPicked.find((item) => item.path === singleSource)
+    : undefined;
+  const detectedSourceType = detectedMode === "batch"
+    ? "batch"
+    : singleSource
+      ? classifyClientSourceType(singleSource, singlePickedMatch)
+      : "web_url";
+  const showSocialFallback = detectedMode === "single" && isSocialSourceType(detectedSourceType);
 
   async function refreshBatches() {
     if (!ready) return;
@@ -419,43 +412,20 @@ export function ResearchLabPage({
     void refreshBatches();
   }, [ready, activeProjectId]);
 
-  async function handleBatchPickFiles() {
-    setBatchError(null);
-    try {
-      const picked = await desktopIpc.researchPickSources();
-      if (picked.length > 0) {
-        setBatchPicked((prev) => {
-          const seen = new Set(prev.map((item) => item.path));
-          return [...prev, ...picked.filter((item) => !seen.has(item.path))];
-        });
-      }
-    } catch {
-      setBatchError(t("paper2exec.selectionError"));
-    }
-  }
-
-  async function handleBatchSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const lines = batchText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const sources = [
-      ...batchPicked.map((item) => item.path),
-      ...lines,
-    ];
+  async function handleBatchSubmit() {
     const pid = batchProjectId.trim() || "batch-study";
-    if (sources.length === 0) return;
+    if (resolvedSources.length === 0) return;
     setBatchSubmitting(true);
     setBatchError(null);
+    setImportError(null);
     try {
       const result = await desktopIpc.researchMap(pid, {
         action: "batch_ingest",
-        payload: { sources },
+        payload: { sources: resolvedSources },
       });
       setActiveBatch(result);
-      setBatchPicked([]);
-      setBatchText("");
+      setPickedSources([]);
+      setSourceText("");
       await refreshBatches();
       await loadCompatPlan(result.project_id);
     } catch (err) {
@@ -515,7 +485,6 @@ export function ResearchLabPage({
       const loaded = await desktopIpc.researchMap(pid, { action: "batch_get" });
       setActiveBatch(loaded);
       setBatchProjectId(pid);
-      setImportMode("batch");
       await loadCompatPlan(pid);
     } catch (err) {
       setBatchError(err instanceof Error ? err.message : t("paper2exec.batchError"));
@@ -563,12 +532,18 @@ export function ResearchLabPage({
     };
   }, [ready, activeProjectId]);
 
-  async function handleImport(event: React.FormEvent) {
+  async function handleUnifiedSubmit(event: React.FormEvent) {
     event.preventDefault();
-    const trimmed = sourceInput.trim();
-    if (!trimmed || importing || pickedLabel?.nameOnly) return;
+    if (hasNameOnly || importing || batchSubmitting) return;
+    if (detectedMode === "batch") {
+      await handleBatchSubmit();
+      return;
+    }
+    const trimmed = singleSource.trim();
+    if (!trimmed) return;
     setImporting(true);
     setImportError(null);
+    setBatchError(null);
     const id = slugifyProjectId(trimmed, titleInput);
     const title = titleInput.trim() || undefined;
     const text = showSocialFallback && socialText.trim() ? socialText.trim() : undefined;
@@ -619,6 +594,10 @@ export function ResearchLabPage({
         sessionDrafts.set(id, draft);
       }
       setActiveProjectId(id);
+      setPickedSources([]);
+      setSourceText("");
+      setTitleInput("");
+      setSocialText("");
       reopen((g) => g + 1);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : vi ? "Không thể nhập nguồn này." : "Failed to import source.");
@@ -632,125 +611,12 @@ export function ResearchLabPage({
       {!activeProjectId ? (
         <>
           {header}
-          <section className="paper2exec-card" aria-labelledby="paper2exec-import-title">
-            <h3 id="paper2exec-import-title">{vi ? "Nạp bài báo đa nguồn" : "Multi-source paper import"} (PDF / arXiv / GitHub)</h3>
-            <div className="paper2exec-project-meta">
-              <div className="paper2exec-tabs" role="tablist" aria-label={t("paper2exec.importTitle")}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={importMode === "link"}
-                  className={`secondary-action${importMode === "link" ? " is-active" : ""}`}
-                  onClick={() => {
-                    selectionRequest.current++;
-                    if (pickedLabel) setSourceInput("");
-                    setPickedLabel(null);
-                    setSkippedDropFiles(null);
-                    setImportError(null);
-                    setImportMode("link");
-                  }}
-                >
-                  {t("paper2exec.modeLink")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={importMode === "file"}
-                  className={`secondary-action${importMode === "file" ? " is-active" : ""}`}
-                  onClick={() => setImportMode("file")}
-                >
-                  {t("paper2exec.modeFile")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  data-testid="paper2exec-tab-batch"
-                  aria-selected={importMode === "batch"}
-                  className={`secondary-action${importMode === "batch" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setImportError(null);
-                    setImportMode("batch");
-                  }}
-                >
-                  {t("paper2exec.modeBatch")}
-                </button>
-              </div>
+          <section className="paper2exec-card" data-testid="paper2exec-unified-import" aria-labelledby="paper2exec-import-title">
+            <div className="paper2exec-project-meta" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+              <h3 id="paper2exec-import-title">{vi ? "Nạp bài báo đa nguồn" : "Multi-source paper import"} (PDF / arXiv / GitHub)</h3>
               <span className="paper2exec-sources">{t("paper2exec.supportedSources")}</span>
             </div>
-            {importMode === "batch" ? (
-              <form className="paper2exec-form" onSubmit={(e) => void handleBatchSubmit(e)}>
-                <label>
-                  <span>{t("paper2exec.batchProjectLabel")}</span>
-                  <input
-                    type="text"
-                    data-testid="paper2exec-batch-project-id"
-                    value={batchProjectId}
-                    onChange={(e) => setBatchProjectId(e.target.value)}
-                    disabled={batchSubmitting}
-                  />
-                </label>
-                <div className="paper2exec-tabs">
-                  <button
-                    type="button"
-                    data-testid="paper2exec-batch-pick-files"
-                    className="secondary-action"
-                    disabled={!ready || batchSubmitting}
-                    onClick={() => void handleBatchPickFiles()}
-                  >
-                    {t("paper2exec.batchPickFiles")}
-                  </button>
-                  {batchPicked.length > 0 && (
-                    <span className="paper2exec-status-pill" role="status">
-                      {batchPicked.length} file(s)
-                    </span>
-                  )}
-                </div>
-                {batchPicked.length > 0 && (
-                  <ul className="paper2exec-project-list">
-                    {batchPicked.map((file) => (
-                      <li key={file.path}>
-                        <code>{file.displayName}</code>
-                        <button
-                          type="button"
-                          className="secondary-action"
-                          onClick={() => setBatchPicked((prev) => prev.filter((item) => item.path !== file.path))}
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <label>
-                  <span>{t("paper2exec.batchUrlsLabel")}</span>
-                  <textarea
-                    rows={4}
-                    data-testid="paper2exec-batch-urls"
-                    value={batchText}
-                    onChange={(e) => setBatchText(e.target.value)}
-                    placeholder={t("paper2exec.batchUrlsPlaceholder")}
-                    disabled={batchSubmitting}
-                  />
-                </label>
-                <small className="paper2exec-hint">{t("paper2exec.batchOfflineNote")}</small>
-                {batchError && (
-                  <p role="alert" className="paper2exec-error">
-                    {batchError}
-                  </p>
-                )}
-                <div className="research-controls">
-                  <button
-                    type="submit"
-                    data-testid="paper2exec-batch-submit"
-                    className="primary-action"
-                    disabled={!ready || batchSubmitting || (batchPicked.length === 0 && !batchText.trim())}
-                  >
-                    {batchSubmitting ? t("paper2exec.batchSubmitting") : t("paper2exec.batchSubmit")}
-                  </button>
-                </div>
-              </form>
-            ) : (
-            <>
+
             <div
               className={`paper2exec-dropzone${isDraggingFile || localDragOver ? " is-dragging" : ""}`}
               onDragOver={(event) => {
@@ -762,78 +628,103 @@ export function ResearchLabPage({
                 event.preventDefault();
                 setLocalDragOver(false);
                 const files = Array.from(event.dataTransfer.files) as Array<File & { path?: string }>;
-                const file = files[0];
-                if (!file || "__TAURI_INTERNALS__" in window) return;
+                if (files.length === 0 || "__TAURI_INTERNALS__" in window) return;
                 selectionRequest.current++;
-                const extra = files.slice(1);
-                setSkippedDropFiles(
-                  extra.length > 0
-                    ? { files: extra.slice(0, 20).map((f) => f.name), total: extra.length }
-                    : null,
-                );
-                selectSource({ path: file.path || file.name, displayName: file.name, isDir: false }, !file.path);
+                const mapped: PickedResearchSource[] = files.map((file) => {
+                  const dot = file.name.lastIndexOf(".");
+                  return {
+                    path: file.path || file.name,
+                    displayName: file.name,
+                    suffix: dot >= 0 ? file.name.slice(dot).toLowerCase() : "",
+                    isDir: false,
+                    nameOnly: !file.path,
+                  };
+                });
+                appendPickedSources(mapped);
               }}
             >
               {t("paper2exec.dropHint")}
             </div>
-            {skippedDropFiles && skippedDropFiles.total > 0 && (
-              <div className="paper2exec-verify-feedback" data-ok="false" role="alert">
-                <p>
-                  <strong>{t("paper2exec.skippedDropTitle", { count: skippedDropFiles.total })}</strong>
-                </p>
-                <p>{t("paper2exec.skippedDropBody")}</p>
-                <ul>
-                  {skippedDropFiles.files.map((name, idx) => (
-                    <li key={`${name}-${idx}`}><code>{name}</code></li>
-                  ))}
-                  {skippedDropFiles.total > skippedDropFiles.files.length && (
-                    <li>{t("paper2exec.moreFiles", { count: skippedDropFiles.total - skippedDropFiles.files.length })}</li>
-                  )}
-                </ul>
-              </div>
-            )}
-            {importMode === "file" && (
-              <div className="paper2exec-tabs">
-                <button type="button" className="secondary-action" disabled={!ready || importing}
-                  onClick={() => void chooseSource("file")}>{t("paper2exec.pickFile")}</button>
-                <button type="button" className="secondary-action" disabled={!ready || importing}
-                  onClick={() => void chooseSource("folder")}>{t("paper2exec.pickFolder")}</button>
-                {pickedLabel && (
-                  <span className="paper2exec-status-pill" role="status">
-                    <span aria-hidden="true">{pickedLabel.isDir ? "📁" : "📄"} </span>{pickedLabel.displayName}
-                  </span>
-                )}
-                {pickedLabel?.nameOnly && <small>{t("paper2exec.nameOnly")}</small>}
-              </div>
+
+            <div className="paper2exec-tabs" style={{ marginTop: "0.6rem" }}>
+              <button
+                type="button"
+                data-testid="paper2exec-pick-files"
+                className="secondary-action"
+                disabled={!ready || importing || batchSubmitting}
+                onClick={() => void chooseSources("files")}
+              >
+                {t("paper2exec.pickFiles")}
+              </button>
+              <button
+                type="button"
+                data-testid="paper2exec-pick-folder"
+                className="secondary-action"
+                disabled={!ready || importing || batchSubmitting}
+                onClick={() => void chooseSources("folder")}
+              >
+                {t("paper2exec.pickFolder")}
+              </button>
+              {pickedSources.length > 0 && (
+                <span className="paper2exec-status-pill" role="status">
+                  {pickedSources.length} {vi ? "tệp / thư mục" : "item(s)"}
+                </span>
+              )}
+            </div>
+
+            {pickedSources.length > 0 && (
+              <ul className="paper2exec-project-list" data-testid="paper2exec-picked-list">
+                {pickedSources.map((item) => (
+                  <li key={item.path}>
+                    <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      <span aria-hidden="true">{item.isDir ? "📁 " : "📄 "}</span>
+                      <code>{item.displayName}</code>
+                      {item.nameOnly && <small>{t("paper2exec.nameOnly")}</small>}
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      aria-label={vi ? `Gỡ ${item.displayName}` : `Remove ${item.displayName}`}
+                      onClick={() => setPickedSources((prev) => prev.filter((entry) => entry.path !== item.path))}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
 
-            <form className="paper2exec-form" onSubmit={(e) => void handleImport(e)}>
+            <form className="paper2exec-form" onSubmit={(e) => void handleUnifiedSubmit(e)}>
               <label>
-                <span>{importMode === "link" ? t("paper2exec.linkLabel") : t("paper2exec.fileLabel")}</span>
-                <input
-                  type="text"
-                  value={sourceInput}
+                <span>{t("paper2exec.unifiedInputLabel")}</span>
+                <textarea
+                  rows={3}
+                  data-testid="paper2exec-source-input"
+                  value={sourceText}
                   onChange={(e) => {
                     selectionRequest.current++;
-                    setPickedLabel(null);
-                    setSkippedDropFiles(null);
-                    setSourceInput(e.target.value);
+                    setSourceText(e.target.value);
                     setImportError(null);
+                    setBatchError(null);
                   }}
-                  placeholder={importMode === "link" ? t("paper2exec.linkPlaceholder") : t("paper2exec.filePlaceholder")}
-                  disabled={importing}
+                  placeholder={t("paper2exec.unifiedInputPlaceholder")}
+                  disabled={importing || batchSubmitting}
                 />
               </label>
-              <label>
-                <span>{t("paper2exec.titleLabel")}</span>
-                <input
-                  type="text"
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  placeholder={t("paper2exec.titlePlaceholder")}
-                  disabled={importing}
-                />
-              </label>
+
+              {detectedMode === "single" && (
+                <label>
+                  <span>{t("paper2exec.titleLabel")}</span>
+                  <input
+                    type="text"
+                    value={titleInput}
+                    onChange={(e) => setTitleInput(e.target.value)}
+                    placeholder={t("paper2exec.titlePlaceholder")}
+                    disabled={importing}
+                  />
+                </label>
+              )}
+
               {showSocialFallback && (
                 <>
                   <label>
@@ -849,31 +740,62 @@ export function ResearchLabPage({
                   <small className="paper2exec-hint">{t("paper2exec.socialHint")}</small>
                 </>
               )}
-              {importError && (
+
+              {detectedMode === "batch" && (
+                <>
+                  <label>
+                    <span>{t("paper2exec.batchProjectLabel")}</span>
+                    <input
+                      type="text"
+                      data-testid="paper2exec-batch-project-id"
+                      value={batchProjectId}
+                      onChange={(e) => setBatchProjectId(e.target.value)}
+                      disabled={batchSubmitting}
+                    />
+                  </label>
+                  <small className="paper2exec-hint">{t("paper2exec.batchOfflineNote")}</small>
+                </>
+              )}
+
+              {(importError || batchError) && (
                 <p role="alert" className="paper2exec-error">
-                  {importError}
+                  {importError || batchError}
                 </p>
               )}
+
               <div className="research-controls">
                 <button
                   type="submit"
+                  data-testid="paper2exec-import-submit"
                   className="primary-action"
-                  disabled={!sourceInput.trim() || importing || pickedLabel?.nameOnly}
+                  disabled={
+                    totalCount === 0 ||
+                    importing ||
+                    batchSubmitting ||
+                    hasNameOnly ||
+                    (detectedMode === "batch" && !ready)
+                  }
                 >
-                  {importing ? t("paper2exec.importing") : t("paper2exec.importBtn")}
+                  {importing
+                    ? t("paper2exec.importing")
+                    : batchSubmitting
+                      ? t("paper2exec.batchSubmitting")
+                      : detectedMode === "batch"
+                        ? t("paper2exec.importBatchCount", { count: totalCount })
+                        : t("paper2exec.importBtn")}
                 </button>
-                {sourceInput.trim() && (
-                  <span className="paper2exec-sources">
-                    {t("paper2exec.sourceTypeBadge", { type: detectedSourceType })}
+                {detectedMode !== "empty" && (
+                  <span className="paper2exec-status-pill" data-testid="paper2exec-detected-mode" role="status">
+                    {detectedMode === "batch"
+                      ? t("paper2exec.detectedBatch", { count: totalCount })
+                      : t("paper2exec.detectedSingle", { type: detectedSourceType })}
                   </span>
                 )}
               </div>
             </form>
-            </>
-            )}
           </section>
 
-          {importMode === "batch" && (activeBatch || savedBatches.length > 0) && (
+          {(activeBatch || savedBatches.length > 0) && (
             <section className="paper2exec-card" data-testid="paper2exec-batch-list" aria-labelledby="paper2exec-batch-heading">
               <h3 id="paper2exec-batch-heading">{t("paper2exec.batchTitle")}</h3>
               {savedBatches.length > 0 && (
@@ -1074,7 +996,6 @@ export function ResearchLabPage({
                   ))}
                 </ul>}
               </section>
-              {panel}
             </div>
             <LandingSidebar />
           </div>
@@ -1113,7 +1034,7 @@ function Experiment({ ready, id, onBack, onRefresh }: { ready: boolean; id: stri
   const [rule, setRule] = useState<ResearchRule>("complementarity");
   const [name, setName] = useState("");
   const [artifactStates, setArtifactStates] = useState<string[]>([]);
-  const { header, panel: agentPanel, hasAgentConnection } = usePaperHeader(native, {
+  const { header, hasAgentConnection } = usePaperHeader(native, {
     id, project, onBack, onRefresh,
   });
 
@@ -1317,7 +1238,7 @@ function Experiment({ ready, id, onBack, onRefresh }: { ready: boolean; id: stri
   return (
     <>
       {header}
-      {agentPanel}
+      {native && project && <ResearchTools key={id} project={id} />}
       <div className="paper2exec-project-meta">
         <small role="status">
           {busy

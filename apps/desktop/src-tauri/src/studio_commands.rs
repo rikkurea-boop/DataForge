@@ -669,6 +669,7 @@ pub(super) async fn studio_finetune_launch(
     beta: Option<f64>,
     preference_source: Option<String>,
     pair_trait_filter: Option<String>,
+    model_revision: Option<String>,
     resume_from_checkpoint: Option<String>,
     colab_gpu_fallback_order: Option<Vec<String>>,
     pro_config: Option<Value>,
@@ -694,6 +695,7 @@ pub(super) async fn studio_finetune_launch(
         ("beta", beta.map(|value| value.to_string())),
         ("preference_source", preference_source),
         ("pair_trait_filter", pair_trait_filter),
+        ("model_revision", model_revision),
         ("resume_from_checkpoint", resume_from_checkpoint),
         ("colab_gpu_fallback_order", colab_gpu_fallback_order.map(|order| serde_json::json!(order).to_string())),
     ]));
@@ -1040,6 +1042,187 @@ pub(super) async fn studio_vector_edit(
         "studio.vector.edit",
         Value::Object(payload),
     )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum ForkRequest {
+    Serve {
+        project_id: String,
+        workspace_generation: u64,
+        checkpoint_id: String,
+        fencing_token: u64,
+        confirmed: bool,
+    },
+    History,
+    Capture {
+        project_id: String,
+        workspace_generation: u64,
+        run_id: String,
+        fencing_token: u64,
+    },
+    Train {
+        project_id: String,
+        workspace_generation: u64,
+        checkpoint_id: String,
+        fencing_token: u64,
+        confirmed: bool,
+    },
+    Branch {
+        project_id: String,
+        workspace_generation: u64,
+        checkpoint_id: String,
+        new_branch_name: String,
+        fencing_token: u64,
+    },
+}
+
+fn fork_args(
+    request: ForkRequest,
+    workspace: &Path,
+    pid: &str,
+    generation: u64,
+) -> Result<Vec<String>, DesktopDiagnostic> {
+    use super::impact_commands::workbench_cli_args;
+    match request {
+        ForkRequest::Serve { .. } => Err(DesktopDiagnostic::new("DF618")),
+        ForkRequest::History => workbench_cli_args(
+            "studio",
+            "fork-history",
+            workspace,
+            [],
+            [("--project-id", Some(pid.to_owned()))],
+            &[],
+        ),
+        ForkRequest::Capture { project_id, workspace_generation, run_id, fencing_token } => {
+            if project_id != pid || workspace_generation != generation {
+                return Err(DesktopDiagnostic::new("DF618"));
+            }
+            workbench_cli_args(
+                "studio", "fork-capture", workspace, [],
+                [
+                    ("--project-id", Some(project_id)),
+                    ("--run-id", Some(run_id)),
+                    ("--fencing-token", Some(fencing_token.to_string())),
+                ], &[],
+            )
+        }
+        ForkRequest::Train { project_id, workspace_generation, checkpoint_id, fencing_token, confirmed } => {
+            if !confirmed || project_id != pid || workspace_generation != generation {
+                return Err(DesktopDiagnostic::new("DF618"));
+            }
+            workbench_cli_args(
+                "studio", "fork-train", workspace, [],
+                [
+                    ("--project-id", Some(project_id)),
+                    ("--checkpoint-id", Some(checkpoint_id)),
+                    ("--fencing-token", Some(fencing_token.to_string())),
+                ],
+                &[("--confirm-training", Some(true))],
+            )
+        }
+        ForkRequest::Branch {
+            project_id,
+            workspace_generation,
+            checkpoint_id,
+            new_branch_name,
+            fencing_token,
+        } => {
+            if project_id != pid || workspace_generation != generation {
+                return Err(DesktopDiagnostic::new("DF618"));
+            }
+            workbench_cli_args(
+                "studio",
+                "fork-branch",
+                workspace,
+                [],
+                [
+                    ("--project-id", Some(project_id)),
+                    ("--checkpoint-id", Some(checkpoint_id)),
+                    ("--new-branch-name", Some(new_branch_name)),
+                    ("--fencing-token", Some(fencing_token.to_string())),
+                ],
+                &[],
+            )
+        }
+    }
+}
+
+#[test]
+fn fork_rejects_cross_project_or_stale_branch_requests() {
+    let branch = || {
+        serde_json::from_value::<ForkRequest>(serde_json::json!({
+            "action": "branch", "project_id": "project-a", "workspace_generation": 4,
+            "checkpoint_id": "M2", "new_branch_name": "exp/from-m2", "fencing_token": 7
+        }))
+        .unwrap()
+    };
+    let ws = Path::new("workspace");
+    assert!(fork_args(branch(), ws, "project-b", 4).is_err());
+    assert!(fork_args(branch(), ws, "project-a", 6).is_err());
+    let args = fork_args(branch(), ws, "project-a", 4).unwrap();
+    assert_eq!(args[1], "fork-branch");
+    assert_eq!(&args[args.len() - 2..], ["--fencing-token", "7"]);
+}
+
+#[tauri::command]
+pub(super) async fn studio_fork(
+    app: tauri::AppHandle,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    serving: State<'_, Arc<super::local_serve_owner::LocalServeController>>,
+    request: ForkRequest,
+) -> Result<Value, DesktopDiagnostic> {
+    use super::impact_commands::run_workbench_cli;
+
+    let controller = Arc::clone(serving.inner());
+    let prefs = Arc::clone(preferences.inner());
+    let sidecar = super::resource_sidecar_path(&app).ok();
+    spawn_ipc(move || {
+        let identity =
+            workspace_identity(&*prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?)?;
+        let pid = identity
+            .project_id
+            .as_ref()
+            .ok_or_else(|| DesktopDiagnostic::new("DF618"))?;
+        if let ForkRequest::Serve { project_id, workspace_generation, checkpoint_id, fencing_token, confirmed } = request {
+            if !confirmed || &project_id != pid || workspace_generation != identity.generation() {
+                return Err(DesktopDiagnostic::new("DF618"));
+            }
+            return controller.promote_fork(&app, &prefs, &identity, checkpoint_id.clone(), |active| {
+                let args = super::impact_commands::workbench_cli_args(
+                    "studio", "fork-serve-check", &identity.path, [],
+                    [("--project-id", Some(project_id.clone())), ("--checkpoint-id", Some(checkpoint_id.clone())),
+                     ("--fencing-token", Some(fencing_token.to_string())), ("--active-sha256", Some(active.into()))],
+                    &[("--confirmed", Some(true))],
+                )?;
+                let mut report = run_workbench_cli(args, sidecar.as_deref())?;
+                if report["ok"] != true {
+                    return Err(DesktopDiagnostic::new("DF618"));
+                }
+                Ok(report["data"].take())
+            });
+        }
+        let args = fork_args(request, &identity.path, pid, identity.generation())?;
+        let mut report = run_workbench_cli(args, sidecar.as_deref())?;
+        require_workspace_identity(
+            &*prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?,
+            &identity,
+        )?;
+        if report["ok"] != true || report["data"]["project_id"].as_str() != Some(pid.as_str()) {
+            return Err(DesktopDiagnostic::new("DF627"));
+        }
+        let mut data = report["data"].take();
+        if let Some(rows) = data["milestones"].as_array_mut() {
+            let current = controller.fork_origin(pid);
+            for row in rows {
+                row["is_serving"] = (current.is_some() && current.as_deref() == row["checkpoint_id"].as_str()).into();
+            }
+            data["serving_checkpoint_id"] = current.into();
+        }
+        data["workspace_generation"] = identity.generation().into();
+        Ok(data)
+    })
     .await
 }
 

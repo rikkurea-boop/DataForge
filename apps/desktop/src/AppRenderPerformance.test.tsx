@@ -32,6 +32,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   } });
+  window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
   invokeMock.mockImplementation(async (command: string) => {
     if (command === "initialize_backend") return { state: "connected", diagnostic: null };
     if (command === "workspace_check") return { state: "valid", workspaceId: "ws", displayName: "workspace" };

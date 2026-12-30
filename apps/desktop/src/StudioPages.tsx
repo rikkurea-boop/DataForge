@@ -14,6 +14,7 @@ import {
   desktopIpc,
   type BackendStatus,
   type DroppedWeightsResult,
+  type LocalServeStatusSnapshot,
   type ProTrainingConfig,
   type StudioColabSpec,
   type StudioExecutionMode,
@@ -61,10 +62,14 @@ import { LocalConfig } from "./studio/LocalConfig";
 import { ColabConfig } from "./studio/ColabConfig";
 import { SshConfig } from "./studio/SshConfig";
 import { SteeringCell } from "./studio/SteeringCell";
-import { RunHistoryCell } from "./studio/RunHistoryCell";
+import { RunHistoryCell, ProjectFork } from "./studio/RunHistoryCell";
 import { ProTrainingCard } from "./studio/ProTrainingCard";
 import { WhisperMultimodalCard } from "./studio/WhisperMultimodalCard";
 import { AutoForgeWizard } from "./studio/AutoForgeWizard";
+import { ModelConverterPanel } from "./studio/ModelConverterPanel";
+import { modelConverterPanelHandlers } from "./studio/converterIpc";
+import type { AutoForgeStageId } from "./studio/autoForgeCopy";
+import type { UiMode } from "./shell/ShellShared";
 
 export { EvalLabPage } from "./studio/EvalLabPage";
 
@@ -75,6 +80,7 @@ export interface StudioPageProps {
   workspace?: WorkspaceResult;
   backend?: BackendStatus;
   vramSession?: VramSession;
+  uiMode?: UiMode;
   droppedWeights?: DroppedWeightsResult | null;
   pairsRefreshNonce?: number;
   pendingGpuAction?: { id: string; power?: "on" | "off" | "toggle"; target?: string } | null;
@@ -93,6 +99,7 @@ function ModelStudioContent({
   workspace,
   backend,
   vramSession,
+  uiMode = "pro",
   pairsRefreshNonce,
   pendingGpuAction,
   onConsumePendingGpuAction,
@@ -106,6 +113,7 @@ function ModelStudioContent({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const [pin, setPin] = useState({workspace: "", model: "", revision: ""});
   const [initialDraft] = useState(() => loadStudioDraft(draftWsKey));
   const [overview, setOverview] = useState<StudioOverview | null>(null);
   const overviewRef = useRef(overview);
@@ -120,6 +128,12 @@ function ModelStudioContent({
   const [cloudProviderChoice, setCloudProviderChoice] = useState<"colab" | "kaggle" | null>(null);
   const [colabNeedsClientId, setColabNeedsClientId] = useState(false);
   const [colabConnecting, setColabConnecting] = useState(false);
+  const [activeAutoForgeStage, setActiveAutoForgeStage] = useState<AutoForgeStageId | null>(
+    () => (uiMode === "simple" ? "dataset_audit" : null),
+  );
+  const [localServeStatus, setLocalServeStatus] = useState<LocalServeStatusSnapshot | null>(null);
+  const [releasingGpu, setReleasingGpu] = useState(false);
+  const [importingPairsQuick, setImportingPairsQuick] = useState(false);
   const [activeCell, setActiveCell] = useState<StudioCellTab>(() => {
     const params = new URLSearchParams(window.location.hash.split("?")[1]);
     if (params.get("tab") === "models") return "models";
@@ -734,7 +748,16 @@ function ModelStudioContent({
     probeSshHardware();
   }, [ready, executionMode, isSshReady, sshConfigKey, savedSshConfigKey, sshProbe, probingSsh, probeSshHardware]);
 
-  // Keep the estimator hook mounted when workspace readiness changes.
+  // Keep the estimator and local serve status hooks mounted when workspace readiness changes.
+  const refreshLocalServeStatus = useCallback(async () => {
+    try {
+      const snap = await desktopIpc.localServeStatus();
+      if (mounted.current) setLocalServeStatus(snap);
+    } catch {
+      if (mounted.current) setLocalServeStatus(null);
+    }
+  }, []);
+
   const seq2seq = isSeq2SeqModelName(baseModel);
   const effectiveTrainingObjective = seq2seq ? "sft" : trainingObjective ?? "sft";
   const validLoraRank = isPositiveInteger(Number(loraR));
@@ -758,44 +781,75 @@ function ModelStudioContent({
   );
 
   if (!ready) {
+    if (activeCell === "convert") {
+      return (
+        <div className="studio-stack" data-testid="standalone-model-converter-page">
+          <div className="d5-toolbar">
+            <button
+              type="button"
+              className="secondary-action"
+              onClick={() => setActiveCell("finetune")}
+            >
+              ← {t("studio.cellFinetune")}
+            </button>
+          </div>
+          <ModelConverterPanel
+            simpleMode={uiMode === "simple"}
+            locale={language === "vi" ? "vi" : "en"}
+            {...modelConverterPanelHandlers}
+          />
+        </div>
+      );
+    }
     return (
       <ColabCell index={1} status="idle">
         <p className="d5-empty">{t("empty.studio.body")}</p>
-        {onChooseWorkspace && (
-          <div className="studio-empty-actions">
-            <button
-              className="primary-action"
-              type="button"
-              onClick={onChooseWorkspace}
-              disabled={backend ? backend.state !== "connected" : false}
-            >
-              {t("home.openWorkspace")}
-            </button>
-            {workspace?.state === "missing" && onInitializeWorkspace && (
+        <div className="studio-empty-actions">
+          {onChooseWorkspace && (
+            <>
               <button
-                className="secondary-action"
+                className="primary-action"
                 type="button"
-                onClick={onInitializeWorkspace}
+                onClick={onChooseWorkspace}
+                disabled={backend ? backend.state !== "connected" : false}
               >
-                {t("home.createWorkspace")}
+                {t("home.openWorkspace")}
               </button>
-            )}
-          </div>
-        )}
+              {workspace?.state === "missing" && onInitializeWorkspace && (
+                <button
+                  className="secondary-action"
+                  type="button"
+                  onClick={onInitializeWorkspace}
+                >
+                  {t("home.createWorkspace")}
+                </button>
+              )}
+            </>
+          )}
+          <button
+            className="secondary-action"
+            type="button"
+            data-testid="empty-open-converter-btn"
+            onClick={() => setActiveCell("convert")}
+          >
+            {t("studio.cellConvert")}
+          </button>
+        </div>
       </ColabCell>
     );
   }
 
-  const hasRuns = (overview?.runs.length ?? 0) > 0;
+  const showHistory = Boolean(overview && (overview.runs.length || workspace?.projectId));
   const activeFinetuneRun = (overview?.runs ?? []).find(
     (run) => run.kind === "finetune" && isActiveStudioStatus(run.status),
   );
   const studioTabs: { id: StudioCellTab; label: string }[] = [
     { id: "all", label: t("studio.cellAll") },
     { id: "models", label: t("studio.cellModels") },
+    { id: "convert", label: t("studio.cellConvert") },
     { id: "finetune", label: t("studio.cellFinetune") },
     { id: "steering", label: t("studio.cellSteering") },
-    ...(hasRuns ? [{ id: "runs" as const, label: t("studio.cellRuns") }] : []),
+    ...(showHistory ? [{ id: "runs" as const, label: t("studio.cellRuns") }] : []),
   ];
   const studioRuntimeBadge = !gpuPowerOn
     ? "GPU OFF"
@@ -820,7 +874,7 @@ function ModelStudioContent({
   const isLocalInfraReady = isLocalExecutionMode(executionMode) && Boolean(localProbe);
   const isSshInfraReady = executionMode === "ssh_remote" && isSshReady && Boolean(sshProbe?.reachable);
   const isColabInfraReady = isColabMode && Boolean(overview?.colab.connected);
-  const showResourceMonitor = activeCell !== "models" && (isLocalInfraReady || isSshInfraReady || isColabInfraReady);
+  const showResourceMonitor = activeCell !== "models" && activeCell !== "convert" && (isLocalInfraReady || isSshInfraReady || isColabInfraReady);
   const showColabSurface = isColabMode && effectiveCloudProvider === "colab" && (!overview?.colab.connected || fineTuneConfig === "colab");
   const showKaggleSurface = isKaggleMode && effectiveCloudProvider === "kaggle" && (!kaggleReady || fineTuneConfig === "kaggle");
 
@@ -841,7 +895,7 @@ function ModelStudioContent({
     setColabNeedsClientId(false);
   }
 
-  const studioCellIds = hasRuns ? ["finetune", "steering", "runs"] : ["finetune", "steering"];
+  const studioCellIds = showHistory ? ["finetune", "steering", "runs"] : ["finetune", "steering"];
   const allStudioCollapsed = studioCellIds.every((id) => collapsedCells.includes(id));
 
   function toggleStudioCell(id: string) {
@@ -985,7 +1039,10 @@ function ModelStudioContent({
   ] as const : [];
   const workspaceOrder = overview?.colab.colab_gpu_fallback_order;
   const savedFallbackOrder = Array.isArray(workspaceOrder) ? workspaceOrder : DEFAULT_COLAB_GPU_FALLBACK_ORDER;
-  const launchDisabled = busy || !gpuPowerOn || !trainingDataReady || !baseModel.trim()
+  const localSft = executionMode === "local" && effectiveTrainingObjective === "sft" && !vaccineVectorId;
+  const revision = localSft && pin.workspace === draftWsKey && pin.model === baseModel ? pin.revision : "";
+  const invalidRevision = !!revision && !/^[0-9a-f]{40}$/.test(revision);
+  const launchDisabled = invalidRevision || busy || !gpuPowerOn || !trainingDataReady || !baseModel.trim()
     || !validEpochs || !validLoraRank || unsupportedMlxTraining || (isPreferenceTraining && !validBeta);
   const notebookExportDisabled = busy || exportingNotebook || !baseModel.trim() || !validEpochs || !validLoraRank
     || (isPreferenceTraining && (!validBeta || !trainingDataReady));
@@ -1108,7 +1165,14 @@ function ModelStudioContent({
   function launchFinetune() {
     if (launchDisabled || gpuPowerChangingRef.current) return;
     void runBusy(async () => {
+      if (isLocalExecutionMode(executionMode) && localServeStatus?.loaded) {
+        await desktopIpc.localServeUnload().catch(() => undefined);
+        if (mounted.current) {
+          setLocalServeStatus((prev) => (prev ? { ...prev, loaded: false, model: null } : prev));
+        }
+      }
       const res = await desktopIpc.studioFinetuneLaunch({
+        ...(revision ? {modelRevision: revision} : {}),
         baseModel: baseModel.trim(),
         manifestArtifactId: usesPreferencePairs ? "" : manifestId,
         epochs: String(Number(epochs)),
@@ -1123,6 +1187,77 @@ function ModelStudioContent({
       });
       announceTrainingRun(res.run);
     });
+  }
+
+  async function handleReleaseGpu() {
+    if (releasingGpu) return;
+    setReleasingGpu(true);
+    setErrorMsg(null);
+    try {
+      await desktopIpc.localServeUnload();
+      if (!mounted.current) return;
+      const msg = t("autoforge.gpuReleasedToast");
+      setNotice(msg);
+      pushToast({ kind: "success", title: msg });
+      await refreshLocalServeStatus();
+    } catch (err) {
+      if (!mounted.current) return;
+      const message = err instanceof Error ? err.message : String(err);
+      setErrorMsg(t("autoforge.gpuReleaseFailed", { error: message }));
+    } finally {
+      if (mounted.current) setReleasingGpu(false);
+    }
+  }
+
+  async function handleQuickImportPairs() {
+    if (importingPairsQuick || busy) return;
+    setImportingPairsQuick(true);
+    setErrorMsg(null);
+    try {
+      const imported = await desktopIpc.studioImportPairsFile();
+      if (!mounted.current || !imported) return;
+      const msg = t("drop.pairsImported", {
+        count: imported.accepted_count,
+        name: imported.display_name,
+      });
+      setNotice(msg);
+      pushToast({ kind: "success", title: msg });
+      await refreshAll();
+    } catch (err) {
+      if (mounted.current) setErrorMsg(formatStudioError(err, t));
+    } finally {
+      if (mounted.current) setImportingPairsQuick(false);
+    }
+  }
+
+  function handleSelectAutoForgeStage(stage: AutoForgeStageId | null) {
+    setActiveAutoForgeStage(stage);
+    if (stage === "hardware_preflight") {
+      probeLocalHardware();
+      void refreshLocalServeStatus();
+    }
+  }
+
+  function openGoogleColabWeb() {
+    if (typeof window !== "undefined") {
+      window.open("https://colab.research.google.com/", "_blank", "noopener,noreferrer");
+    }
+  }
+
+  function handleSelectCloudProviderInWizard(provider: "colab" | "kaggle") {
+    setCloudProviderChoice(provider);
+    if (provider === "kaggle") {
+      changeExecutionMode("kaggle_api", { cloudProvider: "kaggle" });
+      return;
+    }
+    const savedClientId = (clientId || overview?.colab.client_id || "").trim();
+    changeExecutionMode(
+      overview?.colab.connected ? "colab_api" : "notebook_fallback",
+      { cloudProvider: "colab" },
+    );
+    if (!overview?.colab.connected && savedClientId) {
+      void handleColabConnect();
+    }
   }
 
   function exportPreferencePairs() {
@@ -1334,8 +1469,474 @@ function ModelStudioContent({
     </label>
   );
 
+  const renderAutoForgeStagePanel = (stage: AutoForgeStageId) => {
+    if (stage === "dataset_audit") {
+      const trimmedBaseModel = baseModel.trim();
+      const selectedLibraryModel = libraryModels.find((item) => item.value === trimmedBaseModel) ?? null;
+      const showingCustomModel = customModelSelected || (trimmedBaseModel !== "" && !selectedLibraryModel);
+      return (
+        <div className="studio-stack">
+          <div className="d5-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="autoforge-quick-import-pairs-btn"
+              disabled={busy || importingPairsQuick}
+              onClick={() => void handleQuickImportPairs()}
+            >
+              {t("autoforge.quickImportPairsBtn")}
+            </button>
+          </div>
+          <div className="ft-grid-2">
+            <label className="studio-field">
+              <span>{t("studio.trainingObjective")}</span>
+              <select
+                value={effectiveTrainingObjective}
+                onChange={(e) => setTrainingObjective(e.currentTarget.value as StudioTrainingObjective)}
+                disabled={busy || seq2seq}
+              >
+                <option value="sft">SFT</option>
+                <option value="dpo" disabled={mlxTraining}>DPO</option>
+                <option value="orpo" disabled={mlxTraining}>ORPO</option>
+              </select>
+            </label>
+            {!usesPreferencePairs ? (
+              <label className="studio-field">
+                <span>{t("studio.dataset")}</span>
+                <select
+                  value={manifestId}
+                  onChange={(e) => setManifestId(e.currentTarget.value)}
+                  disabled={busy}
+                >
+                  <option value="">{t("studio.chooseDataset")}</option>
+                  {(overview?.datasets ?? []).map((ds) => (
+                    <option key={ds.manifestArtifactId} value={ds.manifestArtifactId}>
+                      {ds.displayName ?? ds.datasetId ?? ds.manifestArtifactId} ({ds.counts?.accepted ?? 0})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="studio-field">
+                <span>{t("studio.pairTraitFilter")}</span>
+                <input
+                  value={pairTraitFilter}
+                  maxLength={128}
+                  disabled={busy}
+                  onChange={(e) => setPairTraitFilter(e.currentTarget.value)}
+                />
+              </label>
+            )}
+            <div className="studio-field">
+              <label className="studio-field">
+                <span>{t("studio.baseModel")}</span>
+                <select
+                  aria-label={t("studio.baseModel")}
+                  value={showingCustomModel ? "__custom__" : baseModel}
+                  onChange={(e) => {
+                    const chosen = e.currentTarget.value;
+                    if (chosen === "__custom__") {
+                      setCustomModelSelected(true);
+                    } else {
+                      setCustomModelSelected(false);
+                      setBaseModel(chosen);
+                    }
+                  }}
+                  disabled={busy}
+                >
+                  {libraryModels.length === 0 ? (
+                    <option value="">{t("studio.libraryEmptyOption")}</option>
+                  ) : (!trimmedBaseModel && !showingCustomModel) ? (
+                    <option value="">{t("studio.chooseLibraryModel")}</option>
+                  ) : null}
+                  {libraryModels.map((item) => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                  ))}
+                  <option value="__custom__">{t("studio.modelPresetCustom")}</option>
+                </select>
+              </label>
+              {showingCustomModel && (
+                <input
+                  type="text"
+                  aria-label={t("studio.modelPresetCustom")}
+                  placeholder="Qwen/Qwen2.5-3B-Instruct"
+                  value={baseModel}
+                  onChange={(e) => setBaseModel(e.currentTarget.value)}
+                  disabled={busy}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (stage === "hardware_preflight") {
+      const savedClientId = (clientId || overview?.colab.client_id || "").trim();
+      const gpuLoaded = Boolean(localServeStatus?.loaded);
+      return (
+        <div className="studio-stack">
+          <div className="autoforge-gpu-bar" data-testid="autoforge-gpu-bar">
+            <span aria-live="polite">
+              {gpuLoaded
+                ? t("autoforge.gpuStatusLoaded", { model: localServeStatus?.model || "Local AI" })
+                : t("autoforge.gpuStatusIdle")}
+            </span>
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="autoforge-release-gpu-btn"
+              disabled={busy || releasingGpu}
+              onClick={() => void handleReleaseGpu()}
+            >
+              {releasingGpu ? t("autoforge.gpuReleasing") : t("autoforge.gpuReleaseBtn")}
+            </button>
+          </div>
+          <FineTuneComputeTabs
+            executionMode={executionMode}
+            onChangeExecutionMode={changeExecutionMode}
+            selectedCloudProvider={effectiveCloudProvider}
+            onSelectCloudProvider={handleSelectCloudProviderInWizard}
+            sshTarget={isSshReady ? overview?.colab.ssh?.target : undefined}
+            colabConnected={Boolean(overview?.colab.connected)}
+            colabGpu={defaultSpec}
+            onOpenLocalConfig={() => setFineTuneConfig((prev) => (prev === "local" ? null : "local"))}
+            localConfigOpen={fineTuneConfig === "local"}
+            configOpen={fineTuneConfig === "ssh" || showColabSurface || showKaggleSurface}
+            kaggleReady={kaggleReady}
+            kaggleSpec={overview?.colab.kaggle?.default_spec}
+            onOpenSshConfig={() => setFineTuneConfig((prev) => (prev === "ssh" ? null : "ssh"))}
+            onOpenColabConfig={() => setFineTuneConfig((prev) => (prev === "colab" ? null : "colab"))}
+            onOpenKaggleConfig={() => setFineTuneConfig((prev) => (prev === "kaggle" ? null : "kaggle"))}
+            disabled={busy}
+          />
+          {isLocalExecutionMode(executionMode) && (
+            <LocalConfig {...{
+              localPython, setLocalPython, busy, probingLocal, executionMode, localDevice, setLocalDevice,
+              localProbe, runBusy, clientId, defaultSpec, allowGpuFallback, idleTimeoutMinutes,
+              colabInitRef, setNotice, probeLocalHardware,
+            }} />
+          )}
+          {executionMode === "ssh_remote" && (
+            <SshConfig {...{
+              overview, sshHostId, setSshHostId, busy, sshHostname, setSshHostname, sshPort, setSshPort,
+              sshUsername, setSshUsername, sshWorkDir, setSshWorkDir, sshPython, setSshPython,
+              sshHostKeyPolicy, setSshHostKeyPolicy, sshKnownHosts, setSshKnownHosts, runBusy,
+              setSavedSshConfigKey, sshConfigKey, colabInitRef, setNotice, probingSsh, savedSshConfigKey,
+              probeSshHardware, sshPrivateKey, setSshPrivateKey, setSshKeyWarning, sshKeyWarning, sshProbe,
+            }} />
+          )}
+          {effectiveCloudProvider === "kaggle" && executionMode === "kaggle_api" && (
+            <KaggleConfig
+              kaggle={overview?.colab.kaggle}
+              busy={busy}
+              onUpdated={(status) => {
+                setOverview((prev) => (prev ? { ...prev, colab: status } : prev));
+                setNotice("Kaggle configuration saved.");
+              }}
+              onError={(msg) => setNotice(msg)}
+            />
+          )}
+          {effectiveCloudProvider === "colab" && isColabMode && (
+            !overview?.colab.connected && !savedClientId ? (
+              <div className="autoforge-colab-oneclick" data-testid="autoforge-colab-oneclick">
+                <p className="d5-subcopy" style={{ margin: 0 }}>{t("autoforge.colabOneClickHint")}</p>
+                <div className="d5-actions">
+                  <button
+                    type="button"
+                    className="primary-action"
+                    data-testid="autoforge-colab-oneclick-btn"
+                    onClick={openGoogleColabWeb}
+                  >
+                    {t("autoforge.colabOneClickBtn")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-action"
+                    disabled={notebookExportDisabled}
+                    onClick={() => {
+                      void handleExportNotebook();
+                      openGoogleColabWeb();
+                    }}
+                  >
+                    {t("autoforge.colabExportAndOpen")}
+                  </button>
+                </div>
+                <details className="autoforge-colab-details">
+                  <summary>{t("autoforge.colabOAuthDetails")}</summary>
+                  <div style={{ marginTop: "8px" }}>
+                    <ColabConfig {...{
+                      overview, busy, colabConnecting, handleColabConnect, colabNeedsClientId, clientId,
+                      setClientId, defaultSpec, setDefaultSpec, specs, idleTimeoutMinutes, setIdleTimeoutMinutes,
+                      allowGpuFallback, setAllowGpuFallback, colabGpuFallbackOrder, setColabGpuFallbackOrder,
+                      savedFallbackOrder, disconnectingRuntime, handleDisconnectRuntime, runBusy, executionMode,
+                      colabInitRef, setNotice,
+                    }} />
+                  </div>
+                </details>
+              </div>
+            ) : (
+              <ColabConfig {...{
+                overview, busy, colabConnecting, handleColabConnect, colabNeedsClientId, clientId,
+                setClientId, defaultSpec, setDefaultSpec, specs, idleTimeoutMinutes, setIdleTimeoutMinutes,
+                allowGpuFallback, setAllowGpuFallback, colabGpuFallbackOrder, setColabGpuFallbackOrder,
+                savedFallbackOrder, disconnectingRuntime, handleDisconnectRuntime, runBusy, executionMode,
+                colabInitRef, setNotice,
+              }} />
+            )
+          )}
+        </div>
+      );
+    }
+
+    if (stage === "train") {
+      return (
+        <div className="studio-stack">
+          <div className="ft-grid-2">
+            <label className="studio-field">
+              <span>{t("studio.epochs")}</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                step={1}
+                value={epochs}
+                onChange={(e) => setEpochs(e.currentTarget.value)}
+                disabled={busy}
+                aria-invalid={!validEpochs}
+              />
+            </label>
+            <label className="studio-field">
+              <span>{t("studio.loraRank")}</span>
+              <select value={loraR} onChange={(e) => setLoraR(e.currentTarget.value)} disabled={busy}>
+                {!LORA_RANKS.includes(loraR) && <option value={loraR}>{loraR ? `r=${loraR}` : "—"}</option>}
+                {LORA_RANKS.map((r) => <option key={r} value={r}>r={r}</option>)}
+              </select>
+            </label>
+            <label className="studio-field">
+              <span>{t("studio.learningRate")}</span>
+              <input
+                type="text"
+                value={learningRate}
+                onChange={(e) => setLearningRate(e.currentTarget.value)}
+                disabled={busy}
+              />
+            </label>
+            {isPreferenceTraining && (
+              <label className="studio-field">
+                <span>{t("studio.preferenceBeta")}</span>
+                <input
+                  type="number"
+                  min={0.01}
+                  max={5}
+                  step="any"
+                  value={beta}
+                  onChange={(e) => setBeta(e.currentTarget.value)}
+                  disabled={busy}
+                  aria-invalid={!validBeta}
+                />
+              </label>
+            )}
+          </div>
+          {showHistory && (
+            <RunHistoryCell key={workspace?.projectId ?? workspace?.workspaceId} projectName={workspace?.displayName ?? workspace?.projectId} {...{
+              hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
+              cancelActiveRun, hideTelemetryOutputs,
+            }} />
+          )}
+        </div>
+      );
+    }
+
+    if (stage === "export_gguf") {
+      const completedRun = overview?.runs.find((r) => r.status === "completed") ?? null;
+      return (
+        <div className="studio-stack">
+          {completedRun ? (
+            <div className="source-result">
+              <strong>{t("autoforge.exportReadyLabel")}: </strong>
+              <code>{completedRun.run_id}</code> ({completedRun.status})
+            </div>
+          ) : (
+            <p className="d5-subcopy" style={{ margin: 0 }}>{t("autoforge.exportNoneLabel")}</p>
+          )}
+          <div className="d5-actions">
+            <button
+              type="button"
+              className="secondary-action"
+              disabled={notebookExportDisabled}
+              onClick={() => void handleExportNotebook()}
+            >
+              {t("studio.exportIpynb")}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="studio-stack">
+        <p className="d5-subcopy" style={{ margin: 0 }}>{t("autoforge.exportNoneLabel")}</p>
+        <div className="d5-actions">
+          <button
+            type="button"
+            className="primary-action"
+            onClick={() => { window.location.hash = "/impact"; }}
+          >
+            {t("autoforge.openImpactPanelBtn")}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const autoForgeWizardNode = (
+    <AutoForgeWizard
+      language={language}
+      simpleMode={uiMode === "simple"}
+      activeStage={activeAutoForgeStage}
+      onSelectStage={handleSelectAutoForgeStage}
+      renderStagePanel={renderAutoForgeStagePanel}
+      projectId={workspace?.projectId ?? workspace?.workspaceId ?? null}
+      projectName={workspace?.displayName ?? workspace?.projectId ?? null}
+      datasetLabel={
+        usesPreferencePairs
+          ? (preferenceTrait ? `Pairs: ${preferenceTrait}` : `${pairs.length} pairs`)
+          : (overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.displayName
+            ?? overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.datasetId
+            ?? manifestId)
+      }
+      trainingDataReady={trainingDataReady}
+      baseModel={baseModel}
+      objective={effectiveTrainingObjective}
+      executionMode={executionMode}
+      gpuPowerOn={gpuPowerOn}
+      busy={busy}
+      running={Boolean(activeFinetuneRun)}
+      invalidInputs={!validEpochs || !validLoraRank || (isPreferenceTraining && !validBeta)}
+      unsupportedMlxOptions={unsupportedMlxTraining}
+      vramEstimate={estimate}
+      proOverrides={proOverrides}
+      onChangeProParam={(key, value) => {
+        if (key === "target_modules") {
+          const targetVal = value as ProTrainingConfig["target_modules"];
+          setTargetModules(Array.isArray(targetVal) ? targetVal.join(", ") : targetVal ?? "");
+        }
+        setProValue(key, value);
+      }}
+      onResetProOverrides={() => {
+        setProOverrides({});
+        setTargetModules("");
+      }}
+      onRunAutoForge={launchDisabled ? undefined : launchFinetune}
+      onCancelAutoForge={activeFinetuneRun ? () => void cancelActiveRun(activeFinetuneRun.run_id) : undefined}
+      onOpenForgeImpact={() => {
+        window.location.hash = "/impact";
+      }}
+    />
+  );
+
+  const forkWorkspace = overview && showHistory && (
+    <div className="d5-actions">
+      {localSft && <label className="studio-field">
+        {language === "vi" ? "Phiên bản mô hình để khôi phục Fork" : "Model revision for Fork recovery"}
+        <input value={revision} aria-invalid={invalidRevision} maxLength={40}
+          placeholder={language === "vi" ? "Mã commit Hugging Face · 40 ký tự" : "40-character Hugging Face commit"}
+          onChange={e => setPin({workspace: draftWsKey, model: baseModel, revision: e.target.value.trim().toLowerCase()})} />
+        <small>{language === "vi" ? "Để trống nếu không cần khôi phục." : "Optional unless you need recovery."}</small>
+      </label>}
+      <ProjectFork key={draftWsKey} projectName={workspace?.displayName} runs={overview.runs}
+        {...{hasActiveRun, busy, manualRefresh}}
+        onSetup={stage => {
+          if (uiMode === "simple") handleSelectAutoForgeStage(stage);
+          else if (stage === "dataset_audit") window.location.hash = "/data";
+          else {
+            setActiveCell("finetune");
+            setCollapsedCells(prev => prev.filter(id => id !== "finetune"));
+          }
+        }} />
+    </div>
+  );
+
+  if (uiMode === "simple") {
+    if (activeCell === "models") {
+      return (
+        <div className="studio-stack is-model-hub" data-testid="simple-model-hub-page">
+          <div className="d5-toolbar">
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="simple-models-back-btn"
+              onClick={() => setActiveCell("finetune")}
+            >
+              ← {t("uiMode.navAutoForge")}
+            </button>
+          </div>
+          {notice && <div className="source-result" role="status">{notice}</div>}
+          {errorMsg && <div className="action-error" role="alert">{errorMsg}</div>}
+          <Suspense fallback={null}>
+            <HuggingFaceHubSearchPullPanel
+              ready={ready}
+              onSelectBaseModel={(modelPath) => {
+                const trimmed = modelPath.trim();
+                setBaseModel(trimmed);
+                setCustomModelSelected(!libraryModels.some((item) => item.value === trimmed));
+                void refreshModelLibrary();
+                setActiveCell("finetune");
+                pushToast({ kind: "info", title: t("studio.hf.baseModelSelected", { model: trimmed }) });
+              }}
+            />
+          </Suspense>
+        </div>
+      );
+    }
+    if (activeCell === "convert") {
+      return (
+        <div className="studio-stack" data-testid="simple-model-converter-page">
+          <div className="d5-toolbar">
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="simple-convert-back-btn"
+              onClick={() => setActiveCell("finetune")}
+            >
+              ← {t("uiMode.navAutoForge")}
+            </button>
+          </div>
+          {notice && <div className="source-result" role="status">{notice}</div>}
+          {errorMsg && <div className="action-error" role="alert">{errorMsg}</div>}
+          <ModelConverterPanel
+            simpleMode
+            locale={language === "vi" ? "vi" : "en"}
+            defaultSourcePath={baseModel || undefined}
+            {...modelConverterPanelHandlers}
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="studio-stack" data-testid="simple-autoforge-page">
+        <div className="d5-toolbar">
+          <button
+            type="button"
+            className="secondary-action"
+            data-testid="simple-open-converter-btn"
+            onClick={() => setActiveCell("convert")}
+          >
+            {t("studio.cellConvert")}
+          </button>
+        </div>
+        {notice && <div className="source-result" role="status">{notice}</div>}
+        {errorMsg && <div className="action-error" role="alert">{errorMsg}</div>}
+        {forkWorkspace}
+        {autoForgeWizardNode}
+      </div>
+    );
+  }
+
   return (
     <div className={`studio-stack ${activeCell === "models" ? "is-model-hub" : ""}`.trim()}>
+      {forkWorkspace}
       <NotebookToolbar
         tabs={studioTabs}
         active={activeCell}
@@ -1424,6 +2025,15 @@ function ModelStudioContent({
         </Suspense>
       )}
 
+      {(activeCell === "all" || activeCell === "convert") && (
+        <ModelConverterPanel
+          simpleMode={false}
+          locale={language === "vi" ? "vi" : "en"}
+          defaultSourcePath={baseModel || undefined}
+          {...modelConverterPanelHandlers}
+        />
+      )}
+
       {(activeCell === "all" || activeCell === "finetune") && (
       <ColabCell
         index={1}
@@ -1505,45 +2115,7 @@ function ModelStudioContent({
             )}
           </div>
         )}
-        <AutoForgeWizard
-          language={language}
-          projectId={workspace?.projectId ?? workspace?.workspaceId ?? null}
-          projectName={workspace?.displayName ?? workspace?.projectId ?? null}
-          datasetLabel={
-            usesPreferencePairs
-              ? (preferenceTrait ? `Pairs: ${preferenceTrait}` : `${pairs.length} pairs`)
-              : (overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.displayName
-                ?? overview?.datasets.find((ds) => ds.manifestArtifactId === manifestId)?.datasetId
-                ?? manifestId)
-          }
-          trainingDataReady={trainingDataReady}
-          baseModel={baseModel}
-          objective={effectiveTrainingObjective}
-          executionMode={executionMode}
-          gpuPowerOn={gpuPowerOn}
-          busy={busy}
-          running={Boolean(activeFinetuneRun)}
-          invalidInputs={!validEpochs || !validLoraRank || (isPreferenceTraining && !validBeta)}
-          unsupportedMlxOptions={unsupportedMlxTraining}
-          vramEstimate={estimate}
-          proOverrides={proOverrides}
-          onChangeProParam={(key, value) => {
-            if (key === "target_modules") {
-              const targetVal = value as ProTrainingConfig["target_modules"];
-              setTargetModules(Array.isArray(targetVal) ? targetVal.join(", ") : targetVal ?? "");
-            }
-            setProValue(key, value);
-          }}
-          onResetProOverrides={() => {
-            setProOverrides({});
-            setTargetModules("");
-          }}
-          onRunAutoForge={launchDisabled ? undefined : launchFinetune}
-          onCancelAutoForge={activeFinetuneRun ? () => void cancelActiveRun(activeFinetuneRun.run_id) : undefined}
-          onOpenForgeImpact={() => {
-            window.location.hash = "/impact";
-          }}
-        />
+        {autoForgeWizardNode}
         <div className="ft-layout">
           <section className="ft-tui-section">
             <h3 className="ft-tui-legend">[ 01 · {language === "vi" ? "MÔ HÌNH NỀN & DATASET" : "BASE MODEL & DATASET"} ]</h3>
@@ -1940,8 +2512,8 @@ function ModelStudioContent({
       }} />
       )}
 
-      {hasRuns && (activeCell === "all" || activeCell === "runs") && (
-        <RunHistoryCell projectName={workspace?.displayName ?? workspace?.projectId} {...{
+      {showHistory && (activeCell === "all" || activeCell === "runs") && (
+        <RunHistoryCell key={workspace?.projectId ?? workspace?.workspaceId} projectName={workspace?.displayName ?? workspace?.projectId} {...{
           hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
           cancelActiveRun, hideTelemetryOutputs,
         }} />

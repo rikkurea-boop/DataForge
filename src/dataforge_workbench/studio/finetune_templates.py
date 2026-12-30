@@ -629,6 +629,7 @@ def _render_train_telemetry_callback() -> str:
             self._step_started_at = None
             self._max_step_s = 0.0
             self.wall_clock_triggered = False
+            self._restored_step = None
 
         def on_train_begin(self, args, state, control, **kwargs):
             self._started_at = time.monotonic()
@@ -638,6 +639,8 @@ def _render_train_telemetry_callback() -> str:
             if total_steps > 0:
                 fields["total_steps"] = total_steps
             fields.update(_sample_hw())
+            if CONFIG.get("resume_from_checkpoint"):
+                self._restored_step = int(state.global_step)
             emit("train_begin", **fields)
             return control
 
@@ -648,6 +651,9 @@ def _render_train_telemetry_callback() -> str:
                 if step_dt > self._max_step_s:
                     self._max_step_s = step_dt
             self._step_started_at = now
+            if self._restored_step is not None:
+                emit("first_restored_step", restored_step=self._restored_step, step=int(state.global_step))
+                self._restored_step = None
             if save_final_checkpoint and state.global_step == state.max_steps:
                 control.should_save = True
             if (

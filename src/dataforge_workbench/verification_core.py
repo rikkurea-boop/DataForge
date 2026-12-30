@@ -1917,10 +1917,11 @@ def _run_lean4_standalone(
     if ver_res.returncode != 0 or not actual_lean_version:
         return _reject("rejected", "lean_version_check_failed", lean_version=actual_lean_version)
 
-    version_target = expected_lean_version or (
-        lean_toolchain if _extract_lean_semver(lean_toolchain) else None
-    )
-    if version_target is not None and not _lean_versions_match(actual_lean_version, version_target):
+    pinned_version = lean_toolchain if _extract_lean_semver(lean_toolchain) else None
+    if any(
+        target and not _lean_versions_match(actual_lean_version, target)
+        for target in (pinned_version, expected_lean_version)
+    ):
         return _reject(
             "dependency_mismatch",
             "toolchain_version_mismatch",

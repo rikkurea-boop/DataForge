@@ -52,9 +52,9 @@ describe("Desktop VRAM objective", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Quantization mode" }), { target: { value: "4bit" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Gradient checkpointing" }), { target: { value: "standard" } });
     fireEvent.click(screen.getByRole("button", { name: "Estimate VRAM" }));
-    await screen.findByText(/5–6 GiB/);
+    await screen.findAllByText(/5–6 GiB/);
     fireEvent.change(screen.getByRole("combobox", { name: "Training objective" }), { target: { value: "dpo" } });
-    await screen.findByText(/9–10 GiB/);
+    await screen.findAllByText(/9–10 GiB/);
     expect(invoke.mock.calls.filter(([name]) => name === "studio_estimate_vram")
       .map(([, args]) => args.objective)).toEqual(["sft", "dpo"]);
     rerender(page(false));

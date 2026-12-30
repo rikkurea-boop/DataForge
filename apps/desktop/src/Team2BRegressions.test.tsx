@@ -63,6 +63,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, String(value)),
     removeItem: (key: string) => storage.delete(key),
   } });
+  window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
   window.location.hash = "#/review";
   invokeMock.mockReset(); listenMock.mockReset(); listenMock.mockResolvedValue(vi.fn());
   invokeMock.mockImplementation(async (command: string, payload?: Record<string, string>) => {

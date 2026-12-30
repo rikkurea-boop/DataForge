@@ -238,6 +238,12 @@ def test_legacy_launches_forward_only_valid_supplied_pro_config(
         assert fault.value.code == "DF618"
     assert len(calls) == 3
 
+    if method == "studio.finetune.launch":
+        training_rpc(method, **payload, model_revision="a" * 40)
+        assert calls[-1]["model_revision"] == "a" * 40
+        with pytest.raises(ProtocolFault):
+            training_rpc(method, **payload, model_revision="main")
+
     def old_launch(_self):
         pytest.fail("A launch with unsupported Pro Training settings reached the service")
 

@@ -165,7 +165,13 @@ def _validate_project_workspace(workspace: str | Path, project_id: str) -> Path:
         require_expected=True,
         require_persisted_identity=True,
     )
-    return Path(workspace).resolve(strict=True)
+    root = Path(workspace).resolve(strict=True)
+    db = root / MODEL_GIT_DB_RELATIVE
+    if db.is_symlink() or db.exists():
+        if is_link_metadata(db.lstat()) or not db.is_file():
+            raise ForkHistoryError("invalid_store", "Model history must be a regular file.")
+        reject_link_ancestors(db)
+    return root
 
 
 def _safe_source_label(ckpt: Mapping[str, Any]) -> str:
@@ -284,6 +290,7 @@ def _enrich_milestone(
         "created_at": str(ckpt.get("created_at") or ""),
         "content_digest": str(ckpt.get("content_digest") or ""),
         "config_digest": str(ckpt.get("config_digest") or ""),
+        "dataset_sha256": dataset.get("sha256"),
         "dataset_name": str(dataset.get("name") or ""),
         "dataset_version": str(dataset.get("version") or ""),
         "base_model_id": str(base.get("model_id") or ""),
@@ -809,3 +816,74 @@ def request_serve_milestone(
         if swap_receipt is not None:
             result["swap_receipt"] = swap_receipt
         return result
+
+
+def check_fork_promotion(
+    workspace: Path, project_id: str, checkpoint_id: str, *,
+    active_sha256: str, fencing_token: int, confirmed: bool,
+) -> dict[str, str]:
+    """Prepare a native GGUF load. Only the Desktop owner can actually publish the worker."""
+    import hashlib
+
+    from .swap_evidence import SwapAuthorization, SwapMode, verify_swap_evidence_binding
+
+    root = _validate_project_workspace(workspace, project_id)
+    db = resolve_model_git_db_path(root)
+    if confirmed is not True or not db.is_file() or get_fencing_token(root, project_id) != fencing_token:
+        raise ForkHistoryError("approval_invalid", "Missing approval, project history or current revision.")
+    with ModelGitStore(db) as store:
+        checkpoint = store.get_checkpoint(project_id, checkpoint_id)
+        if checkpoint["is_draft"] or not store.verify_checkpoint_integrity(project_id, checkpoint_id)["ok"]:
+            raise ForkHistoryError("invalid_checkpoint", "Expected an intact, non-draft checkpoint.")
+    ev = checkpoint.get("eval_evidence_ref") or {}
+    scope = ev.get("verification_scope") or {}
+    snapshot = ev.get("snapshot_id")
+    candidate = (scope.get("versions") or {}).get("model_sha256")
+    outputs = [out.get("sha256") for out in checkpoint["output_artifacts"]]
+    if not checkpoint.get("adapter_ref"):
+        outputs.append(checkpoint["base_model"].get("sha256"))
+    if (
+        not isinstance(snapshot, str) or not re.fullmatch("[0-9a-f]{64}", snapshot)
+        or not candidate or candidate not in outputs or candidate == active_sha256
+        or scope.get("method") != "paired_eval"
+    ):
+        raise ForkHistoryError("invalid_candidate", "Expected a verified GGUF snapshot and paired evaluation.")
+    refs = scope.get("evidence_refs") or []
+    if len(refs) != 1 or refs[0].get("kind") != "paired_eval_report":
+        raise ForkHistoryError("missing_report", "A paired evaluation report is required.")
+    ref = refs[0]
+    path = root / ref["path"]
+    reject_link_ancestors(path)
+    if not path.resolve(strict=True).is_relative_to(root) or not path.is_file() or path.is_symlink():
+        raise ForkHistoryError("invalid_report", "Report must be a regular project file.")
+    with path.open("rb") as stream:
+        raw = stream.read(_SAFE_STATE_MAX_BYTES + 1)
+    digest = hashlib.sha256(raw).hexdigest()
+    if len(raw) > _SAFE_STATE_MAX_BYTES or digest != ref.get("sha256"):
+        raise ForkHistoryError("invalid_report", "Report changed or exceeds the size limit.")
+    comparison = json.loads(raw)
+    summary = comparison.get("summary") or {}
+    graded = summary.get("holdout_graded")
+    if type(graded) is not int or graded <= 0 or graded != summary.get("holdout_total") or graded != scope.get("sample_count"):
+        raise ForkHistoryError("missing_samples", "Incomplete holdout evaluation.")
+    _validate_swap_evidence(
+        active_sha256=active_sha256, target_sha256=candidate, comparison=comparison,
+        require_live_eval=True, release_artifact_sha256=candidate, aa_noise_band=None,
+    )
+    inputs = scope.get("inputs") or []
+    if len(inputs) != 2 or {item.get("role") for item in inputs} != {"baseline", "candidate"}:
+        raise ForkHistoryError("invalid_inputs", "Expected a baseline and a complete candidate model.")
+    verify_swap_evidence_binding(
+        api_model_id="local-serve", active_sha256=active_sha256, candidate_sha256=candidate,
+        swap_mode=SwapMode.POLICY_GATED,
+        authorization=SwapAuthorization(
+            caller_id="desktop", role="human_operator", permissions=frozenset({"swap:promote"}),
+            target_sha256=candidate, approved=confirmed,
+        ),
+        verification_scope=scope, comparison=comparison,
+        artifact_hashes={item["path_or_id"]: active_sha256 if item["role"] == "baseline" else candidate
+                         for item in inputs},
+        evidence_hashes={ref["id"]: digest},
+    )
+    return {"project_id": project_id, "checkpoint_id": checkpoint_id,
+            "snapshot_id": snapshot, "candidate_sha256": candidate}

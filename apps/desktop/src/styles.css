@@ -4131,3 +4131,123 @@ dl.data-tui-metrics dd { margin: 0; color: var(--text-secondary); }
 @media (width < 720px) {
   .d5-capabilities, .d5-cap-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Dual UI Mode Switcher (Simple default <-> Pro full UI) */
+.ui-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
+  background: var(--surface-muted, rgba(148, 163, 184, 0.16));
+  flex-shrink: 0;
+}
+.ui-mode-toggle-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ui-mode-toggle-btn:hover {
+  color: var(--text-primary);
+}
+.ui-mode-toggle-btn.is-active {
+  background: var(--accent, #0f5ea8);
+  color: #ffffff;
+}
+.ui-mode-toggle-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, #3b82f6);
+  outline-offset: 1px;
+}
+
+.ui-mode-toggle.statusbar-mode-toggle {
+  height: 18px;
+  padding: 1px;
+  gap: 1px;
+  border-radius: 4px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
+  background: var(--surface-muted, rgba(148, 163, 184, 0.14));
+}
+.statusbar-mode-toggle .ui-mode-toggle-btn {
+  height: 14px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  border-radius: 3px;
+  color: var(--statusbar-fg);
+}
+.statusbar-mode-toggle .ui-mode-toggle-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.statusbar-mode-toggle .ui-mode-toggle-btn.is-active {
+  background: var(--accent, #0f5ea8);
+  color: #ffffff;
+}
+
+.home-content-simple {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* AutoForge 5-stage interactive cards & inline setup panel */
+.autoforge-stage-card.is-interactive {
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+.autoforge-stage-card.is-interactive:hover {
+  border-color: var(--accent-border, rgba(15, 94, 168, 0.5));
+}
+.autoforge-stage-card:focus-visible {
+  outline: 2px solid var(--focus-ring, #3b82f6);
+  outline-offset: 2px;
+}
+.autoforge-inline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.autoforge-inline-panel .studio-form-grid,
+.autoforge-inline-panel .ft-grid-2,
+.autoforge-inline-panel .form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+}
+.autoforge-gpu-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.28));
+  background: var(--surface-muted, var(--surface, rgba(15, 23, 42, 0.06)));
+}
+.autoforge-colab-oneclick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border, rgba(15, 94, 168, 0.35));
+  background: var(--accent-soft, rgba(15, 94, 168, 0.08));
+}
+.autoforge-colab-details summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent-strong, #0b4a85);
+}
+

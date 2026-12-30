@@ -2146,6 +2146,7 @@ class StudioService:
         resume_from_checkpoint: str | None = None,
         colab_gpu_fallback_order: Sequence[str] | None = None,
         pro_config: ProTrainingConfig | Mapping[str, Any] | None = None,
+        _fork_operation: str | None = None,
     ) -> dict[str, Any]:
         cfg = self.get_config()
         resolved_revision = validate_hf_revision(model_revision, required=False) or ""
@@ -2161,6 +2162,9 @@ class StudioService:
 
         now = utc_now_iso()
         run_id = f"ft-{uuid4().hex}"
+        if _fork_operation is not None:
+            from uuid import UUID
+            run_id = f"ft-{UUID(_fork_operation).hex}"
         resolved_out_name = output_name or run_id
         pair_trait_filter = (pair_trait_filter or "").strip() or None
         ft_cfg = FinetuneJobConfig(
@@ -2268,6 +2272,9 @@ class StudioService:
             "plan_digest": job_plan.plan_digest,
             **digest_metadata,
         }
+        if pro_config and resolved_mode == "local":
+            from .training_config import parse_pro_training_config
+            base_cfg_summary["fork_pro_config"] = parse_pro_training_config(pro_config).to_canonical_dict()
         if manifest_artifact_id and not records:
             base_cfg_summary["manifest_artifact_id"] = manifest_artifact_id
         base_cfg_summary["dataset_digest"] = dataset_digest
@@ -2283,10 +2290,11 @@ class StudioService:
             base_cfg_summary["lisa_layers"] = int(lisa_layers)
 
         latest_checkpoint: str | None = None
+        latest_checkpoint_id: str | None = None
 
         def _track_checkpoint(event: Mapping[str, Any]) -> None:
-            nonlocal latest_checkpoint
-            if event.get("stage") == "checkpoint":
+            nonlocal latest_checkpoint, latest_checkpoint_id
+            if event.get("stage") in {"checkpoint", "checkpoint_flushed"}:
                 path = event.get("checkpoint_path") or event.get("path") or event.get("checkpoint")
                 if (
                     isinstance(path, str) and path.strip() and "[REDACTED" not in path
@@ -2295,6 +2303,7 @@ class StudioService:
                     with contextlib.suppress(StudioError):
                         validate_checkpoint_path(path)
                         latest_checkpoint = path
+                        latest_checkpoint_id = event.get("checkpoint_id")
 
         def _make_record(
             cur_status: str,
@@ -2319,6 +2328,8 @@ class StudioService:
                 merged_summary["colab_fallback"] = fallback_state
             if latest_checkpoint is not None:
                 merged_artifacts["latest_checkpoint"] = latest_checkpoint
+                if latest_checkpoint_id:
+                    merged_artifacts["latest_checkpoint_id"] = latest_checkpoint_id
             final_runtime_spec = resolved_spec
             if local_compute:
                 merged_summary["local_compute"] = True

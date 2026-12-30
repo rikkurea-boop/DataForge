@@ -7,10 +7,13 @@ import pytest
 
 from dataforge_workbench.behavior import BehaviorStore, build_dataset, import_transcript
 from dataforge_workbench.cli import main
+from dataforge_workbench.cli.single_node import init_workspace
 from dataforge_workbench.studio.models import StudioError
 from dataforge_workbench.studio.pairs import StudioPairStore, export_unsloth_sft_jsonl
 from dataforge_workbench.studio.service import StudioService
-from dataforge_workbench.studio.training_handoff import handoff_behavior_dataset_to_studio
+from dataforge_workbench.studio.training_handoff import (
+    handoff_behavior_dataset_to_studio,
+)
 
 
 def test_import_preserves_context_rubric_tools_task_and_redaction(tmp_path):
@@ -147,6 +150,7 @@ def test_import_jsonl_with_json_extension_reports_exact_line(tmp_path):
 
 
 def test_revoke_approval_persists_across_reload_and_excludes_from_export(tmp_path, capsys):
+    init_workspace(tmp_path, persist_identity=False)
     with BehaviorStore(tmp_path) as store:
         keep = store.capture("Keep prompt", "wrong keep")
         revoke = store.capture("Revoke prompt", "wrong revoke")
@@ -174,6 +178,7 @@ def test_revoke_approval_persists_across_reload_and_excludes_from_export(tmp_pat
     [("sft", "sft"), ("preference", "dpo"), ("preference", "orpo")],
 )
 def test_end_to_end_3_approved_plus_1_holdout_handoff_no_leakage(tmp_path, capsys, fmt, objective):
+    init_workspace(tmp_path, persist_identity=False)
     holdout_prompt = "HOLDOUT_SECRET_QUESTION_NEVER_TRAIN"
     with BehaviorStore(tmp_path) as store:
         for i in range(3):

@@ -13,7 +13,6 @@ from ..research_map import (
     RevisionConflictError,
     SandboxedResearchRunner,
     SimulationSpec,
-    analyze_method_compatibility,
     append_negative_result,
     attach_batch_resource,
     build_studio_handoff_spec,
@@ -81,6 +80,8 @@ def add_research_map_subparsers(commands):
         "batch-retry",
         "batch-attach",
         "compat-analyze",
+        "research-tool",
+        "research-review",
         "compat-get",
         "compat-constraints",
         "pack",
@@ -147,6 +148,12 @@ def add_research_map_subparsers(commands):
             p.add_argument("project_id")
             p.add_argument("--payload", required=True)
             p.add_argument("--expected-revision", type=int)
+            continue
+        if action in ("research-tool", "research-review"):
+            p.add_argument("project_id")
+            p.add_argument("--payload", required=True)
+            if action == "research-review":
+                p.add_argument("--confirm-review", action="store_true", required=True)
             continue
         if action == "compat-get":
             p.add_argument("project_id")
@@ -501,9 +508,17 @@ def _execute(args):
             raw_value = path.read_text(encoding="utf-8")
         parsed = json.loads(raw_value)
         if not isinstance(parsed, dict):
-            raise ValueError("Expected a JSON object")
+            raise ValueError("Expected a JSON object")  # noqa: TRY004 - CLI input validation
         return parsed
 
+    if action in ("research-tool", "research-review"):
+        from .research_tools import research_tool
+
+        store.load_project(pid)
+        if not args.payload.lstrip().startswith("{"):
+            raise ValueError("Expected inline JSON")
+        payload = _load_json_arg(args.payload)
+        return research_tool(args.workspace, pid, payload, review=action == "research-review")
     if action == "compile-plan":
         return submit_compile_plan(args.workspace, pid, _load_json_arg(args.payload))
     if action == "compile-analysis":
@@ -585,6 +600,8 @@ def _execute(args):
             expected_toolchain_sha256=str(payload.get("expected_toolchain_sha256") or ""),
             expected_dependency_lock_sha256=str(payload.get("expected_dependency_lock_sha256") or ""),
             expected_kernel_expr_sha256=str(payload.get("expected_kernel_expr_sha256") or ""),
+            expected_statement=str(payload.get("expected_statement") or "") or None,
+            expected_lean_version=str(payload.get("expected_lean_version") or "") or None,
             evidence_ids=list(payload.get("evidence_ids") or []),
             opt_in=bool(args.opt_in),
         )

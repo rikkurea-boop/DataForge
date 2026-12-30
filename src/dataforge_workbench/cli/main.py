@@ -53,6 +53,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     json_output = bool(getattr(args, "json", False))
+    if args.command == "behavior" or (
+        args.command == "studio" and args.studio_command not in {"share-inspect", "coordinator-snapshot"}
+    ):
+        from dataforge_workbench.security.project_gate import (
+            ProjectGateError,
+            verify_project_target,
+        )
+
+        try:
+            verify_project_target(args.workspace.absolute(), expected_project_id=getattr(args, "project_id", None))
+        except ProjectGateError as exc:
+            message = f"{exc} Open an existing project or run dataforge init first."
+            print(json.dumps({"ok": False, "error": message, "code": exc.code}) if json_output else message)
+            return 1
     if args.command in {"verify-bundle", "bench"}:
         from .cmd_trust_bench import trust_bench_command
 
@@ -61,6 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .cmd_surgery import surgery_command
 
         return surgery_command(args)
+    if args.command == "convert":
+        from .cmd_convert import handle_convert_command
+
+        return handle_convert_command(args)
     if args.command == "sandbox":
         return _sandbox_command(args, json_output)
     if args.command == "live":

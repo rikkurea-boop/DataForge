@@ -74,7 +74,26 @@ Client configurations contain only the binary path and CLI flags — **no port o
 `dforge mcp` exposes two isolated profiles via `--profile`:
 
 - **`default` (15 tools, `contracts/mcp/tools.json`):** General DataForge operations over the 96 public Live IPC RPCs (`97` `dataforge.desktop.v1` protocol methods including internal sidecar-only `shutdown`).
-- **`paper2exec` (1 tool, `apps/desktop/src-tauri/src/mcp_research.rs`):** Exposes only `dataforge_research` (`30` actions in `RESEARCH_ACTIONS`), isolated from the default 15-tool catalog. Invoke with `dforge mcp --profile paper2exec` (or `dataforge-desktop --cli mcp --profile paper2exec`).
+- **`paper2exec` (1 tool, `apps/desktop/src-tauri/src/mcp_research.rs`):** Exposes only `dataforge_research` (`34` actions in `RESEARCH_ACTIONS`), isolated from the default 15-tool catalog. Invoke with `dforge mcp --profile paper2exec` (or `dataforge-desktop --cli mcp --profile paper2exec`).
+
+Use the Paper2Exec project ID returned by `project_list`. Discover available fields before calling an operation. For example, call `dataforge_research` twice with these arguments, replacing `demo` with that ID.
+
+```json
+{"action":"research_tool","project_id":"demo","payload":{"operation":"catalog"}}
+{"action":"research_tool","project_id":"demo","payload":{"operation":"paper-list","inputs":{}}}
+```
+
+Use `operations` for project actions and `models` for offline comparison of supplied metadata. Operations in `requires_review` are unavailable to MCP. Show the exact proposed inputs to the user in Paper2Exec → Advanced research tools, or have the user review them locally with `dataforge research-map research-review PROJECT --workspace PATH --json --payload JSON --confirm-review`. This flag records intent, not authentication. Never treat a proposed score as proof of a training improvement.
+
+### Studio Fork via the Paper2Exec profile
+
+Use the **workspace project ID** with `dataforge_research`. These actions do not use the research study ID.
+
+- `fork_history` lists saved checkpoints and the current `fencing_token`.
+- `fork_inspect` takes `payload.checkpoint_id`.
+- `fork_branch` takes `payload.checkpoint_id`, `payload.new_branch_name`, and the integer `payload.fencing_token` from the last read. It creates a draft. Refresh on a stale revision.
+
+Model promotion requires desktop confirmation. The local owner must already be running the evaluated baseline with HTTP and chat idle. A non-draft checkpoint must bind a complete GGUF artifact to a workspace HF snapshot. Its `eval_evidence_ref` needs the snapshot's `snapshot_id` and a `verification_scope` for `paired_eval` with baseline and candidate inputs, plus a single `paired_eval_report` reference to the exact live comparison JSON inside the workspace. The candidate file, comparison digest and scope are rechecked before publication. Keep enough memory available to start a second worker while preserving the baseline. A metric alone cannot authorize a swap.
 
 ## MCP Tools (15 Curated `snake_case` Tools)
 

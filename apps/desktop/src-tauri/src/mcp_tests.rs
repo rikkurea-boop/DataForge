@@ -51,6 +51,7 @@ fn test_server(headless: bool, max_bytes: usize) -> McpServer {
         opts,
         max_bytes,
         print_config: None,
+        install_target: None,
         show_help: false,
     })
 }
@@ -586,6 +587,7 @@ fn live_ipc_tcp_round_trip_exercises_status_ui_dry_run_batch_and_wait() {
         opts,
         max_bytes: DEFAULT_MAX_BYTES,
         print_config: None,
+        install_target: None,
         show_help: false,
     });
 
@@ -744,4 +746,115 @@ fn v050_multimodal_and_v040_eval_mcp_actions_work() {
         .as_str()
         .unwrap()
         .contains("studio.vlm.finetune.launch"));
+}
+
+#[test]
+fn paper2exec_resolves_active_workspace_from_live_ipc_when_omitted() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp_root = std::env::temp_dir().join(format!("df-mcp-p2e-live-{}", uuid::Uuid::new_v4()));
+    crate::discovery::prepare_directory(&tmp_root).unwrap();
+    let _tmp_guard = TempDirGuard { path: tmp_root.clone() };
+    let ws_dir = tmp_root.join("active-research-ws");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let live_path = tmp_root.join("live.json");
+    let _live_guard = EnvVarGuard::set("DATAFORGE_LIVE_FILE", live_path.to_str().unwrap());
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = "p2e-loopback-token".to_owned();
+
+    let info = LiveDiscoveryFile {
+        protocol: LIVE_PROTOCOL.to_owned(),
+        pid: std::process::id(),
+        host: "127.0.0.1".to_owned(),
+        port,
+        token: token.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+        started_at_ms: 1,
+    };
+    let mut f = crate::discovery::open_private(&live_path, true).unwrap();
+    serde_json::to_writer(&mut f, &info).unwrap();
+    f.flush().unwrap();
+    drop(f);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let ws_clone = ws_dir.clone();
+    let handle = std::thread::spawn(move || {
+        let live = LiveState::default();
+        let prefs = Mutex::new(crate::WorkspacePreference {
+            workspace: Some(ws_clone),
+            recent_workspaces: Vec::new(),
+            ..crate::WorkspacePreference::default()
+        });
+        let handler = |_method: &str, _payload: &Value| -> Result<Value, String> {
+            Ok(json!({}))
+        };
+        let target = RpcTarget::Mock {
+            preferences: &prefs,
+            handler: &handler,
+        };
+        while !stop_srv.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        if let Ok(req) = serde_json::from_str::<Value>(line.trim()) {
+                            let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+                            let empty = json!({});
+                            let pl = req.get("payload").unwrap_or(&empty);
+                            let id = req.get("id").cloned().unwrap_or(Value::Null);
+                            let mut reply = dispatch_live_op_inprocess(op, pl, &live, &target);
+                            if let Some(obj) = reply.as_object_mut() {
+                                obj.insert("id".to_owned(), id);
+                            }
+                            let encoded = serde_json::to_string(&reply).unwrap();
+                            let mut writer = &stream;
+                            let _ = writer.write_all(encoded.as_bytes());
+                            let _ = writer.write_all(b"\n");
+                            let _ = writer.flush();
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let srv = McpServer::new(McpConfig {
+        profile: crate::mcp_research::RESEARCH_PROFILE.to_owned(),
+        opts: CliGlobalOpts {
+            headless: false,
+            launch: false,
+            workspace: None,
+            actor: "mcp".to_owned(),
+            ..CliGlobalOpts::default()
+        },
+        max_bytes: DEFAULT_MAX_BYTES,
+        print_config: None,
+        install_target: None,
+        show_help: false,
+    });
+    let resolved = srv.resolve_research_workspace().unwrap();
+    assert_eq!(resolved, ws_dir);
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+}
+
+#[test]
+fn mcp_install_flag_parses_default_and_explicit_targets() {
+    let opts = CliGlobalOpts::default();
+    let cfg_default = parse_mcp_args(&["--install".into()], &opts).unwrap();
+    assert_eq!(cfg_default.install_target.as_deref(), Some("all"));
+    let cfg_explicit = parse_mcp_args(&["--install=claude_code".into()], &opts).unwrap();
+    assert_eq!(cfg_explicit.install_target.as_deref(), Some("claude_code"));
 }

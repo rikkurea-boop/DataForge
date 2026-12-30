@@ -353,3 +353,247 @@ def test_mandatory_a_to_b_to_a_isolation_python(tmp_path: Path) -> None:
     # A and B both retain valid independent identities on disk.
     assert inspect_project_identity(ws_a).project_id == pid_a
     assert inspect_project_identity(ws_b).project_id == pid_b
+
+
+@pytest.mark.parametrize("command", [["behavior", "list"], ["studio", "overview"]])
+def test_cli_empty_workspace_rejected_before_service_start(tmp_path, capsys, command):
+    from dataforge_workbench.cli.main import main
+
+    assert main([*command, "--workspace", str(tmp_path), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["code"] == "project_required"
+    assert not list(tmp_path.iterdir())
+
+
+def test_bound_dispatch_and_retries_are_project_scoped(tmp_path):
+    a, pid_a = _make_project(tmp_path, "a", "Alpha")
+    b, pid_b = _make_project(tmp_path, "b", "Beta")
+    adapter = DesktopAdapter(start_workers=False)
+    try:
+        adapter.bind_project_session(pid_a, 3)
+        source = tmp_path / "example.txt"
+        source.write_text("Alpha text", encoding="utf-8")
+        req_a = _req("source.ingest_file", {"workspace": str(a), "source": str(source)})
+        req_b = _req("source.ingest_file", {"workspace": str(b), "source": str(source)})
+        with pytest.raises(ProjectGateError, match="Authorized|authorized"):
+            adapter.dispatch(req_b)
+        with pytest.raises(ProjectGateError) as exc:
+            adapter.dispatch_for_project(
+                req_a, expected_project_id=pid_a, expected_generation=1, current_generation=1,
+            )
+        assert exc.value.code == "stale_session"
+        result_a = adapter.dispatch_idempotent(req_a, idempotency_key="retry")
+        source.write_text("Beta text", encoding="utf-8")
+        adapter.bind_project_session(pid_b, 4)
+        result_b = adapter.dispatch_idempotent(req_b, idempotency_key="retry")
+        assert result_a["materialization_id"] != result_b["materialization_id"]
+        assert adapter.dispatch_idempotent(req_b, idempotency_key="retry") == result_b
+    finally:
+        adapter.close()
+
+
+def test_research_tool_and_paper_pipeline_project_gating(tmp_path: Path) -> None:
+    from dataforge_workbench.cli.research_tools import research_tool
+    from dataforge_workbench.research_map.paper_pipeline import (
+        PaperPipelineError,
+        extract_method_stage,
+        get_paper_pipeline,
+        list_paper_pipelines,
+    )
+
+    ws_a, pid_a = _make_project(tmp_path, "rt-a", "Alpha")
+    ws_b, pid_b = _make_project(tmp_path, "rt-b", "Beta")
+
+    # Invalid / empty / traversal research project IDs fail closed.
+    for bad_pid in ("", "   ", " proj", "../b", "a/b", r"a\b", "-flag"):
+        with pytest.raises(ProjectGateError) as exc:
+            research_tool(ws_a, bad_pid, {"operation": "catalog"})
+        assert exc.value.code == "project_required"
+
+    # Mismatched expected_project_id (active A vs target B) fails closed before writing.
+    with pytest.raises(ProjectGateError) as exc:
+        research_tool(
+            ws_b,
+            "study-1",
+            {
+                "operation": "paper-extract",
+                "inputs": {
+                    "pipeline_id": "p1",
+                    "paper_id": "paper-1",
+                    "paper_title": "Test Paper",
+                    "claims": [{"id": "c1", "statement": "s"}],
+                    "target_metric": "acc",
+                    "script_text": 'print("ok")',
+                },
+            },
+            expected_project_id=pid_a,
+        )
+    assert exc.value.code == "project_mismatch"
+    assert not (ws_b / "research_map" / "paper_pipelines").exists()
+
+    # Empty / None / symlink workspace_root fails closed on Paper2Exec read & write paths.
+    link_ws = tmp_path / "rt-link"
+    link_ws.symlink_to(ws_b, target_is_directory=True)
+    for bad_ws in (None, "", "   ", link_ws):
+        with pytest.raises(PaperPipelineError) as exc:
+            extract_method_stage(
+                bad_ws,  # type: ignore[arg-type]
+                "study-1",
+                "p1",
+                paper_id="paper-1",
+                paper_title="Test Paper",
+                claims=[{"id": "c1", "statement": "s"}],
+                target_metric="acc",
+                script_text='print("ok")',
+            )
+        assert exc.value.code == "project_required"
+        with pytest.raises(PaperPipelineError) as exc:
+            list_paper_pipelines(bad_ws, "study-1")  # type: ignore[arg-type]
+        assert exc.value.code == "project_required"
+
+    # Valid expected_project_id succeeds and writes strictly inside A.
+    extracted = research_tool(
+        ws_a,
+        "study-1",
+        {
+            "operation": "paper-extract",
+            "inputs": {
+                "pipeline_id": "p1",
+                "paper_id": "paper-1",
+                "paper_title": "Test Paper",
+                "claims": [{"id": "c1", "statement": "s"}],
+                "target_metric": "acc",
+                "script_text": 'print("ok")',
+            },
+        },
+        expected_project_id=pid_a,
+    )
+    assert extracted["state"] == "awaiting_approval"
+    assert (ws_a / "research_map" / "paper_pipelines" / "study-1" / "p1.json").is_file()
+    assert not (ws_b / "research_map" / "paper_pipelines").exists()
+
+    # Tampered project_id metadata inside a pipeline file fails closed with project_mismatch.
+    pfile = ws_a / "research_map" / "paper_pipelines" / "study-1" / "p1.json"
+    tampered = json.loads(pfile.read_text(encoding="utf-8"))
+    tampered["project_id"] = "study-other"
+    pfile.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(PaperPipelineError) as exc:
+        get_paper_pipeline(ws_a, "study-1", "p1")
+    assert exc.value.code == "project_mismatch"
+
+    # Verify B's identity and database were never touched.
+    assert inspect_project_identity(ws_b).project_id == pid_b
+
+
+def test_live_a_to_b_to_a_with_real_cli_subprocesses(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from dataforge_workbench.cli.research_tools import research_tool
+
+    ws_a, pid_a = _make_project(tmp_path, "live-a", "Live Alpha")
+    ws_b, pid_b = _make_project(tmp_path, "live-b", "Live Beta")
+    src_a = tmp_path / "live_alpha.txt"
+    src_b = tmp_path / "live_beta.txt"
+    src_a.write_text("alpha-live-payload\n", encoding="utf-8")
+    src_b.write_text("beta-live-payload\n", encoding="utf-8")
+
+    before_a_db = _snapshot_sqlite_bytes(ws_a)
+    before_b_db = _snapshot_sqlite_bytes(ws_b)
+
+    def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "dataforge_workbench.cli.main", *args, "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    adapter = DesktopAdapter(start_workers=False)
+    try:
+        # Phase A (gen=1): launch real CLI commands for A while ingesting into A.
+        adapter.bind_project_session(pid_a, generation=1)
+        proc_a_ok = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "dataforge_workbench.cli.main",
+                "studio",
+                "fork-history",
+                "--workspace",
+                str(ws_a),
+                "--project-id",
+                pid_a,
+                "--json",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        # Switch active session to B (gen=2) while A's CLI process is in flight!
+        adapter.bind_project_session(pid_b, generation=2)
+        res_b = adapter.dispatch_for_project(
+            _req("source.ingest_file", {"workspace": str(ws_b), "source": str(src_b)}),
+            expected_project_id=pid_b,
+            expected_generation=2,
+        )
+        assert res_b["materialization_id"]
+        # Real CLI command claiming A's project_id against B MUST fail closed.
+        cross_cli = _run_cli("studio", "fork-history", "--workspace", str(ws_b), "--project-id", pid_a)
+        assert cross_cli.returncode == 1
+        assert json.loads(cross_cli.stdout)["code"] == "project_mismatch"
+
+        # A's original in-flight CLI command completes cleanly on A only.
+        out_a, _err_a = proc_a_ok.communicate(timeout=15)
+        assert proc_a_ok.returncode == 0, out_a
+        # A's SQLite is untouched by B's ingest.
+        assert _snapshot_sqlite_bytes(ws_a) == before_a_db
+        after_b_db = _snapshot_sqlite_bytes(ws_b)
+        assert after_b_db != before_b_db
+
+        # Stale A (gen=1) write rejected after switching to B (gen=2).
+        with pytest.raises(ProjectGateError) as exc:
+            adapter.dispatch_for_project(
+                _req("source.ingest_file", {"workspace": str(ws_a), "source": str(src_a)}),
+                expected_project_id=pid_a,
+                expected_generation=1,
+            )
+        assert exc.value.code == "stale_session"
+        assert _snapshot_sqlite_bytes(ws_a) == before_a_db
+
+        # Switch back to A (gen=3): old gen=1 still stale; gen=3 succeeds on A without touching B.
+        adapter.bind_project_session(pid_a, generation=3)
+        with pytest.raises(ProjectGateError) as exc:
+            adapter.dispatch_for_project(
+                _req("source.ingest_file", {"workspace": str(ws_a), "source": str(src_a)}),
+                expected_project_id=pid_a,
+                expected_generation=1,
+            )
+        assert exc.value.code == "stale_session"
+
+        res_a = adapter.dispatch_for_project(
+            _req("source.ingest_file", {"workspace": str(ws_a), "source": str(src_a)}),
+            expected_project_id=pid_a,
+            expected_generation=3,
+        )
+        assert res_a["materialization_id"] != res_b["materialization_id"]
+        assert _snapshot_sqlite_bytes(ws_b) == after_b_db
+
+        # Paper2Exec research_tool write gated to active A rejects B.
+        with pytest.raises(ProjectGateError) as exc:
+            research_tool(
+                ws_b,
+                "study-live",
+                {"operation": "experiment-list"},
+                expected_project_id=pid_a,
+            )
+        assert exc.value.code == "project_mismatch"
+
+        # Missing workspace fails closed via real CLI subprocess.
+        empty_dir = tmp_path / "live-empty"
+        empty_dir.mkdir()
+        empty_cli = _run_cli("behavior", "list", "--workspace", str(empty_dir))
+        assert empty_cli.returncode == 1
+        assert json.loads(empty_cli.stdout)["code"] == "project_required"
+        assert not list(empty_dir.iterdir())
+    finally:
+        adapter.close()

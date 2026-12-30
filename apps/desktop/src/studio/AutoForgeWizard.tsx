@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { ProTrainingConfig, StudioExecutionMode, StudioTrainingObjective, VramEstimateResult } from "../desktopIpc";
 import {
   formatAutoForgeCopy,
@@ -9,11 +9,10 @@ import {
   type AutoForgeStopReasonId,
 } from "./autoForgeCopy";
 
-/** Six pipeline stages shown in AutoForge UI. `gated_swap` is intentionally omitted here; backend `model_swap.py` stays available for explicit manual swaps. */
+/** Five interactive pipeline stages shown in AutoForge UI. `hardware_preflight` merges hardware check + GPU release; `gated_swap` stays in backend `model_swap.py` for explicit manual swaps. */
 export const AUTOFORGE_STAGES: readonly AutoForgeStageId[] = [
   "dataset_audit",
   "hardware_preflight",
-  "gpu_release",
   "train",
   "export_gguf",
   "forge_impact_eval",
@@ -106,6 +105,10 @@ export interface AutoForgeWizardProps {
   onRunAutoForge?: () => void | Promise<void>;
   onCancelAutoForge?: () => void;
   onOpenForgeImpact?: () => void;
+  simpleMode?: boolean;
+  activeStage?: AutoForgeStageId | null;
+  onSelectStage?: (stage: AutoForgeStageId | null) => void;
+  renderStagePanel?: (stage: AutoForgeStageId) => ReactNode;
 }
 
 /** Pure fail-closed preflight check deriving the first blocking stop reason. */
@@ -139,7 +142,6 @@ function buildDefaultStages(
   const base: Record<AutoForgeStageId, AutoForgeStageState> = {
     dataset_audit: { status: "pending" },
     hardware_preflight: { status: "pending" },
-    gpu_release: { status: "pending" },
     train: { status: "pending" },
     export_gguf: { status: "unverified" },
     forge_impact_eval: { status: "unverified" },
@@ -174,7 +176,6 @@ function buildDefaultStages(
   }
 
   base.hardware_preflight = { status: "planned" };
-  base.gpu_release = { status: "planned" };
   base.train = { status: "planned" };
   return base;
 }
@@ -195,12 +196,6 @@ function statusPalette(status: AutoForgeStageStatus): { border: string; color: s
     default:
       return { border: "rgba(148, 163, 184, 0.35)", color: "inherit", bg: "rgba(148, 163, 184, 0.08)" };
   }
-}
-
-function shortSha(value?: string | null): string {
-  const trimmed = value?.trim();
-  if (!trimmed) return "—";
-  return trimmed.length > 16 ? `${trimmed.slice(0, 12)}…` : trimmed;
 }
 
 const wrapBox: CSSProperties = {
@@ -273,10 +268,12 @@ export function AutoForgeWizard({
   onResetProOverrides,
   stageStates,
   stopReason,
-  impactState,
   onRunAutoForge,
   onCancelAutoForge,
-  onOpenForgeImpact,
+  simpleMode = false,
+  activeStage,
+  onSelectStage,
+  renderStagePanel,
 }: AutoForgeWizardProps) {
   const copy = useMemo(() => getAutoForgeCopy(language), [language]);
   const headingId = useId();
@@ -284,6 +281,16 @@ export function AutoForgeWizard({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [previewed, setPreviewed] = useState(false);
   const [launched, setLaunched] = useState(false);
+  const [internalActiveStage, setInternalActiveStage] = useState<AutoForgeStageId | null>(null);
+  const resolvedActiveStage = activeStage !== undefined ? activeStage : internalActiveStage;
+
+  function handleStageClick(stageId: AutoForgeStageId) {
+    const next = resolvedActiveStage === stageId ? null : stageId;
+    if (activeStage === undefined) {
+      setInternalActiveStage(next);
+    }
+    onSelectStage?.(next);
+  }
   const [feedback, setFeedback] = useState<{ kind: "status" | "error"; text: string } | null>(null);
   const [targetModulesText, setTargetModulesText] = useState(() => {
     const raw = proOverrides.target_modules;
@@ -320,13 +327,6 @@ export function AutoForgeWizard({
     }
   }
 
-  const impact: AutoForgeImpactState = impactState ?? {
-    status: "UNVERIFIED",
-    evidenceVerified: false,
-    candidateSha256: null,
-    activeSha256: null,
-    previousSha256: null,
-  };
   const runBlocked = busy || running || Boolean(activeStopReason);
 
   const stopReasonText = displayStopReason
@@ -368,16 +368,6 @@ export function AutoForgeWizard({
         kind: "error",
         text: formatAutoForgeCopy(copy.launchErrorMsg, { error: message }),
       });
-    }
-  }
-
-  function handleOpenImpact() {
-    if (onOpenForgeImpact) {
-      onOpenForgeImpact();
-      return;
-    }
-    if (typeof window !== "undefined") {
-      window.location.hash = "/impact";
     }
   }
 
@@ -588,10 +578,6 @@ export function AutoForgeWizard({
             {copy.title}
           </h3>
         </div>
-        <div style={buttonGroupStyle}>
-          <span className="d5-badge">{copy.simpleBadge}</span>
-          <span className="d5-badge">{copy.dryRunBadge}</span>
-        </div>
       </div>
 
       {/* One Plan Summary */}
@@ -786,16 +772,22 @@ export function AutoForgeWizard({
         )}
       </div>
 
-      {/* Real AutoForge Stages Tracker */}
+      {/* Interactive 5-Stage AutoForge Tracker */}
       <div style={{ ...wrapBox, display: "flex", flexDirection: "column", gap: "8px" }}>
         <div style={rowWrap}>
           <strong style={{ fontSize: "0.86rem" }}>{copy.stagesHeading}</strong>
+          {simpleMode && (
+            <small className="d5-subcopy" style={wrapBox}>
+              {copy.clickToConfigure}
+            </small>
+          )}
         </div>
         <ol
+          className="autoforge-stage-grid"
           style={{
             ...wrapBox,
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))",
             gap: "10px",
             alignItems: "stretch",
             listStyle: "none",
@@ -807,111 +799,110 @@ export function AutoForgeWizard({
             const meta = copy.stages[stageId];
             const state = resolvedStages[stageId];
             const palette = statusPalette(state.status);
+            const isActive = resolvedActiveStage === stageId;
+            const interactive = Boolean(renderStagePanel || onSelectStage);
             return (
               <li
                 key={stageId}
                 data-stage={stageId}
                 data-status={state.status}
-                style={{
-                  ...wrapBox,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "4px",
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: `1px solid ${palette.border}`,
-                  background: palette.bg,
-                }}
+                style={{ ...wrapBox, display: "flex" }}
               >
-                <div
+                <button
+                  type="button"
+                  data-testid={`autoforge-stage-${stageId}`}
+                  aria-pressed={isActive}
+                  className={`autoforge-stage-card${isActive ? " is-active" : ""}${interactive ? " is-interactive" : ""}`}
+                  onClick={() => handleStageClick(stageId)}
                   style={{
                     ...wrapBox,
+                    width: "100%",
                     display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "6px",
+                    flexDirection: "column",
+                    alignItems: "stretch",
+                    textAlign: "left",
+                    gap: "4px",
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    border: `1px solid ${isActive ? "var(--accent-strong, #0b4a85)" : palette.border}`,
+                    background: palette.bg,
+                    color: "inherit",
+                    cursor: interactive ? "pointer" : "default",
+                    boxShadow: isActive ? "0 0 0 2px var(--accent-soft, rgba(15, 94, 168, 0.22))" : "none",
                   }}
                 >
-                  <span style={{ ...wrapBox, flex: "1 1 120px", fontWeight: 600, fontSize: "0.82rem", overflowWrap: "normal" }}>
-                    {meta.label}
-                  </span>
-                  <span
-                    className="d5-badge"
+                  <div
                     style={{
-                      color: palette.color,
-                      borderColor: palette.border,
-                      fontSize: "0.72rem",
-                      flexShrink: 0,
-                      whiteSpace: "nowrap",
+                      ...wrapBox,
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "6px",
                     }}
                   >
-                    {copy.statusLabel[state.status]}
-                  </span>
-                </div>
-                <small className="d5-subcopy" style={{ ...wrapBox, fontSize: "0.75rem" }}>
-                  {meta.description}
-                </small>
-                {state.reason && (
-                  <code style={{ ...wrapBox, fontSize: "0.72rem", color: palette.color }}>
-                    {state.reason}
-                  </code>
-                )}
+                    <span style={{ ...wrapBox, flex: "1 1 115px", fontWeight: 600, fontSize: "0.82rem", overflowWrap: "normal" }}>
+                      {meta.label}
+                    </span>
+                    <span
+                      className="d5-badge"
+                      style={{
+                        color: palette.color,
+                        borderColor: palette.border,
+                        fontSize: "0.72rem",
+                        flexShrink: 0,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {copy.statusLabel[state.status]}
+                    </span>
+                  </div>
+                  <small className="d5-subcopy" style={{ ...wrapBox, fontSize: "0.75rem" }}>
+                    {meta.description}
+                  </small>
+                  {state.reason && (
+                    <code style={{ ...wrapBox, fontSize: "0.72rem", color: palette.color }}>
+                      {state.reason}
+                    </code>
+                  )}
+                  {interactive && (
+                    <span
+                      className="d5-subcopy"
+                      style={{
+                        marginTop: "auto",
+                        paddingTop: "4px",
+                        fontSize: "0.72rem",
+                        fontWeight: isActive ? 600 : 500,
+                        color: isActive ? "var(--accent-strong, #0b4a85)" : undefined,
+                      }}
+                    >
+                      {isActive ? `${copy.activeStageBadge} ▾` : `${copy.clickToConfigure} ▸`}
+                    </span>
+                  )}
+                </button>
               </li>
             );
           })}
         </ol>
-      </div>
 
-      {/* Forge Impact Evaluation Handoff */}
-      <div
-        role="region"
-        aria-label={copy.impactHeading}
-        style={{
-          ...wrapBox,
-          display: "flex",
-          flexDirection: "column",
-          gap: "8px",
-          padding: "10px 12px",
-          borderRadius: "8px",
-          border: "1px solid var(--border-subtle, rgba(148, 163, 184, 0.25))",
-        }}
-      >
-        <div style={rowWrap}>
-          <strong style={{ fontSize: "0.86rem" }}>{copy.impactHeading}</strong>
-          <div style={buttonGroupStyle}>
-            <span className="d5-badge" data-testid="autoforge-impact-verdict">
-              {copy.impactStatusLabel}: {copy.impactVerdict[impact.status]}
-            </span>
-            <span className="d5-badge">
-              {impact.evidenceVerified ? copy.evidenceVerifiedLabel : copy.evidenceUnverifiedLabel}
-            </span>
-          </div>
-        </div>
-        <div style={{ ...gridStyle, fontSize: "0.78rem" }}>
-          <div style={wrapBox}>
-            <span className="d5-subcopy">{copy.candidateShaLabel}: </span>
-            <code style={{ wordBreak: "break-all" }}>{shortSha(impact.candidateSha256)}</code>
-          </div>
-          <div style={wrapBox}>
-            <span className="d5-subcopy">{copy.activeShaLabel}: </span>
-            <code style={{ wordBreak: "break-all" }}>{shortSha(impact.activeSha256)}</code>
-          </div>
-        </div>
-        <div style={buttonGroupStyle}>
-          <button
-            type="button"
-            className="secondary-action"
-            style={wrapButtonStyle}
-            onClick={handleOpenImpact}
+        {resolvedActiveStage && renderStagePanel && (
+          <section
+            role="region"
+            aria-label={copy.stages[resolvedActiveStage].label}
+            data-testid={`autoforge-stage-panel-${resolvedActiveStage}`}
+            className="autoforge-inline-panel"
+            style={{
+              ...wrapBox,
+              marginTop: "4px",
+              padding: "14px",
+              borderRadius: "10px",
+              border: "1px solid var(--accent-border, rgba(15, 94, 168, 0.35))",
+              background: "var(--surface, rgba(15, 23, 42, 0.08))",
+            }}
           >
-            {copy.openImpactBtn}
-          </button>
-        </div>
-
-        <small className="d5-subcopy" style={wrapBox}>
-          {copy.honestyNote}
-        </small>
+            {renderStagePanel(resolvedActiveStage)}
+          </section>
+        )}
       </div>
     </section>
   );

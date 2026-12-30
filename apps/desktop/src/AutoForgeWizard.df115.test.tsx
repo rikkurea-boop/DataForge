@@ -36,16 +36,16 @@ describe("DF-115 AutoForge One-Click Wizard", () => {
     cleanup();
   });
 
-  it("renders the 6-stage pipeline without gated_swap and exposes all 18 ProTrainingConfig params", () => {
+  it("renders the 5-stage merged pipeline without gpu_release or gated_swap and exposes all 18 ProTrainingConfig params", () => {
     expect(AUTOFORGE_STAGES).toEqual([
       "dataset_audit",
       "hardware_preflight",
-      "gpu_release",
       "train",
       "export_gguf",
       "forge_impact_eval",
     ]);
-    expect(AUTOFORGE_STAGES).toHaveLength(6);
+    expect(AUTOFORGE_STAGES).toHaveLength(5);
+    expect(AUTOFORGE_STAGES).not.toContain("gpu_release");
     expect(AUTOFORGE_STAGES).not.toContain("gated_swap");
     expect(AUTOFORGE_PRO_PARAM_KEYS).toHaveLength(18);
     expect(new Set(AUTOFORGE_PRO_PARAM_KEYS).size).toBe(18);
@@ -185,13 +185,34 @@ describe("DF-115 AutoForge One-Click Wizard", () => {
       stopReason: "gpu_release_failed",
       stageStates: {
         dataset_audit: { status: "passed" },
-        hardware_preflight: { status: "passed" },
-        gpu_release: { status: "failed", reason: "gpu_release_failed" },
+        hardware_preflight: { status: "failed", reason: "gpu_release_failed" },
       },
     });
     expect(screen.getByTestId("autoforge-stop-banner")).toHaveTextContent("gpu_release_failed");
-    expect(document.querySelector('[data-stage="gpu_release"]')).toHaveAttribute("data-status", "failed");
+    expect(document.querySelector('[data-stage="hardware_preflight"]')).toHaveAttribute("data-status", "failed");
+    expect(document.querySelector('[data-stage="gpu_release"]')).toBeNull();
     expect(document.querySelector('[data-stage="train"]')).toHaveAttribute("data-status", "pending");
+  });
+
+  it("opens and toggles inline setup panels when clicking interactive stage cards", () => {
+    const onSelectStage = vi.fn();
+    renderWizard({
+      simpleMode: true,
+      onSelectStage,
+      renderStagePanel: (stage) => <div data-testid={`mock-panel-${stage}`}>Panel for {stage}</div>,
+    });
+
+    const stage2Btn = screen.getByTestId("autoforge-stage-hardware_preflight");
+    expect(stage2Btn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(stage2Btn);
+    expect(onSelectStage).toHaveBeenCalledWith("hardware_preflight");
+    expect(screen.getByTestId("autoforge-stage-panel-hardware_preflight")).toHaveTextContent(
+      "Panel for hardware_preflight",
+    );
+    expect(stage2Btn).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(stage2Btn);
+    expect(screen.queryByTestId("autoforge-stage-panel-hardware_preflight")).toBeNull();
   });
 
   it("shows Forge Impact handoff and omits model swap / rollback controls from the AutoForge pipeline", () => {
@@ -207,16 +228,13 @@ describe("DF-115 AutoForge One-Click Wizard", () => {
       onOpenForgeImpact,
     });
 
-    expect(screen.getByTestId("autoforge-impact-verdict")).toHaveTextContent("PASS");
-    expect(screen.getByText("Evidence verified")).toBeInTheDocument();
-    expect(screen.getByText("aaaaaaaaaaaa…")).toBeInTheDocument();
-    expect(screen.getByText("bbbbbbbbbbbb…")).toBeInTheDocument();
+    expect(screen.queryByTestId("autoforge-impact-verdict")).toBeNull();
+    expect(document.querySelector('[data-stage="forge_impact_eval"]')).toBeInTheDocument();
     expect(screen.queryByTestId("autoforge-switch-alias-btn")).toBeNull();
     expect(screen.queryByTestId("autoforge-rollback-btn")).toBeNull();
     expect(document.querySelector('[data-stage="gated_swap"]')).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Open Forge Impact" }));
-    expect(onOpenForgeImpact).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Open Forge Impact" })).toBeNull();
+    expect(onOpenForgeImpact).not.toHaveBeenCalled();
   });
 
   it("renders complete Vietnamese copy without 'bí danh', hardcoded English labels, or faint unverified contrast", () => {
@@ -232,12 +250,16 @@ describe("DF-115 AutoForge One-Click Wizard", () => {
         assumptions: [],
       },
     });
-    expect(screen.getByText("AutoForge Tinh Chỉnh Một Chạm")).toBeInTheDocument();
-    expect(screen.getByText("Kiểm định Forge Impact")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "AutoForge" })).toBeInTheDocument();
+    expect(screen.queryByText(/Tinh Chỉnh Một Chạm|One-Click Fine-Tune/i)).toBeNull();
+    expect(screen.queryByText("Chế độ đơn giản")).toBeNull();
+    expect(screen.queryByText("Xem trước · Không tự đổi mô hình")).toBeNull();
+    expect(screen.queryByTestId("autoforge-impact-verdict")).toBeNull();
     expect(screen.getByRole("button", { name: "Chạy tự động tinh chỉnh" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Xem trước kế hoạch" })).toBeInTheDocument();
     expect(screen.getByTestId("autoforge-advanced-toggle")).toHaveTextContent("Cấu hình nâng cao (18)");
-    expect(screen.getByRole("button", { name: "Mở Forge Impact" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mở Forge Impact" })).toBeNull();
+    expect(document.querySelector('[data-stage="forge_impact_eval"]')).toBeInTheDocument();
     expect(screen.queryByTestId("autoforge-switch-alias-btn")).toBeNull();
     expect(screen.queryByTestId("autoforge-rollback-btn")).toBeNull();
     expect(screen.queryByText(/bí danh/i)).not.toBeInTheDocument();

@@ -1697,7 +1697,7 @@ _dataforge() {
           _values 'subcommand' ls dev invoke repo-inspect repo-install cap-install install-status install-wait cap-path trust enable disable rm
           ;;
         mcp)
-          _values 'option' --headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --help
+          _values 'option' --headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --install --help
           ;;
         completions)
           _values 'shell' zsh bash fish
@@ -1744,10 +1744,13 @@ pub fn bash_completions() -> &'static str {
       COMPREPLY=( $(compgen -W "ls dev invoke repo-inspect repo-install cap-install install-status install-wait cap-path trust enable disable rm" -- "$cur") )
       ;;
     mcp)
-      COMPREPLY=( $(compgen -W "--headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --help" -- "$cur") )
+      COMPREPLY=( $(compgen -W "--headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --install --help" -- "$cur") )
       ;;
     --print-config)
       COMPREPLY=( $(compgen -W "claude cursor vscode antigravity codex" -- "$cur") )
+      ;;
+    --install)
+      COMPREPLY=( $(compgen -W "all antigravity claude_code claude_desktop cursor codex vscode" -- "$cur") )
       ;;
     completions)
       COMPREPLY=( $(compgen -W "zsh bash fish" -- "$cur") )
@@ -1770,7 +1773,7 @@ for bin in dataforge dforge dataforge-cli
   complete -c $bin -f -n "__fish_seen_subcommand_from eval" -a "runs wait steer adapter export weights vector"
   complete -c $bin -f -n "__fish_seen_subcommand_from diag doctor" -a "status doctor verify fix"
   complete -c $bin -f -n "__fish_seen_subcommand_from plugin plugins" -a "ls dev invoke repo-inspect repo-install cap-install install-status install-wait cap-path trust enable disable rm"
-  complete -c $bin -f -n "__fish_seen_subcommand_from mcp" -a "--headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --help"
+  complete -c $bin -f -n "__fish_seen_subcommand_from mcp" -a "--headless --launch --workspace --actor --no-follow --max-bytes --timeout --print-config --install --help"
   complete -c $bin -f -n "__fish_seen_subcommand_from completions" -a "zsh bash fish"
 end
 "#
@@ -2211,8 +2214,8 @@ DATA, STUDIO, EVAL & PLUGIN SHORTCUTS:
   plugin ls|dev|invoke|repo-inspect|repo-install|cap-install|install-status|install-wait|cap-path|trust|enable|disable|rm
   rpc <METHOD> [JSON|-] Execute a sidecar method directly
   batch | b [--file F]  Execute multiple ops/RPCs in 1 round-trip (JSON array or NDJSON)
-  mcp [--headless] [--launch] [--workspace PATH] [--print-config]
-                        Run DataForge MCP server over stdio (or print client config)
+  mcp [--headless] [--launch] [--workspace PATH] [--print-config] [--install [CLIENT|all]]
+                        Run DataForge MCP server over stdio, print config, or auto-register clients
   install-cli           Create dataforge & dforge launchers in ~/.local/bin
   completions <SHELL>   Print zsh | bash | fish completions"
     )

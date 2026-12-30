@@ -186,7 +186,7 @@ def test_no_measured_gain_rejected_with_tolerance(tmp_path: Path) -> None:
 
     def steady_work(rows: list[int]) -> list[int]:
         acc = [x * 2 for x in rows]
-        time.sleep(0.015)
+        time.sleep(0.002)
         return acc
 
     prop = sandbox.evaluate_candidate(
@@ -200,7 +200,7 @@ def test_no_measured_gain_rejected_with_tolerance(tmp_path: Path) -> None:
         candidate_agent_id="opt-bot-1",
         proposal_id="prop-noop",
         repeats=3,
-        latency_tolerance_ratio=0.25,
+        latency_tolerance_ratio=0.10,
         ram_tolerance_ratio=0.10,
     )
     assert prop.decision is Decision.REJECTED_NO_MEASURED_GAIN

@@ -61,6 +61,7 @@ describe("frontend medium regressions", () => {
       key: (index: number) => [...store.keys()][index] ?? null,
       get length() { return store.size; },
     } });
+    window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
     window.sessionStorage.clear();
     window.location.hash = "#/studio";
     invokeMock.mockReset();

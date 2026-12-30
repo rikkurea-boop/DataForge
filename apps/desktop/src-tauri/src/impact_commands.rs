@@ -233,6 +233,12 @@ pub(super) fn run_workbench_cli(
     } else {
         ""
     };
+    // A synchronous local trainer can outlive the short metadata command timeout.
+    let timeout = if args.starts_with(&["studio".into(), "fork-train".into()]) {
+        Duration::from_secs(24 * 60 * 60)
+    } else {
+        WORKBENCH_CLI_TIMEOUT
+    };
     let mut command = workbench_cli_runner(sidecar_exe)?;
     command
         .args(args)
@@ -243,7 +249,7 @@ pub(super) fn run_workbench_cli(
             command.env(key, value);
         }
     }
-    run_workbench_cli_with_timeout(command, output_mode, WORKBENCH_CLI_TIMEOUT)
+    run_workbench_cli_with_timeout(command, output_mode, timeout)
 }
 
 pub(super) fn run_workbench_cli_with_timeout(

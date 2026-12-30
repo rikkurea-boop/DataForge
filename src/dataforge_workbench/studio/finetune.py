@@ -14,7 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from dataforge_workbench.security.paths import external_relative_path, open_artifact_file
+from dataforge_workbench.security.paths import (
+    external_relative_path,
+    open_artifact_file,
+)
 from dataforge_workbench.security.supply_chain import validate_hf_revision
 from dataforge_workbench.state.repository import canonical_json
 
@@ -242,6 +245,9 @@ def normalize_text_training_settings(
 
     pro = parse_pro_training_config(config.pro_config)
     if not pro.to_canonical_dict():
+        if execution_mode == "local" and dataset_source_path is not None:
+            with open_artifact_file(Path(dataset_source_path)) as dataset:
+                payload["dataset_sha256"] = hashlib.file_digest(dataset, "sha256").hexdigest()
         return payload
     if unsloth_active is None:
         # The generated causal runner checks CUDA and Unsloth before loading.
@@ -532,7 +538,7 @@ def main() -> None:
         trainer_kwargs["processing_class"] = tokenizer
     elif "tokenizer" in trainer_sig:
         trainer_kwargs["tokenizer"] = tokenizer
-    callbacks = [_build_telemetry_callback(), *_step_eval_callbacks(training_args)]
+    callbacks = [_build_telemetry_callback(save_final_checkpoint=bool(resolved_ckpt)), *_step_eval_callbacks(training_args)]
     if "callbacks" in trainer_sig:
         trainer_kwargs["callbacks"] = callbacks
 
@@ -938,7 +944,7 @@ def main() -> None:
         trainer_kwargs["dataset_text_field"] = "text"
     if objective == "sft" and "max_seq_length" in trainer_sig:
         trainer_kwargs["max_seq_length"] = CONFIG["max_seq_length"]
-    callbacks = [_build_telemetry_callback(save_final_checkpoint=objective != "sft"), *_step_eval_callbacks(training_args)]
+    callbacks = [_build_telemetry_callback(save_final_checkpoint=objective != "sft" or bool(resolved_ckpt)), *_step_eval_callbacks(training_args)]
     lisa_k = int(CONFIG.get("lisa_layers") or 0)
     if lisa_k > 0:
         callbacks.append(_build_lisa_callback(model, lisa_k))

@@ -83,7 +83,6 @@ pub(super) struct WorkspaceIdentity {
     generation: u64,
 }
 
-#[cfg(test)]
 impl WorkspaceIdentity {
     pub(super) fn generation(&self) -> u64 {
         self.generation
@@ -103,6 +102,7 @@ pub(super) struct WorkspaceSelections {
     generation: u64,
     pub(super) source: Option<SelectedSource>,
     pub(super) dropped_file: Option<PathBuf>,
+    pub(super) dropped_files: Vec<PathBuf>,
     pub(super) export_destination: Option<PathBuf>,
 }
 

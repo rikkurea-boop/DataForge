@@ -17,7 +17,7 @@ EXPORT_DIRECT_DOWNLOAD_CAP_BYTES = 512 * 1024 * 1024
 EXPORT_STREAM_DOWNLOAD_CAP_BYTES = 4 * 1024 * 1024 * 1024
 LARGE_ARTIFACT_GUIDANCE_THRESHOLD_BYTES = 1024 * 1024 * 1024
 _RESULT_EVENT_STAGES = (
-    "training_completed", "steering_extracted", "model_exported", "weights_baked",
+    "first_restored_step", "training_completed", "steering_extracted", "model_exported", "weights_baked",
     "comparison_completed", "adapter_comparison_completed",
 )
 

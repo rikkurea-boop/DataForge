@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
+from dataforge_workbench.cli.research_tools import research_tool
 from dataforge_workbench.research_map.batch import get_batch, ingest_batch_sources
 from dataforge_workbench.research_map.compatibility import (
     EvidenceRef,
@@ -31,8 +34,10 @@ from dataforge_workbench.research_map.supplemental_search import (
     generate_research_questions,
     get_supplemental_state,
     list_dismissed_proposals,
+    propose_local_supplemental_searches,
     run_supplemental_search,
     sanitize_outbound_query,
+    validate_approved_public_keywords,
     view_proposal_source,
 )
 
@@ -755,3 +760,269 @@ def test_cas_expected_revision_and_question_validation(tmp_path: Path) -> None:
             network_allowed=False,
             expected_revision=0,
         )
+
+
+def test_proactive_local_suggestions_triggers_and_offline_only(tmp_path: Path) -> None:
+    # No triggers -> nothing proposed.
+    idle = propose_local_supplemental_searches(
+        tmp_path,
+        "proj-proactive",
+        project_goal="Terminology consistency",
+        repeated_translation_errors=["single glitch"],
+        error_repeat_threshold=2,
+    )
+    assert idle["triggered"] is False
+    assert idle["trigger_reasons"] == []
+    assert idle["suggestions"] == []
+    assert idle["network_allowed"] is False
+    assert idle["external_queries_sent"] == 0
+    assert idle["background_loop_started"] is False
+
+    # All three triggers fire deterministically and stay offline-only.
+    local_hits = [
+        {
+            "paper_id": "local-01",
+            "title": "Local Terminology Study",
+            "source_ref": "https://example.org/local-01",
+            "abstract": "Improves terminology consistency in dialogue.",
+            "sections_read": ["abstract", "results"],
+        }
+    ]
+    res = propose_local_supplemental_searches(
+        tmp_path,
+        "proj-proactive",
+        project_goal="Terminology consistency in dialogue",
+        missing_evidence=["No ablation on casual speech"],
+        conflicts=["Paper A claims hard constraint helps, Paper B shows regression"],
+        repeated_translation_errors=[
+            "inconsistent glossary noun",
+            "inconsistent glossary noun",
+        ],
+        error_repeat_threshold=2,
+        auto_run_local=True,
+        local_search_fn=lambda ctx: local_hits,
+    )
+    assert res["triggered"] is True
+    assert res["trigger_reasons"] == [
+        "missing_evidence",
+        "contradiction",
+        "repeated_translation_error",
+    ]
+    assert res["network_allowed"] is False
+    assert res["external_queries_sent"] == 0
+    assert res["auto_unlocked_halted_groups"] is False
+    assert res["executed_code"] is False
+    for suggestion in res["suggestions"]:
+        assert suggestion["recommended_operation"] == "sources-search"
+        assert suggestion["network_allowed"] is False
+        assert suggestion["requires_human_approval_for_external"] is True
+        local_res = suggestion["local_search_result"]
+        assert local_res is not None
+        assert local_res["status"] == "local_only"
+        assert local_res["calls_used"] == 0
+        assert len(local_res["proposals"]) == 1
+
+
+def test_approved_public_keywords_fail_closed_gate(tmp_path: Path) -> None:
+    called = 0
+
+    def ext_search(query: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
+        nonlocal called
+        called += 1
+        return []
+
+    # 1. Missing approved keywords when required -> fail closed before external call.
+    with pytest.raises(PrivacySanitizationError):
+        run_supplemental_search(
+            tmp_path,
+            "proj-gate",
+            trigger_reason="missing_evidence",
+            project_goal="secret internal project goal",
+            context_key="ctx:gate-missing",
+            network_allowed=True,
+            external_search_fn=ext_search,
+            require_approved_keywords=True,
+        )
+    assert called == 0
+
+    # 2. Any PII / path / secret / raw quoted text / private term fails closed.
+    bad_keywords = [
+        ["/Users/alice/secret.jsonl"],
+        ["C:\\internal\\dump.csv"],
+        ["synth-alice@acme.invalid"],
+        ["translation sk-FAKE0000TESTKEY123456789"],
+        ["192.168.10.22"],
+        ["node.tailnet-fake.ts.net"],
+        ['"raw private translation sentence"'],
+        ["a"],
+    ]
+    for kw_list in bad_keywords:
+        with pytest.raises(PrivacySanitizationError):
+            validate_approved_public_keywords(kw_list)
+        with pytest.raises(PrivacySanitizationError):
+            run_supplemental_search(
+                tmp_path,
+                "proj-gate",
+                trigger_reason="missing_evidence",
+                project_goal="terminology",
+                context_key="ctx:gate-bad",
+                approved_public_keywords=kw_list,
+                require_approved_keywords=True,
+                network_allowed=True,
+                external_search_fn=ext_search,
+            )
+    assert called == 0
+
+    with pytest.raises(PrivacySanitizationError):
+        validate_approved_public_keywords(
+            ["AcmeInternalClient terminology"],
+            private_terms=["AcmeInternalClient"],
+        )
+
+    # 3. Valid approved keywords ONLY send those keywords (never raw goal/issues/snippets).
+    sent: list[str] = []
+
+    def capture_ext(query: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
+        sent.append(query)
+        return []
+
+    ok = run_supplemental_search(
+        tmp_path,
+        "proj-gate",
+        trigger_reason="repeated_translation_error",
+        project_goal="INTERNAL_SECRET_GOAL_XYZ",
+        issues=["INTERNAL_SECRET_ISSUE_ABC"],
+        internal_snippets=["PRIVATE_DATASET_SNIPPET_999"],
+        context_key="ctx:gate-ok",
+        approved_public_keywords=["terminology consistency", "neural translation"],
+        require_approved_keywords=True,
+        network_allowed=True,
+        external_search_fn=capture_ext,
+        max_calls=2,
+    )
+    assert ok["approved_keywords_only"] is True
+    assert len(sent) == 2
+    for q in sent:
+        assert "terminology consistency" in q
+        assert "INTERNAL_SECRET_GOAL_XYZ" not in q
+        assert "INTERNAL_SECRET_ISSUE_ABC" not in q
+        assert "PRIVATE_DATASET_SNIPPET_999" not in q
+
+    # 4. CLI sources-online fails closed before opening HTTPSConnection.
+    with patch("dataforge_workbench.cli.research_tools.HTTPSConnection") as connect:
+        with pytest.raises(ValueError, match="privacy gate"):
+            research_tool(
+                tmp_path,
+                "proj-gate",
+                {
+                    "operation": "sources-online",
+                    "inputs": {
+                        "public_keywords": ["translation /Users/alice/private.txt"],
+                        "trigger_reason": "missing_evidence",
+                        "context_key": "ctx:cli-gate",
+                    },
+                },
+                review=True,
+            )
+        connect.assert_not_called()
+
+
+def test_paused_and_halted_groups_preserved_during_suggest_and_search(tmp_path: Path) -> None:
+    pid = "proj-paused"
+    conflict = ConflictDescriptor(
+        conflict_id="cnf-halt-02",
+        group_id="grp-halted-02",
+        plan_revision=1,
+        methods=["m_a", "m_b"],
+        requirement_a=ConflictingRequirement(
+            method_id="m_a",
+            requirement="Freeze embeddings",
+            region="embeddings",
+            access="freeze",
+            step="step_1",
+            timing_mandatory=True,
+            evidence_refs=[EvidenceRef(location="Sec 2", evidence_id="ev-a")],
+        ),
+        requirement_b=ConflictingRequirement(
+            method_id="m_b",
+            requirement="Update embeddings",
+            region="embeddings",
+            access="update",
+            step="step_1",
+            timing_mandatory=True,
+            evidence_refs=[EvidenceRef(location="Sec 3", evidence_id="ev-b")],
+        ),
+        condition="Conflict on embeddings",
+        change_needed="Human decision",
+    )
+    explain_and_halt(
+        tmp_path,
+        pid,
+        conflict=conflict,
+        actor="user",
+        rationale="Waiting on decision",
+        idempotency_key="halt-02",
+    )
+
+    # Inject a second conflict entry explicitly marked status='paused'.
+    ledger_path = tmp_path / "research_map" / "conflicts" / f"{pid}.json"
+    raw_ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    raw_ledger["conflicts"]["cnf-paused-01"] = {
+        "conflict_id": "cnf-paused-01",
+        "group_id": "grp-paused-01",
+        "status": "paused",
+        "halted_groups": ["grp-paused-01"],
+    }
+    ledger_path.write_text(json.dumps(raw_ledger, indent=2), encoding="utf-8")
+
+    # Proactive suggestion detects the active halted/paused ledger entries without mutating them.
+    suggested = propose_local_supplemental_searches(
+        tmp_path,
+        pid,
+        project_goal="Terminology consistency",
+        auto_run_local=True,
+    )
+    assert suggested["triggered"] is True
+    assert "contradiction" in suggested["trigger_reasons"]
+    assert suggested["halted_groups_preserved"] == ["grp-halted-02", "grp-paused-01"]
+    assert suggested["auto_unlocked_halted_groups"] is False
+
+    search_res = run_supplemental_search(
+        tmp_path,
+        pid,
+        trigger_reason="contradiction",
+        project_goal="Terminology consistency",
+        context_key="ctx:paused-check",
+        network_allowed=False,
+    )
+    assert search_res["halted_groups_preserved"] == ["grp-halted-02", "grp-paused-01"]
+    assert search_res["auto_unlocked_halted_groups"] is False
+
+    after = load_conflict_ledger(tmp_path, pid)
+    assert after["conflicts"]["cnf-halt-02"]["status"] == "halted"
+    assert after["conflicts"]["cnf-paused-01"]["status"] == "paused"
+
+
+def test_cli_sources_suggest_is_offline_and_catalog_visible(tmp_path: Path) -> None:
+    catalog = research_tool(tmp_path, "proj-cli", {"operation": "catalog"})
+    assert "sources-suggest" in catalog["operations"]
+    assert "sources-suggest" not in catalog["requires_review"]
+
+    with patch("dataforge_workbench.cli.research_tools.HTTPSConnection") as connect:
+        res = research_tool(
+            tmp_path,
+            "proj-cli",
+            {
+                "operation": "sources-suggest",
+                "inputs": {
+                    "project_goal": "Terminology consistency",
+                    "missing_evidence": ["No casual dialogue eval"],
+                    "auto_run_local": True,
+                },
+            },
+        )
+        connect.assert_not_called()
+    assert res["triggered"] is True
+    assert res["trigger_reasons"] == ["missing_evidence"]
+    assert res["network_allowed"] is False
+    assert res["external_queries_sent"] == 0

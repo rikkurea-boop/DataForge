@@ -1,4 +1,4 @@
-import { Icon, routeKeys, workspaceStateLabel, type Route, type OnboardingStep, type RouteId } from "./ShellShared";
+import { Icon, routeKeys, workspaceStateLabel, type Route, type OnboardingStep, type RouteId, type UiMode } from "./ShellShared";
 import { Suspense, lazy, memo } from "react";
 import {
   type BackendStatus,
@@ -26,6 +26,7 @@ export function HomePage({
   indexDegraded = false,
   suggestedLocationLabel = "DataForgeProjects",
   busy = false,
+  uiMode = "pro",
   onChooseWorkspace,
   onInitializeWorkspace,
   onCreateProject,
@@ -42,6 +43,7 @@ export function HomePage({
   indexDegraded?: boolean;
   suggestedLocationLabel?: string;
   busy?: boolean;
+  uiMode?: UiMode;
   onChooseWorkspace: () => void;
   onInitializeWorkspace: () => void;
   onCreateProject?: (name: string, useDefaultLocation: boolean) => void;
@@ -56,6 +58,40 @@ export function HomePage({
     : t("home.serviceUnavailable");
   const runningCount = jobs.filter((job) => job.state === "running" || job.state === "queued").length;
   const doneCount = jobs.filter((job) => job.state === "completed").length;
+
+  if (uiMode === "simple") {
+    return (
+      <div className="home-content home-content-simple" data-testid="simple-home">
+        {onCreateProject && onOpenLibraryProject && onReconnectProject && onRenameProject && onRemoveProject && (
+          <section className="df-tui-box section-block" aria-label={t("projects.libraryTitle")}>
+            <div className="df-tui-legend">{t("projects.libraryTitle")}</div>
+            <ProjectLibraryPanel
+              projects={projectLibrary}
+              indexDegraded={indexDegraded}
+              suggestedLocationLabel={suggestedLocationLabel}
+              busy={busy}
+              backendReady={backend.state === "connected"}
+              onCreateProject={onCreateProject}
+              onOpenExisting={onChooseWorkspace}
+              onOpenProject={onOpenLibraryProject}
+              onReconnectProject={onReconnectProject}
+              onRenameProject={onRenameProject}
+              onRemoveProject={onRemoveProject}
+            />
+          </section>
+        )}
+
+        {backend.state !== "connected" && (
+          <section className="connection-banner" aria-label={t("home.dataForgeStatus")}>
+            <span className="banner-symbol"><Icon name="diagnostics" size={18} /></span>
+            <div><strong>{serviceStateLabel(backend.state, t)}</strong><p>{connectionMessage}</p></div>
+            <a href={go("diagnostics")} className="banner-link">{t("home.viewDetails")} <Icon name="chevron" size={14} /></a>
+          </section>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="home-content">
       <section className="home-hero-bar" aria-labelledby="welcome-title">

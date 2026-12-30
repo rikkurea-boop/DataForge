@@ -648,4 +648,47 @@ describe("D5 search, export, and diagnostics pages", () => {
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("diagnostics_fix_safe", { confirmation: "REVALIDATE_STALE_CACHE_MAPPINGS", expectedCount: "1" }));
     expect(await screen.findByRole("status")).toHaveTextContent("After checking again, removed 1 stale cache mappings.");
   });
+
+  it("renders 1-click MCP auto-connect clients and invokes mcp_setup_install for all or a single client", async () => {
+    const baseClients = [
+      { id: "antigravity", label: "Antigravity", detected: true, configured: false, paper2execConfigured: false, autoLaunch: false, configDisplayPath: "~/.gemini/config/mcp_config.json", format: "json" },
+      { id: "claude_code", label: "Claude Code", detected: true, configured: false, paper2execConfigured: false, autoLaunch: false, configDisplayPath: "~/.claude.json", format: "json" },
+    ];
+    let connected = false;
+    invokeMock.mockImplementation(async (command: string, args?: { client?: string }) => {
+      switch (command) {
+        case "diagnostics_status": return statusReport;
+        case "diagnostics_doctor": return { reports: [], safeFixCandidateCount: 0 };
+        case "mcp_setup_status": return {
+          executableAvailable: true,
+          clients: baseClients.map(c => ({ ...c, configured: connected, paper2execConfigured: connected, autoLaunch: connected })),
+          manualSnippetDefault: '{"mcpServers":{"dataforge":{}}}',
+          manualSnippetPaper2exec: '{"mcpServers":{"dataforge-paper2exec":{}}}',
+        };
+        case "mcp_setup_install": {
+          connected = true;
+          return {
+            results: [{ id: args?.client ?? "all", label: "Client", status: "installed", backupCreated: true, message: "ok" }],
+            status: {
+              executableAvailable: true,
+              clients: baseClients.map(c => ({ ...c, configured: true, paper2execConfigured: true, autoLaunch: true })),
+              manualSnippetDefault: '{"mcpServers":{"dataforge":{}}}',
+              manualSnippetPaper2exec: '{"mcpServers":{"dataforge-paper2exec":{}}}',
+            },
+          };
+        }
+        default: throw new Error(`unexpected ${command}`);
+      }
+    });
+    render(<DiagnosticsPage backend={{ state: "connected", diagnostic: null }} workspace={{ state: "valid" }} />);
+    expect(await screen.findByTestId("mcp-autoconnect-section")).toBeInTheDocument();
+    const claudeCard = await screen.findByTestId("mcp-client-claude_code");
+    expect(claudeCard).toHaveTextContent("Claude Code");
+    expect(claudeCard).not.toHaveTextContent("~/.claude.json");
+    fireEvent.click(screen.getByTestId("mcp-install-all-btn"));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mcp_setup_install", { client: "all" }));
+    await waitFor(() => expect(screen.getByTestId("mcp-client-antigravity")).toHaveTextContent(/auto-launch/i));
+    fireEvent.click(screen.getByTestId("mcp-install-claude_code"));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mcp_setup_install", { client: "claude_code" }));
+  });
 });

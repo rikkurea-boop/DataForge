@@ -14,6 +14,7 @@ import type {
   DatasetSummary,
   DiagnosticsPreflightResult,
   DiagnosticsMicTestResult,
+  McpSetupStatus,
   StudioColabStatus,
   PreflightEngineItem,
   DiagnosticDoctorResult,
@@ -591,7 +592,8 @@ function CapabilityCard({ capability, t }: { capability: CapabilitySummary; t: T
 }
 
 export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus; workspace: WorkspaceResult }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const vi = language === "vi";
   const ready = backend.state === "connected" && workspace.state === "valid";
   const [status, setStatus] = useState<DiagnosticReportResult | null>(null);
   const [doctor, setDoctor] = useState<DiagnosticDoctorResult | null>(null);
@@ -607,6 +609,8 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
   const [error, setError] = useState<string | null>(null);
   const [openSetup, setOpenSetup] = useState<"cloud" | "ssh" | "hf" | null>(null);
   const [preflight, setPreflight] = useState<DiagnosticsPreflightResult | null>(null);
+  const [mcpSetup, setMcpSetup] = useState<McpSetupStatus | null>(null);
+  const [mcpCopied, setMcpCopied] = useState<"" | "default" | "paper2exec">("");
   const [mic, setMic] = useState<DiagnosticsMicTestResult | null>(null);
   const [studio, setStudio] = useState<StudioColabStatus | null>(null);
   const [hf, setHf] = useState(false);
@@ -624,7 +628,7 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
     setLoading(true);
     setNotice("");
     try {
-      const [statusResult, doctorResult, pluginResult, check, cloud, auth, catalog] = await Promise.all([
+      const [statusResult, doctorResult, pluginResult, check, cloud, auth, catalog, mcpResult] = await Promise.all([
         desktopIpc.diagnosticStatus(),
         desktopIpc.diagnosticDoctor(),
         desktopIpc.listPlugins().catch(() => null),
@@ -632,8 +636,10 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
         desktopIpc.studioColabStatus().catch(() => null),
         desktopIpc.studioHfStatus(false).catch(() => null),
         desktopIpc.researchAgentEngines().catch(() => null),
+        desktopIpc.mcpSetupStatus().catch(() => null),
       ]);
       setPreflight(check);
+      setMcpSetup(mcpResult);
       setMic(null);
       setStudio(cloud);
       setSshReachable(undefined);
@@ -855,6 +861,109 @@ export function DiagnosticsPage({ backend, workspace }: { backend: BackendStatus
       </section>}
       {notice && <p className="d5-notice" aria-live="polite">{notice}</p>}
       {download && <a href={download} target="_blank" rel="noopener noreferrer">Download Antigravity CLI</a>}
+      <section className="d5-cli-section" data-testid="mcp-autoconnect-section">
+        <div className="d5-toolbar">
+          <div>
+            <h3>{vi ? "[ KẾT NỐI AI TỰ ĐỘNG · MCP ]" : "[ AUTO-CONNECT AI · MCP ]"}</h3>
+          </div>
+          <button
+            type="button"
+            className="primary-action"
+            data-testid="mcp-install-all-btn"
+            disabled={disabled || !mcpSetup}
+            onClick={() => void perform(async () => {
+              const report = await desktopIpc.mcpSetupInstall("all");
+              setMcpSetup(report.status);
+              const installed = report.results.filter(item => item.status === "installed").length;
+              const errors = report.results.filter(item => item.status === "error");
+              if (errors.length > 0) {
+                return (vi ? "Có lỗi khi ghi cấu hình: " : "Config errors: ") + errors.map(e => `${e.label} (${e.message})`).join(", ");
+              }
+              return vi
+                ? (installed > 0 ? `Đã kết nối ${installed} AI client (kèm tự mở app).` : "Các AI client đã phát hiện đều đã kết nối.")
+                : (installed > 0 ? `Connected ${installed} detected AI client(s) with auto-launch.` : "All detected AI clients are already connected.");
+            })}
+          >
+            {vi ? "Tự động kết nối tất cả AI đã cài" : "Auto-connect all detected AI"}
+          </button>
+        </div>
+        <div className="d5-cli-quick-row">
+          {(mcpSetup?.clients ?? []).map(client => {
+            const fullyReady = client.configured && client.paper2execConfigured && client.autoLaunch;
+            const partial = (client.configured || client.paper2execConfigured) && !fullyReady;
+            const badge = fullyReady
+              ? (vi ? "Đã đăng ký · tự mở app" : "Registered · auto-launch")
+              : partial
+                ? (vi ? "Cần cập nhật" : "Needs update")
+                : client.detected
+                  ? (vi ? "Đã phát hiện" : "Detected")
+                  : (vi ? "Chưa cài" : "Not detected");
+            return (
+              <article key={client.id} className="d5-cli-item" data-testid={`mcp-client-${client.id}`} title={client.configDisplayPath}>
+                <div>
+                  <strong>{client.label}</strong>
+                </div>
+                <span className={fullyReady ? "d5-capability-state ready" : "d5-capability-state pending"}>{badge}</span>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  data-testid={`mcp-install-${client.id}`}
+                  disabled={disabled}
+                  onClick={() => void perform(async () => {
+                    const report = await desktopIpc.mcpSetupInstall(client.id);
+                    setMcpSetup(report.status);
+                    const item = report.results[0];
+                    if (!item) return "";
+                    if (item.status === "error") throw new Error(item.message);
+                    if (item.status === "already_configured") {
+                      return vi ? `${client.label}: đã kết nối sẵn.` : `${client.label}: already configured.`;
+                    }
+                    return vi
+                      ? `${client.label}: đã kết nối${item.backupCreated ? " (đã sao lưu)" : ""}.`
+                      : `${client.label}: connected${item.backupCreated ? " (backup saved)" : ""}.`;
+                  })}
+                >
+                  {fullyReady ? (vi ? "Cập nhật" : "Refresh") : (vi ? "Kết nối" : "Connect")}
+                </button>
+              </article>
+            );
+          })}
+          {!mcpSetup && <p>{vi ? "Đang tải trạng thái kết nối MCP…" : "MCP auto-connect status unavailable."}</p>}
+        </div>
+        {mcpSetup && (
+          <details className="d5-technical-details" data-testid="mcp-manual-fallback">
+            <summary>{vi ? "Cấu hình thủ công (JSON)" : "Manual config (JSON)"}</summary>
+            <div className="d5-actions">
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={() => void perform(async () => {
+                  await navigator.clipboard.writeText(mcpSetup.manualSnippetDefault);
+                  setMcpCopied("default");
+                  window.setTimeout(() => setMcpCopied(""), 1800);
+                  return vi ? "Đã sao chép JSON MCP mặc định." : "Copied default MCP JSON.";
+                })}
+              >
+                {mcpCopied === "default" ? (vi ? "Đã chép (dataforge)" : "Copied (dataforge)") : (vi ? "Sao chép dataforge" : "Copy dataforge")}
+              </button>
+              <button
+                type="button"
+                className="secondary-action"
+                onClick={() => void perform(async () => {
+                  await navigator.clipboard.writeText(mcpSetup.manualSnippetPaper2exec);
+                  setMcpCopied("paper2exec");
+                  window.setTimeout(() => setMcpCopied(""), 1800);
+                  return vi ? "Đã sao chép JSON MCP Paper2Exec." : "Copied Paper2Exec MCP JSON.";
+                })}
+              >
+                {mcpCopied === "paper2exec" ? (vi ? "Đã chép (paper2exec)" : "Copied (paper2exec)") : (vi ? "Sao chép paper2exec" : "Copy paper2exec")}
+              </button>
+            </div>
+            <pre>{mcpSetup.manualSnippetDefault}</pre>
+            <pre>{mcpSetup.manualSnippetPaper2exec}</pre>
+          </details>
+        )}
+      </section>
       <section className="d5-cli-section">
         <h3>[ AGENT CLI · CÀI NHANH ]</h3>
         <div className="d5-cli-quick-row">

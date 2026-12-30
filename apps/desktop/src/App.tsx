@@ -3,6 +3,7 @@ import {
   routeKeys,
   workspaceStateLabel,
   type Theme,
+  type UiMode,
   type Route,
   type OnboardingStep,
   type RouteId,
@@ -149,6 +150,19 @@ const routes: Route[] = [
 
 const allRoutes = routes;
 
+const SIMPLE_MODE_ROUTE_IDS: readonly RouteId[] = [
+  "home",
+  "studio",
+  "research",
+  "local-ai",
+  "diagnostics",
+  "settings",
+];
+
+function isSimpleModeRoute(id: RouteId): boolean {
+  return SIMPLE_MODE_ROUTE_IDS.includes(id);
+}
+
 const navShort: Record<RouteId, string> = {
   home: "HM", data: "DT", studio: "MS", eval: "EL", research: "P2",
   impact: "FI", "local-ai": "AI", diagnostics: "SU", settings: "ST",
@@ -162,6 +176,17 @@ const sidebarWidthKey = "dataforge.desktop.sidebarWidth";
 const panelOpenKey = "dataforge.desktop.panelOpen";
 const panelTabKey = "dataforge.desktop.panelTab";
 const panelHeightKey = "dataforge.desktop.panelHeight";
+const uiModeKey = "dataforge.desktop.uiMode";
+
+function readUiMode(): UiMode {
+  try {
+    const saved = window.localStorage.getItem(uiModeKey);
+    if (saved === "simple" || saved === "pro") return saved;
+  } catch {
+    // Default to Simple Mode when storage is unavailable.
+  }
+  return "simple";
+}
 
 const DEFAULT_SIDEBAR_WIDTH = 216;
 const MIN_SIDEBAR_WIDTH = 176;
@@ -495,6 +520,16 @@ function AppShell() {
   const [breadcrumbMenuOpen, setBreadcrumbMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
+  const [uiMode, setUiMode] = useState<UiMode>(readUiMode);
+  const uiModeRef = useRef<UiMode>(uiMode);
+  uiModeRef.current = uiMode;
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(uiModeKey, uiMode);
+    } catch {
+      // Ignore storage write errors in restricted webviews.
+    }
+  }, [uiMode]);
   const [panelOpen, setPanelOpen] = useState<boolean>(readPanelOpen);
   const [panelTab, setPanelTab] = useState<BottomPanelTab>(readPanelTab);
   const [researchProject, setResearchProject] = useState<string | null>(null);
@@ -604,6 +639,7 @@ function AppShell() {
   agentAutoFollowRef.current = agentAutoFollow;
   panelOpenRef.current = panelOpen;
   panelTabRef.current = panelTab;
+  const visibleRoutes = uiMode === "simple" ? routes.filter((item) => isSimpleModeRoute(item.id)) : routes;
   const showingOnboarding = active === "home" && onboardingStep !== null;
   const routeLabel = t(routeKeys[route.id].label);
   const helpRoute: HelpRoute = (
@@ -1298,6 +1334,12 @@ function AppShell() {
     setBehaviorFlagNavigator(() => navigateToRef.current("eval", "tab=behavior"));
     return () => setBehaviorFlagNavigator(null);
   }, []);
+  useEffect(() => {
+    if (uiMode !== "simple" || showingOnboarding) return;
+    if (!isSimpleModeRoute(active)) {
+      navigateToRef.current(workspace.state === "valid" ? "studio" : "home");
+    }
+  }, [uiMode, active, showingOnboarding, workspace.state]);
 
   function toggleSplitView() {
     setSplitRoute((prev) => (prev ? null : defaultSplitFor(active)));
@@ -1456,9 +1498,13 @@ function AppShell() {
         const msg = t("projects.createdToast", { name: wsName });
         pushToast({ kind: "success", title: msg });
         appendOutput({ level: "success", source: "workspace", message: msg });
-        // Empty new project routes straight to the import step.
-        setDataTab("import");
-        window.location.hash = "#/data?tab=import";
+        // Empty new project routes straight to AutoForge in Simple Mode, or Import in Pro Mode.
+        if (uiModeRef.current === "simple") {
+          navigateTo("studio");
+        } else {
+          setDataTab("import");
+          window.location.hash = "#/data?tab=import";
+        }
       }
     }, true);
   }
@@ -1483,7 +1529,9 @@ function AppShell() {
         const wsName = result.displayName ?? t("status.workspaceReady");
         pushToast({ kind: "success", title: t("toast.workspaceSwitched", { name: wsName }) });
         appendOutput({ level: "success", source: "workspace", message: t("toast.workspaceSwitched", { name: wsName }) });
-        if (nextJobs.length === 0) {
+        if (uiModeRef.current === "simple") {
+          navigateTo("studio");
+        } else if (nextJobs.length === 0) {
           setDataTab("import");
           window.location.hash = "#/data?tab=import";
           pushToast({ kind: "info", title: t("projects.emptyProjectRouted") });
@@ -1930,6 +1978,7 @@ function AppShell() {
           indexDegraded={libraryDegraded}
           suggestedLocationLabel={suggestedLocationLabel}
           busy={busy}
+          uiMode={uiMode}
           onChooseWorkspace={() => void chooseWorkspace("open")}
           onInitializeWorkspace={() => void initializeWorkspace()}
           onCreateProject={(name, useDefault) => void createProjectQuick(name, useDefault)}
@@ -1999,6 +2048,7 @@ function AppShell() {
           workspace={workspace}
           backend={backend}
           vramSession={vramSession}
+          uiMode={uiMode}
           pairsRefreshNonce={sftImportNonce}
           pendingGpuAction={pendingGpuAction}
           onConsumePendingGpuAction={(id) =>
@@ -2106,8 +2156,14 @@ function AppShell() {
         <nav className="primary-nav" aria-label={t("app.mainNavigation")}>
           <div className="nav-group">
             {!sidebarCollapsed && <div className="nav-heading">ĐIỀU HƯỚNG</div>}
-            {routes.map((item) => {
-              const label = t(routeKeys[item.id].label);
+            {visibleRoutes.map((item) => {
+              const label = uiMode === "simple"
+                ? (item.id === "home"
+                  ? t("uiMode.navProjectLibrary")
+                  : item.id === "studio"
+                    ? t("uiMode.navAutoForge")
+                    : t(routeKeys[item.id].label))
+                : t(routeKeys[item.id].label);
               return (
                 <a
                   key={item.id}
@@ -2129,7 +2185,7 @@ function AppShell() {
           </div>
         </nav>
 
-        {!sidebarCollapsed && (
+        {!sidebarCollapsed && uiMode === "pro" && (
           <div className="sidebar-tui-footer" aria-label="System telemetry">
             <div><span>Sandbox</span><span data-tone="ok">OFFLINE</span></div>
             <div><span>Math Gate</span><span data-tone="info">ACTIVE</span></div>
@@ -2228,34 +2284,36 @@ function AppShell() {
             })}
           </div>
 
-          <div className="editor-tab-add-wrap" ref={tabMenuRef}>
-            <button
-              type="button"
-              className="editor-tab-add"
-              aria-label={t("app.newTab")}
-              aria-expanded={tabMenuOpen}
-              aria-haspopup="menu"
-              onClick={() => setTabMenuOpen((prev) => !prev)}
-            >
-              <Icon name="plus" size={13} />
-            </button>
-            {tabMenuOpen && (
-              <div className="editor-tab-menu" role="menu" aria-label={t("app.newTab")}>
-                {tabMenuRoutes.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="menuitem"
-                    className={`editor-tab-menu-item${active === item.id ? " active" : ""}`}
-                    onClick={() => navigateTo(item.id)}
-                  >
-                    <Icon name={item.icon} size={13} />
-                    <span>{t(routeKeys[item.id].label)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {uiMode === "pro" && (
+            <div className="editor-tab-add-wrap" ref={tabMenuRef}>
+              <button
+                type="button"
+                className="editor-tab-add"
+                aria-label={t("app.newTab")}
+                aria-expanded={tabMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setTabMenuOpen((prev) => !prev)}
+              >
+                <Icon name="plus" size={13} />
+              </button>
+              {tabMenuOpen && (
+                <div className="editor-tab-menu" role="menu" aria-label={t("app.newTab")}>
+                  {tabMenuRoutes.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      className={`editor-tab-menu-item${active === item.id ? " active" : ""}`}
+                      onClick={() => navigateTo(item.id)}
+                    >
+                      <Icon name={item.icon} size={13} />
+                      <span>{t(routeKeys[item.id].label)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="topbar-right">
             {(liveIpcInfo?.active || agentActivity !== null || !agentAutoFollow) && (
@@ -2287,17 +2345,19 @@ function AppShell() {
                 </button>
               </div>
             )}
-            <button
-              type="button"
-              className={`editor-tab-split${splitRoute ? " active" : ""}`}
-              aria-label={t("workbench.splitView")}
-              aria-pressed={splitRoute !== null}
-              title="⌘\\"
-              disabled={showingOnboarding}
-              onClick={toggleSplitView}
-            >
-              <Icon name="split" size={14} />
-            </button>
+            {uiMode === "pro" && (
+              <button
+                type="button"
+                className={`editor-tab-split${splitRoute ? " active" : ""}`}
+                aria-label={t("workbench.splitView")}
+                aria-pressed={splitRoute !== null}
+                title="⌘\\"
+                disabled={showingOnboarding}
+                onClick={toggleSplitView}
+              >
+                <Icon name="split" size={14} />
+              </button>
+            )}
             <button
               type="button"
               className="command-palette-trigger"
@@ -2338,7 +2398,7 @@ function AppShell() {
               </button>
               {breadcrumbMenuOpen && (
                 <div className="editor-tab-menu breadcrumb-jump-menu" role="menu" aria-label={t("workbench.breadcrumbJump")}>
-                  {allRoutes.map((item) => (
+                  {visibleRoutes.map((item) => (
                     <button
                       key={`crumb-${item.id}`}
                       type="button"
@@ -2770,6 +2830,26 @@ function AppShell() {
             </button>
           </div>
           <div className="statusbar-right">
+            <div className="ui-mode-toggle statusbar-mode-toggle" role="group" aria-label={t("uiMode.label")} data-testid="ui-mode-toggle">
+              <button
+                type="button"
+                data-testid="ui-mode-simple"
+                className={`ui-mode-toggle-btn${uiMode === "simple" ? " is-active" : ""}`}
+                aria-pressed={uiMode === "simple"}
+                onClick={() => setUiMode("simple")}
+              >
+                {t("uiMode.simple")}
+              </button>
+              <button
+                type="button"
+                data-testid="ui-mode-pro"
+                className={`ui-mode-toggle-btn${uiMode === "pro" ? " is-active" : ""}`}
+                aria-pressed={uiMode === "pro"}
+                onClick={() => setUiMode("pro")}
+              >
+                {t("uiMode.pro")}
+              </button>
+            </div>
             <button
               type="button"
               className="statusbar-item"

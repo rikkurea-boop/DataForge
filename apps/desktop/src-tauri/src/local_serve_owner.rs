@@ -1964,6 +1964,7 @@ fn write_stdin_command(program: &str, args: &[&str], content: &str) -> Result<()
 }
 
 struct ActiveWorker {
+    fork_origin: Option<(String, String)>,
     telemetry: RuntimeTelemetrySnapshot,
     runtime_binary_sha256: Option<String>,
     child: Option<ManagedChild>,
@@ -2293,6 +2294,7 @@ impl LocalServeController {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.owner_epoch = inner.owner_epoch.saturating_add(1);
             inner.worker = Some(ActiveWorker {
+            fork_origin: None,
                 runtime_binary_sha256: Some(exe.sha256.clone()),
                 child: Some(managed),
                 pid,
@@ -2313,6 +2315,7 @@ impl LocalServeController {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.owner_epoch = inner.owner_epoch.saturating_add(1);
         inner.worker = Some(ActiveWorker {
+            fork_origin: None,
             runtime_binary_sha256: None,
             child: None,
             pid: std::process::id(),
@@ -2350,6 +2353,76 @@ impl LocalServeController {
             model_id: w.model_id.clone(),
             owner_epoch: inner.owner_epoch,
         })
+    }
+
+    pub(super) fn fork_origin(&self, project: &str) -> Option<String> {
+        let mut inner = self.inner.lock().ok()?;
+        let worker = inner.worker.as_mut()?;
+        if !worker.is_alive() {
+            return None;
+        }
+        let (pid, checkpoint) = worker.fork_origin.as_ref()?;
+        (pid == project).then(|| checkpoint.clone())
+    }
+
+    pub(super) fn promote_fork(
+        &self,
+        app: &tauri::AppHandle,
+        prefs: &Mutex<WorkspacePreference>,
+        identity: &super::workspace_prefs::WorkspaceIdentity,
+        checkpoint: String,
+        validate: impl Fn(&str) -> Result<Value, DesktopDiagnostic>,
+    ) -> Result<Value, DesktopDiagnostic> {
+        let status = self.status_with_runtime(true)?;
+        if status.http_serving || status.chat_active {
+            return Err(diag("DF618", "Stop HTTP serving and active chat before switching models"));
+        }
+        let active = status.model.as_deref().and_then(|m| m.strip_prefix("df-"))
+            .ok_or_else(|| diag("DF620", "Load the evaluated baseline first"))?;
+        let pid = identity.project_id.as_deref().ok_or_else(|| DesktopDiagnostic::new("DF618"))?;
+        let plan = validate(active)?;
+        let snapshot = plan["snapshot_id"].as_str().ok_or_else(|| DesktopDiagnostic::new("DF618"))?;
+        let artifact = resolve_verified_gguf(&identity.path, snapshot)?;
+        if artifact.model_id.strip_prefix("df-") != plan["candidate_sha256"].as_str()
+            || plan["project_id"] != pid || plan["checkpoint_id"] != checkpoint {
+            return Err(diag("DF618", "Fork target differs from the evaluated artifact"));
+        }
+        // Keep the active worker alive until the candidate has passed its native probe.
+        let staging = Self::new();
+        staging.load_from_verified(&resolve_runtime_binary(app)?, artifact.clone(),
+            status.context_tokens.unwrap_or(DEFAULT_CTX_TOKENS))?;
+        let result = (|| {
+            if validate(active)? != plan || plan["candidate_sha256"] != hash_file_sha256(&artifact.gguf_path)? {
+                return Err(diag("DF618", "Fork artifacts changed during loading"));
+            }
+            let prefs = prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+            super::workspace_prefs::require_workspace_identity(&prefs, identity)?;
+            self.publish_fork(&staging, status.owner_epoch, pid, checkpoint)
+        })();
+        staging.shutdown();
+        result
+    }
+
+    fn publish_fork(
+        &self,
+        staging: &Self,
+        expected: u64,
+        pid: &str,
+        checkpoint: String,
+    ) -> Result<Value, DesktopDiagnostic> {
+        let _gate = self.inference_gate.try_lock().map_err(|_| DesktopDiagnostic::new("DF618"))?;
+        let mut owner = self.inner.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+        let mut next = staging.inner.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+        if expected != owner.owner_epoch || owner.http_listener.is_some()
+            || !next.worker.as_mut().is_some_and(|w| w.is_alive()) {
+            return Err(diag("DF618", "Serving session changed during loading"));
+        }
+        let worker = next.worker.as_mut().ok_or_else(|| DesktopDiagnostic::new("DF620"))?;
+        worker.fork_origin = Some((pid.into(), checkpoint.clone()));
+        std::mem::swap(&mut owner.worker, &mut next.worker);
+        owner.owner_epoch = owner.owner_epoch.saturating_add(1);
+        Ok(json!({"status":"served", "project_id":pid, "serving_checkpoint_id":checkpoint,
+            "serving_model_changed":true, "owner_epoch":owner.owner_epoch}))
     }
 
     fn unload(&self) -> Result<UnloadReceipt, DesktopDiagnostic> {
@@ -3760,6 +3833,26 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(200));
         let _ = handle.join();
+    }
+
+    #[test]
+    fn fork_promotion_preserves_worker_on_stale_epoch_and_rebinds_only_after_acceptance() {
+        let controller = LocalServeController::new();
+        let staging = LocalServeController::new();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+        let epoch = controller.attach_mock_worker(addr, "old", "base", &"a".repeat(64));
+        staging.attach_mock_worker(addr, "new", "next", &"b".repeat(64));
+        assert!(controller.publish_fork(&staging, epoch + 1, "p", "c".into()).is_err());
+        assert_eq!(controller.status_with_runtime(true).unwrap().snapshot_id.as_deref(), Some("base"));
+        assert_eq!(controller.fork_origin("p"), None);
+        controller.publish_fork(&staging, epoch, "p", "c".into()).unwrap();
+        staging.shutdown();
+        assert_eq!(controller.status_with_runtime(true).unwrap().snapshot_id.as_deref(), Some("next"));
+        assert_eq!(controller.fork_origin("p").as_deref(), Some("c"));
+        assert_eq!(controller.fork_origin("q"), None);
+        assert!(controller.current_worker_target(Some(epoch)).is_err());
+        controller.shutdown();
+        assert_eq!(controller.fork_origin("p"), None);
     }
 
     #[test]

@@ -827,6 +827,7 @@
         "beta",
         "colab_gpu_fallback_order",
         "lisa_layers",
+        "model_revision",
         "pair_trait_filter",
         "preference_source",
         "pro_config",

@@ -1,6 +1,7 @@
 pub mod cli_fast;
 mod cli_sidecar_passthrough;
 pub mod mcp;
+pub mod mcp_setup;
 #[allow(dead_code)]
 mod mcp_research;
 mod live_ipc;
@@ -30,6 +31,7 @@ mod types;
 mod diagnostics_preflight;
 mod workspace_prefs;
 mod sidecar_protocol;
+mod convert_commands;
 mod studio_commands;
 
 use sidecar_protocol::{
@@ -1440,11 +1442,32 @@ fn take_dropped_path_if_valid_workspace(
     if !has_initialized_workspace_layout(&identity.path) {
         return Err(DesktopDiagnostic::new("DF003"));
     }
+    guard.selections.dropped_files.clear();
     Ok(guard
         .selections
         .dropped_file
         .take()
         .map(|path| (identity, path)))
+}
+
+fn take_dropped_paths_if_valid_workspace(
+    prefs: &Mutex<WorkspacePreference>,
+) -> Result<Option<(WorkspaceIdentity, Vec<PathBuf>)>, DesktopDiagnostic> {
+    let mut guard = prefs.lock().map_err(|_| DesktopDiagnostic::new("DF629"))?;
+    let identity = workspace_identity(&guard)?;
+    if !has_initialized_workspace_layout(&identity.path) {
+        return Err(DesktopDiagnostic::new("DF003"));
+    }
+    let single = guard.selections.dropped_file.take();
+    let multi = std::mem::take(&mut guard.selections.dropped_files);
+    let paths = if !multi.is_empty() {
+        multi
+    } else if let Some(path) = single {
+        vec![path]
+    } else {
+        return Ok(None);
+    };
+    Ok(Some((identity, paths)))
 }
 
 
@@ -2650,6 +2673,20 @@ pub fn run() {
             initialize_backend,
             backend_status,
             health_ping,
+            convert_commands::convert_list_presets,
+            convert_commands::convert_check_toolchains,
+            convert_commands::convert_inspect_model,
+            convert_commands::convert_recipes,
+            convert_commands::convert_learn_recipe,
+            convert_commands::convert_preflight,
+            convert_commands::convert_run_model,
+            convert_commands::convert_verify_model,
+            convert_commands::convert_format_schema,
+            convert_commands::convert_format_validate,
+            convert_commands::convert_format_plan,
+            convert_commands::convert_format_run,
+            convert_commands::convert_format_verify,
+            convert_commands::convert_format_inspect,
             workspace_prefs::workspace_check,
             workspace_prefs::workspace_select,
             workspace_prefs::workspace_recent,
@@ -2686,6 +2723,8 @@ pub fn run() {
             export_run,
             diagnostics_preflight::diagnostics_preflight,
             diagnostics_preflight::diagnostics_mic_test,
+            mcp_setup::mcp_setup_status,
+            mcp_setup::mcp_setup_install,
             diagnostics_status,
             diagnostics_doctor,
             diagnostics_verify,
@@ -2746,6 +2785,7 @@ pub fn run() {
             impact_commands::impact_lora_sweep,
             research_map_commands::research_map,
             research_map_commands::research_accept_dropped,
+            research_map_commands::research_accept_dropped_all,
             research_map_commands::research_pick_source,
             research_map_commands::research_pick_sources,
             research_agent_runner::research_agent_models,
@@ -2777,6 +2817,7 @@ pub fn run() {
             studio_weights_stream_bake,
             studio_vector_inspect,
             studio_vector_edit,
+            studio_fork,
             studio_runs_list,
             studio_run_cancel,
             hf_browser_commands::model_store_get_config,
@@ -2861,6 +2902,15 @@ pub fn run() {
                                 }
                             });
                             let payload = attach_dropped_skipped_files(base_payload, extra);
+                            let valid_dropped_paths: Vec<PathBuf> = paths
+                                .iter()
+                                .filter(|p| {
+                                    classify_dropped_file_path(p)
+                                        .map(|item| item.kind != "unsupported")
+                                        .unwrap_or(false)
+                                })
+                                .cloned()
+                                .collect();
                             let preferences = window.state::<Arc<Mutex<WorkspacePreference>>>();
                             if let Ok(mut guard) = preferences.lock() {
                                 guard.selections.dropped_file = if payload.kind != "unsupported" {
@@ -2868,6 +2918,7 @@ pub fn run() {
                                 } else {
                                     None
                                 };
+                                guard.selections.dropped_files = valid_dropped_paths;
                             }
                             let _ = window.app_handle().emit("dataforge:file-dropped", &payload);
                         }

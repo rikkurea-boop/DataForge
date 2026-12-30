@@ -1,9 +1,13 @@
+import { ForkTree } from "./ForkTree";
+import { buildForkComparison } from "./forkCompare";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudioRun } from "../desktopIpc";
 import { getForkHistoryCopy, type ForkHistoryLocale } from "./forkHistoryCopy";
 
 export interface ForkMilestone {
   checkpoint_id: string;
+  runOnly?: boolean;
+  canCapture?: boolean;
   name: string;
   branch_name: string;
   parent_checkpoint_id: string | null;
@@ -14,6 +18,7 @@ export interface ForkMilestone {
   run_id?: string | null;
   note?: string;
   source_label: string;
+  dataset_sha256?: string | null;
   delta_summary: string;
   eval_summary?: string | null;
   evidence_present?: boolean;
@@ -24,12 +29,15 @@ export interface ForkHistoryActionResult {
   ok: boolean;
   message?: string;
   branchName?: string;
+  draftId?: string;
   servingModelChanged?: boolean;
 }
 
 export interface ForkHistoryDrawerProps {
   open: boolean;
   onClose: () => void;
+  onSetup?: (stage: "dataset_audit" | "train") => void;
+  onContinue?: (item: ForkMilestone) => Promise<ForkHistoryActionResult>;
   locale?: ForkHistoryLocale;
   projectName?: string | null;
   milestones: ForkMilestone[];
@@ -50,6 +58,9 @@ export interface ForkHistoryDrawerProps {
 function slugifyBranchSuffix(name: string): string {
   const slug = name
     .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/đ/g, "d")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 28);
@@ -57,14 +68,14 @@ function slugifyBranchSuffix(name: string): string {
 }
 
 export function studioRunsToMilestones(runs: StudioRun[]): ForkMilestone[] {
-  return runs.map((run, idx) => {
+  return runs.map((run) => {
     const cfg = run.config_summary ?? {};
     const branch = typeof cfg.branch_name === "string" && cfg.branch_name.trim()
       ? cfg.branch_name.trim()
       : "main";
     const sourceRunId = typeof cfg.source_run_id === "string" && cfg.source_run_id.trim()
       ? cfg.source_run_id.trim()
-      : (idx + 1 < runs.length ? runs[idx + 1].run_id : null);
+      : null;
     const datasetRef = String(
       cfg.manifest_artifact_id || run.artifacts.sft_jsonl_path || cfg.dataset_digest || run.base_model || "local",
     );
@@ -86,6 +97,12 @@ export function studioRunsToMilestones(runs: StudioRun[]): ForkMilestone[] {
     if (trainLoss) deltaParts.push(trainLoss);
     return {
       checkpoint_id: run.run_id,
+      runOnly: true,
+      canCapture: run.kind === "finetune" && run.execution_mode === "local" &&
+        ["completed", "failed", "cancelled", "paused"].includes(run.status) &&
+        cfg.training_objective === "sft" && !cfg.vaccine_vector_id &&
+        /^[0-9a-f]{40}$/.test(String(cfg.model_revision)) && !!run.artifacts.latest_checkpoint_id,
+      dataset_sha256: typeof cfg.dataset_digest === "string" ? cfg.dataset_digest.replace(/^sha256:/, "") : null,
       name: label,
       branch_name: branch,
       parent_checkpoint_id: sourceRunId,
@@ -105,7 +122,7 @@ export function studioRunsToMilestones(runs: StudioRun[]): ForkMilestone[] {
 
 export function ForkHistoryDrawer({
   open,
-  onClose,
+  onClose, onSetup, onContinue,
   locale = "en",
   projectName,
   milestones,
@@ -113,12 +130,13 @@ export function ForkHistoryDrawer({
   onRevertAndFork,
   onRequestServe,
 }: ForkHistoryDrawerProps) {
+  const vi = locale === "vi";
+  const [trainingId, setTrainingId] = useState<string | null>(null);
   const copy = getForkHistoryCopy(locale);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const [query, setQuery] = useState("");
   const [branchFilter, setBranchFilter] = useState<string>("__all__");
-  const [localMilestones, setLocalMilestones] = useState<ForkMilestone[]>(milestones);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialSelectedId ?? milestones[0]?.checkpoint_id ?? null,
   );
@@ -129,21 +147,29 @@ export function ForkHistoryDrawer({
     tone: "success" | "warning" | "error" | "neutral";
     text: string;
   } | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(onSetup));
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareAId, setCompareAId] = useState<string | null>(null);
+  const [compareBId, setCompareBId] = useState<string | null>(null);
 
+  const opened = useRef(false);
   useEffect(() => {
-    setLocalMilestones(milestones);
-  }, [milestones]);
-
-  useEffect(() => {
-    if (!open) return;
-    const target = initialSelectedId ?? milestones[0]?.checkpoint_id ?? null;
-    setSelectedId(target);
-    setConfirmingServe(false);
-    setFeedback(null);
-    const chosen = milestones.find((m) => m.checkpoint_id === target);
-    setBranchInput(chosen ? `exp/from-${slugifyBranchSuffix(chosen.name)}` : "");
-    searchRef.current?.focus();
-  }, [open, initialSelectedId, milestones]);
+    if (open && (!opened.current || !milestones.some(m => m.checkpoint_id === selectedId))) {
+      setTrainingId(null);
+      setQuery("");
+      setBranchFilter("__all__");
+      const chosen = milestones.find(m => m.checkpoint_id === initialSelectedId) ?? milestones[0];
+      setSelectedId(chosen?.checkpoint_id ?? null);
+      setConfirmingServe(false);
+      setFeedback(null);
+      setBranchInput(chosen ? `exp/from-${slugifyBranchSuffix(chosen.name)}` : "");
+      setCompareAId(chosen?.checkpoint_id ?? null);
+      const other = milestones.find((m) => m.checkpoint_id !== chosen?.checkpoint_id) ?? null;
+      setCompareBId(other?.checkpoint_id ?? null);
+      searchRef.current?.focus();
+    }
+    opened.current = open;
+  }, [open, initialSelectedId, milestones, selectedId]);
 
   useEffect(() => {
     if (!open) return;
@@ -159,15 +185,15 @@ export function ForkHistoryDrawer({
 
   const branches = useMemo(() => {
     const unique = new Set<string>();
-    for (const item of localMilestones) {
+    for (const item of milestones) {
       if (item.branch_name) unique.add(item.branch_name);
     }
     return Array.from(unique).sort((a, b) => a.localeCompare(b));
-  }, [localMilestones]);
+  }, [milestones]);
 
   const filtered = useMemo(() => {
     const norm = query.trim().toLowerCase();
-    return localMilestones.filter((item) => {
+    return milestones.filter((item) => {
       if (branchFilter !== "__all__" && item.branch_name !== branchFilter) return false;
       if (!norm) return true;
       return [
@@ -183,24 +209,80 @@ export function ForkHistoryDrawer({
         .toLowerCase()
         .includes(norm);
     });
-  }, [localMilestones, branchFilter, query]);
+  }, [milestones, branchFilter, query]);
 
   const selected = useMemo(
     () =>
       filtered.find((m) => m.checkpoint_id === selectedId)
-      ?? localMilestones.find((m) => m.checkpoint_id === selectedId)
-      ?? filtered[0]
+      ?? (selectedId === null ? filtered[0] : null)
       ?? null,
-    [filtered, localMilestones, selectedId],
+    [filtered, selectedId],
   );
 
   if (!open) return null;
 
   const handleSelect = (item: ForkMilestone) => {
+    if (submitting) return;
+    setTrainingId(null);
     setSelectedId(item.checkpoint_id);
     setConfirmingServe(false);
     setFeedback(null);
     setBranchInput(`exp/from-${slugifyBranchSuffix(item.name)}`);
+    if (compareMode) {
+      if (!compareAId) {
+        setCompareAId(item.checkpoint_id);
+      } else if (item.checkpoint_id !== compareAId) {
+        setCompareBId(item.checkpoint_id);
+      }
+    }
+  };
+
+  const handleToggleCompare = () => {
+    setCompareMode((prev) => {
+      const next = !prev;
+      if (next) {
+        const aId = selected?.checkpoint_id ?? milestones[0]?.checkpoint_id ?? null;
+        const bId =
+          milestones.find((m) => m.checkpoint_id !== aId)?.checkpoint_id
+          ?? compareBId
+          ?? aId;
+        setCompareAId(compareAId ?? aId);
+        setCompareBId(compareBId && compareBId !== (compareAId ?? aId) ? compareBId : bId);
+      }
+      return next;
+    });
+  };
+
+  const compareA = milestones.find((m) => m.checkpoint_id === compareAId) ?? null;
+  const compareB = milestones.find((m) => m.checkpoint_id === compareBId) ?? null;
+  const unknown = locale === "vi" ? "Chưa đủ dữ liệu để so sánh" : "Insufficient data to compare";
+  const comparison = compareA && compareB && compareA !== compareB ? buildForkComparison(compareA, compareB) : null;
+
+  const continueTraining = async () => {
+    if (!selected || !onContinue || submitting) return;
+    if (!selected.runOnly && trainingId !== selected.checkpoint_id) {
+      setConfirmingServe(false);
+      setTrainingId(selected.checkpoint_id);
+      return;
+    }
+    setTrainingId(null);
+    setSubmitting(true);
+    setFeedback({tone: "neutral", text: selected.runOnly
+      ? (vi ? "Đang kiểm tra mốc…" : "Checking checkpoint…")
+      : (vi ? "Đang khôi phục và huấn luyện trên máy…" : "Restoring and training locally…")});
+    try {
+      const result = await onContinue(selected);
+      if (!result.ok || !result.draftId) throw new Error(result.message || copy.actionFailed);
+      setSelectedId(result.draftId);
+      setBranchInput("");
+      setQuery("");
+      setBranchFilter("__all__");
+      setFeedback({tone: "success", text: result.message || result.draftId});
+    } catch (error) {
+      setFeedback({tone: "error", text: error instanceof Error ? error.message : copy.actionFailed});
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleRevertAndFork = async () => {
@@ -227,20 +309,11 @@ export function ForkHistoryDrawer({
           tone: "success",
           text: result?.message || copy.revertSuccess(result?.branchName || cleanBranch),
         });
-      } else {
-        const synthetic: ForkMilestone = {
-          ...selected,
-          checkpoint_id: `${selected.checkpoint_id}-branch-${Date.now()}`,
-          name: `${selected.name} (${cleanBranch})`,
-          branch_name: cleanBranch,
-          parent_checkpoint_id: selected.checkpoint_id,
-          forked_from_checkpoint_id: selected.checkpoint_id,
-          is_serving: false,
-          is_draft: true,
-          delta_summary: `Forked from ${selected.name}`,
-        };
-        setLocalMilestones((prev) => [synthetic, ...prev]);
-        setFeedback({ tone: "success", text: copy.revertSuccess(cleanBranch) });
+        if (result?.draftId) {
+          setSelectedId(result.draftId);
+          setBranchInput("");
+          setQuery("");
+        }
       }
       setBranchFilter("__all__");
     } catch (err) {
@@ -277,15 +350,6 @@ export function ForkHistoryDrawer({
           tone: "success",
           text: result?.message || copy.serveSuccess(selected.name),
         });
-        setConfirmingServe(false);
-      } else {
-        setLocalMilestones((prev) =>
-          prev.map((m) => ({
-            ...m,
-            is_serving: m.checkpoint_id === selected.checkpoint_id,
-          })),
-        );
-        setFeedback({ tone: "success", text: copy.serveSuccess(selected.name) });
         setConfirmingServe(false);
       }
     } catch (err) {
@@ -340,19 +404,21 @@ export function ForkHistoryDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={copy.drawerTitle}
+        data-fullscreen={isFullscreen ? "true" : "false"}
         style={{
-          width: "min(760px, 100%)",
+          width: isFullscreen ? "100vw" : "min(980px, 100%)",
           maxWidth: "100%",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
+          height: isFullscreen ? "100vh" : "100%",
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          alignContent: "start",
           background: "var(--surface)",
           color: "var(--text-primary)",
-          borderLeft: "1px solid var(--line)",
+          borderLeft: isFullscreen ? "none" : "1px solid var(--line)",
           boxSizing: "border-box",
           overflowX: "hidden",
           overflowY: "auto",
-          padding: 16,
+          padding: isFullscreen ? "16px 20px" : 16,
           gap: 12,
         }}
       >
@@ -377,18 +443,49 @@ export function ForkHistoryDrawer({
                 <span className="d5-badge" style={{ ...wrapWord }}>{projectName}</span>
               )}
               <span className="d5-badge" style={{ ...wrapWord }}>
-                {copy.countSummary(filtered.length, localMilestones.length)}
+                {copy.countSummary(filtered.length, milestones.length)}
               </span>
             </div>
             <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-secondary)", ...wrapWord }}>
               {copy.drawerSubtitle}
             </p>
           </div>
-          <button type="button" className="secondary-action" onClick={onClose}>
-            {copy.closeLabel}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="fork-compare-toggle"
+              aria-pressed={compareMode}
+              onClick={handleToggleCompare}
+              style={{
+                background: compareMode ? "var(--accent-soft)" : undefined,
+                borderColor: compareMode ? "var(--accent-border)" : undefined,
+                color: compareMode ? "var(--accent-strong)" : undefined,
+              }}
+            >
+              {compareMode ? copy.compareExit : copy.compareToggle}
+            </button>
+            <button
+              type="button"
+              className="secondary-action"
+              data-testid="fork-fullscreen-toggle"
+              aria-pressed={isFullscreen}
+              onClick={() => setIsFullscreen((prev) => !prev)}
+            >
+              {isFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
+            </button>
+            <button type="button" className="secondary-action" onClick={onClose}>
+              {copy.closeLabel}
+            </button>
+          </div>
         </div>
 
+        {onSetup && <div className="d5-actions">
+          <button type="button" className="secondary-action" disabled={submitting}
+            onClick={() => { onClose(); onSetup("dataset_audit"); }}>{vi ? "Nhập dữ liệu" : "Import data"}</button>
+          <button type="button" className="secondary-action" disabled={submitting}
+            onClick={() => { onClose(); onSetup("train"); }}>{vi ? "Cấu hình lần chạy mới" : "Configure new run"}</button>
+        </div>}
         {!onRevertAndFork && !onRequestServe && (
           <div
             style={{
@@ -465,99 +562,193 @@ export function ForkHistoryDrawer({
           </div>
         </div>
 
-        <ul
-          aria-label={copy.drawerTitle}
-          data-testid="fork-milestone-list"
-          style={{
-            listStyle: "none",
-            margin: 0,
-            padding: 4,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            maxHeight: 260,
-            overflowY: "auto",
-            overflowX: "hidden",
-            border: "1px solid var(--line-soft)",
-            borderRadius: 8,
-            background: "var(--surface-recessed)",
-            boxSizing: "border-box",
-          }}
-        >
-          {filtered.length === 0 ? (
-            <li style={{ padding: 12, fontSize: 12, color: "var(--text-tertiary)", ...wrapWord }}>
-              {copy.emptyState}
-            </li>
-          ) : (
-            filtered.map((item) => {
-              const isSelected = selected?.checkpoint_id === item.checkpoint_id;
-              return (
-                <li key={item.checkpoint_id} style={{ minWidth: 0 }}>
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelect(item)}
-                    style={{
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                      textAlign: "left",
-                      padding: "8px 10px",
-                      borderRadius: 6,
-                      border: `1px solid ${isSelected ? "var(--accent-border)" : "var(--line-soft)"}`,
-                      background: isSelected ? "var(--accent-soft)" : "var(--surface-elevated)",
-                      cursor: "pointer",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 3,
-                      minWidth: 0,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 6,
-                        minWidth: 0,
-                      }}
-                    >
-                      <strong style={{ fontSize: 13, ...wrapWord }}>{item.name}</strong>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                        <span className="d5-badge">{item.branch_name}</span>
-                        {item.is_serving && (
-                          <span
-                            className="d5-badge"
-                            style={{ color: "var(--success-strong)", borderColor: "var(--success-strong)" }}
-                          >
-                            {copy.servingBadge}
-                          </span>
-                        )}
-                        {item.is_draft && (
-                          <span className="d5-badge">{copy.draftBadge}</span>
-                        )}
+        <ForkTree
+          items={filtered}
+          selected={selected?.checkpoint_id}
+          locale={locale}
+          onSelect={handleSelect}
+          fullscreen={isFullscreen}
+          compareMode={compareMode}
+          compareIds={compareMode ? [compareAId, compareBId] : undefined}
+        />
+
+        {compareMode && (
+          <section
+            data-testid="fork-compare-panel"
+            aria-label={copy.compareTitle}
+            style={{
+              border: "1px solid var(--line)",
+              borderRadius: 10,
+              background: "var(--surface-elevated)",
+              padding: 12,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              boxSizing: "border-box",
+              minWidth: 0,
+              maxWidth: "100%",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>{copy.compareTitle}</h3>
+                <p style={{ margin: "2px 0 0", fontSize: 11, color: "var(--text-secondary)" }}>
+                  {copy.comparePickHint}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary-action"
+                data-testid="fork-compare-swap"
+                onClick={() => {
+                  setCompareAId(compareBId);
+                  setCompareBId(compareAId);
+                }}
+              >
+                {copy.compareSwap}
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, minWidth: 0 }}>
+                <span style={{ fontWeight: 700, color: "var(--accent-strong)" }}>A · {copy.compareSlotA}</span>
+                <select
+                  data-testid="fork-compare-select-a"
+                  value={compareAId ?? ""}
+                  onChange={(e) => setCompareAId(e.currentTarget.value || null)}
+                  style={{ padding: "6px 8px", fontSize: 12, minWidth: 0 }}
+                >
+                  {milestones.map((item) => (
+                    <option disabled={item.checkpoint_id === compareBId} key={item.checkpoint_id} value={item.checkpoint_id}>
+                      {item.name} ({item.branch_name})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, minWidth: 0 }}>
+                <span style={{ fontWeight: 700, color: "var(--warning-strong)" }}>B · {copy.compareSlotB}</span>
+                <select
+                  data-testid="fork-compare-select-b"
+                  value={compareBId ?? ""}
+                  onChange={(e) => setCompareBId(e.currentTarget.value || null)}
+                  style={{ padding: "6px 8px", fontSize: 12, minWidth: 0 }}
+                >
+                  {milestones.map((item) => (
+                    <option disabled={item.checkpoint_id === compareAId} key={item.checkpoint_id} value={item.checkpoint_id}>
+                      {item.name} ({item.branch_name})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {comparison && (
+              <div style={{ display: "grid", gap: 8, fontSize: 12, minWidth: 0 }}>
+                <div style={{ borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
+                  <strong>{copy.compareSectionLineage}</strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8, marginTop: 4 }}>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--accent-border)", background: "var(--surface)", ...wrapWord }}>
+                      <div><strong>A:</strong> {comparison.a.name} <code>{comparison.a.checkpoint_id}</code></div>
+                      <div>{copy.branchLabel}: <strong>{comparison.a.branch_name}</strong> · {copy.parentLabel}: <code>{comparison.parentA ?? copy.rootParent}</code></div>
+                      <div>{comparison.a.is_serving ? `● ${copy.servingBadge}` : "—"}</div>
+                    </div>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--warning-strong)", background: "var(--surface)", ...wrapWord }}>
+                      <div><strong>B:</strong> {comparison.b.name} <code>{comparison.b.checkpoint_id}</code></div>
+                      <div>{copy.branchLabel}: <strong>{comparison.b.branch_name}</strong> · {copy.parentLabel}: <code>{comparison.parentB ?? copy.rootParent}</code></div>
+                      <div>{comparison.b.is_serving ? `● ${copy.servingBadge}` : "—"}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{copy.compareSectionDataset}</strong>
+                    <span className="d5-badge">{comparison.sameDataset === null ? unknown : comparison.sameDataset ? copy.compareSameBadge : copy.compareDiffBadge}</span>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8, marginTop: 4 }}>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <strong>A:</strong> {comparison.a.source_label}
+                    </div>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <strong>B:</strong> {comparison.b.source_label}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{copy.compareSectionConfig}</strong>
+                    <span className="d5-badge">
+                      {!comparison.configRows.length ? unknown : comparison.changedConfigCount > 0 ? `${comparison.changedConfigCount} ${copy.compareDiffBadge.toLowerCase()}` : copy.compareSameBadge}
+                    </span>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8, marginTop: 4 }}>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <strong>A:</strong> {comparison.a.delta_summary}
+                    </div>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <strong>B:</strong> {comparison.b.delta_summary}
+                    </div>
+                  </div>
+                  {comparison.configRows.length === 0 ? (
+                    <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--text-tertiary)" }}>{copy.compareNoConfigKeys}</p>
+                  ) : (
+                    <div style={{ overflowX: "auto", marginTop: 6 }}>
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+                        <thead>
+                          <tr style={{ textAlign: "left", borderBottom: "1px solid var(--line-soft)" }}>
+                            <th style={{ padding: "4px 6px" }}>Key</th>
+                            <th style={{ padding: "4px 6px", color: "var(--accent-strong)" }}>A</th>
+                            <th style={{ padding: "4px 6px", color: "var(--warning-strong)" }}>B</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {comparison.configRows.map((row) => (
+                            <tr
+                              key={row.key}
+                              data-changed={row.changed ? "true" : "false"}
+                              style={{
+                                borderBottom: "1px solid var(--line-soft)",
+                                background: row.changed ? "var(--colab-amber-soft)" : undefined,
+                              }}
+                            >
+                              <td style={{ padding: "4px 6px", fontFamily: "var(--font-mono)" }}>{row.key}</td>
+                              <td style={{ padding: "4px 6px", fontFamily: "var(--font-mono)", ...wrapWord }}>{row.valueA}</td>
+                              <td style={{ padding: "4px 6px", fontFamily: "var(--font-mono)", ...wrapWord }}>{row.valueB}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ borderTop: "1px solid var(--line-soft)", paddingTop: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{copy.compareSectionResults}</strong>
+                    <span className="d5-badge">{comparison.sameEval === null ? unknown : comparison.sameEval ? copy.compareSameBadge : copy.compareDiffBadge}</span>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8, marginTop: 4 }}>
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <div><strong>A:</strong> {comparison.a.eval_summary || copy.noEval}</div>
+                      <div style={{ color: "var(--text-secondary)" }}>
+                        {comparison.a.evidence_present ? copy.evidenceReady : copy.evidenceMissing}
                       </div>
+                      <div style={{ color: "var(--text-secondary)" }}>{copy.noteLabel}: {comparison.a.note || copy.noNote}</div>
                     </div>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontFamily: "var(--font-mono)",
-                        color: "var(--text-tertiary)",
-                        ...wrapWord,
-                      }}
-                    >
-                      {item.checkpoint_id} · {copy.parentLabel}: {item.parent_checkpoint_id || copy.rootParent}
+                    <div style={{ padding: 8, borderRadius: 6, border: "1px solid var(--line-soft)", background: "var(--surface)", ...wrapWord }}>
+                      <div><strong>B:</strong> {comparison.b.eval_summary || copy.noEval}</div>
+                      <div style={{ color: "var(--text-secondary)" }}>
+                        {comparison.b.evidence_present ? copy.evidenceReady : copy.evidenceMissing}
+                      </div>
+                      <div style={{ color: "var(--text-secondary)" }}>{copy.noteLabel}: {comparison.b.note || copy.noNote}</div>
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--text-secondary)", ...wrapWord }}>
-                      {item.source_label}
-                    </div>
-                  </button>
-                </li>
-              );
-            })
-          )}
-        </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {feedback && (
           <div
@@ -608,7 +799,7 @@ export function ForkHistoryDrawer({
                   <strong>{copy.branchLabel}:</strong> {selected.branch_name} ·{" "}
                   <strong>{copy.parentLabel}:</strong>{" "}
                   <code style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
-                    {selected.parent_checkpoint_id || copy.rootParent}
+                    {selected.parent_checkpoint_id || selected.forked_from_checkpoint_id || (selected.runOnly ? "—" : copy.rootParent)}
                   </code>
                 </div>
                 <div style={wrapWord}>
@@ -643,6 +834,19 @@ export function ForkHistoryDrawer({
                   minWidth: 0,
                 }}
               >
+                {onContinue && <div style={{flex: "1 1 220px", padding: 10, border: "1px solid var(--line)", borderRadius: 8}}>
+                  <strong>{vi ? "Huấn luyện trên máy" : "Local training"}</strong>
+                  <p>{selected.runOnly
+                    ? (vi ? "Cần lần chạy SFT cục bộ đã dừng, có mã phiên bản và đủ tệp khôi phục." : "Capture a local SFT run with complete recovery files.")
+                    : (vi ? "Tiếp tục từ mốc đầu nhánh. Nếu đang xem mốc cũ, hãy tạo nhánh thử trước." : "Resume from the branch head. Fork older milestones first.")}</p>
+                  <button type="button" className="primary-action" disabled={submitting || (selected.runOnly && !selected.canCapture)} onClick={() => void continueTraining()}>
+                    {selected.runOnly ? (vi ? "Lưu mốc" : "Save checkpoint")
+                      : trainingId === selected.checkpoint_id ? (vi ? "Xác nhận chạy trên máy" : "Confirm local training")
+                      : (vi ? "Huấn luyện tiếp" : "Resume training")}
+                  </button>
+                  {trainingId && <button type="button" className="secondary-action" onClick={() => setTrainingId(null)}>
+                    {copy.serveCancelButton}</button>}
+                </div>}
                 {/* Action 1: Revert & Branch (safe — never changes served model) */}
                 <div
                   data-testid="revert-fork-card"
@@ -668,6 +872,7 @@ export function ForkHistoryDrawer({
                       {copy.revertCardHint}
                     </div>
                   </div>
+                  {selected.runOnly && <small>{locale === "vi" ? "Lần chạy này chưa có mốc đã lưu để tạo nhánh." : "This run has no saved checkpoint to fork."}</small>}
                   <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11, minWidth: 0 }}>
                     <span>{copy.branchInputLabel}</span>
                     <input
@@ -687,7 +892,7 @@ export function ForkHistoryDrawer({
                   <button
                     type="button"
                     className="secondary-action"
-                    disabled={submitting}
+                    disabled={submitting || !onRevertAndFork || selected.runOnly || !branchInput.trim()}
                     onClick={() => void handleRevertAndFork()}
                     style={{
                       alignSelf: "flex-start",
@@ -732,9 +937,10 @@ export function ForkHistoryDrawer({
                     <button
                       type="button"
                       className="secondary-action"
-                      disabled={submitting || selected.is_serving}
+                      disabled={submitting || selected.is_serving || (selected.runOnly && !!onRequestServe)}
                       onClick={() => {
                         setFeedback(null);
+                        setTrainingId(null);
                         setConfirmingServe(true);
                       }}
                       style={{
@@ -768,6 +974,7 @@ export function ForkHistoryDrawer({
                       <div style={{ fontSize: 11, color: "var(--text-secondary)", ...wrapWord }}>
                         {copy.serveConfirmBody(selected.name)}
                       </div>
+                      {!onRequestServe && <small>{locale === "vi" ? "Chưa kết nối dịch vụ đổi mô hình." : "Model switching is unavailable."}</small>}
                       {!selected.evidence_present && (
                         <div style={{ fontSize: 11, fontWeight: 600, color: "var(--danger-strong)", ...wrapWord }}>
                           {copy.serveBlockedNoEvidence}
@@ -777,7 +984,7 @@ export function ForkHistoryDrawer({
                         <button
                           type="button"
                           className="secondary-action"
-                          disabled={submitting || !selected.evidence_present}
+                          disabled={submitting || !onRequestServe || !selected.evidence_present}
                           onClick={() => void handleConfirmServe()}
                           style={{
                             borderColor: "var(--warning-strong)",

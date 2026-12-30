@@ -45,6 +45,11 @@ from ..impact.verification_scope import (
 )
 from ..state.locks import LocalFileLock
 from ..studio.models import atomic_write_text
+from ..verification_core import (
+    VerificationBundle,
+    VerificationRequest,
+    evaluate_bundle,
+)
 from .conflict_resolution import BudgetLimit, load_conflict_ledger
 from .discovery import (
     NegativeResultRecord,
@@ -71,12 +76,27 @@ DEEP_WEIGHT_SURGERY_OPS = frozenset(
     {
         "weight_surgery",
         "deep_weight_surgery",
+        "deep_weight_edit",
         "raw_weight_patch",
         "direct_tensor_edit",
         "in_place_weight_mutation",
         "layer_surgery",
         "raw_weights_edit",
         "tensor_surgery",
+        # DF-116 provides a separate merge UI; the core lab engine keeps these blocked.
+        "weight_merge",
+        "weight_merging",
+        "merge_stack",
+        "model_merge",
+        "tensor_merge",
+        "lora_surgery",
+        "spectral_surgery",
+        "tsv_m",
+        "iso_c",
+        "ties",
+        "dare",
+        "laser",
+        "rank_reduction",
     }
 )
 
@@ -240,7 +260,12 @@ def _detect_deep_weight_surgery(
                 "invalid_field", "requested_ops entries must be strings"
             )
         norm_op = _norm_token(raw_op).replace("-", "_").replace(" ", "_")
-        if norm_op in DEEP_WEIGHT_SURGERY_OPS or "weight_surgery" in norm_op:
+        if (
+            norm_op in DEEP_WEIGHT_SURGERY_OPS
+            or "weight_surgery" in norm_op
+            or "weight_merge" in norm_op
+            or "merge_stack" in norm_op
+        ):
             reasons.append(f"op:{raw_op.strip()}")
     return sorted(set(reasons))
 
@@ -542,6 +567,144 @@ def _validate_evaluator_separation(
     if forbidden_digests:
         return True, []
     return False, ["train_eval_digest_cross_check_missing"]
+
+
+def _verify_eval_output_integrity(
+    *,
+    raw_eval: Mapping[str, Any],
+    evaluator: IndependentEvaluatorSpec,
+    baseline: BaselineSpec,
+) -> None:
+    """Fail-closed integrity checks on evaluator output before comparing against control."""
+    if "eval_digest" in raw_eval and not hmac.compare_digest(
+        _require_sha256(raw_eval["eval_digest"], "eval_result.eval_digest"),
+        evaluator.eval_digest,
+    ):
+        raise HypothesisLabError(
+            "eval_digest_mismatch",
+            "Evaluator output eval_digest does not match declared IndependentEvaluatorSpec.",
+        )
+    if (
+        "scoring_version" in raw_eval
+        and str(raw_eval["scoring_version"]).strip() != evaluator.scoring_version
+    ):
+        raise HypothesisLabError(
+            "scoring_version_mismatch",
+            "Evaluator output scoring_version does not match declared IndependentEvaluatorSpec.",
+        )
+    if "holdout_isolated" in raw_eval and raw_eval["holdout_isolated"] is not True:
+        raise HypothesisLabError(
+            "data_leakage_rejected",
+            "Evaluator reported holdout_isolated=False; held-out evaluation is required.",
+        )
+    if "eval_split" in raw_eval and _norm_token(raw_eval["eval_split"]) != _norm_token(
+        evaluator.eval_split
+    ):
+        raise HypothesisLabError(
+            "eval_split_mismatch",
+            f"Evaluator output eval_split {raw_eval['eval_split']!r} does not match "
+            f"declared eval_split {evaluator.eval_split!r}.",
+        )
+    forbidden_eval_digests: list[str] = []
+    if raw_eval.get("train_dataset_digest"):
+        forbidden_eval_digests.append(
+            _require_sha256(raw_eval["train_dataset_digest"], "eval_result.train_dataset_digest")
+        )
+    raw_tuning = raw_eval.get("tuning_dataset_digests")
+    if raw_tuning is not None:
+        if not isinstance(raw_tuning, list):
+            raise HypothesisLabError(
+                "invalid_field", "eval_result.tuning_dataset_digests must be a list of SHA-256 digests"
+            )
+        forbidden_eval_digests.extend(
+            _require_sha256(d, f"eval_result.tuning_dataset_digests[{idx}]")
+            for idx, d in enumerate(raw_tuning)
+        )
+    for digest in forbidden_eval_digests:
+        if hmac.compare_digest(evaluator.eval_digest, digest):
+            raise HypothesisLabError(
+                "data_leakage_rejected",
+                "Evaluator output reports a training/tuning digest matching eval_digest.",
+            )
+    if "baseline_eval_digest" in raw_eval and not hmac.compare_digest(
+        _require_sha256(raw_eval["baseline_eval_digest"], "eval_result.baseline_eval_digest"),
+        evaluator.eval_digest,
+    ):
+        raise HypothesisLabError(
+            "baseline_eval_mismatch",
+            "Baseline evaluation digest in evaluator output does not match eval_digest.",
+        )
+    if (
+        "baseline_scoring_version" in raw_eval
+        and str(raw_eval["baseline_scoring_version"]).strip() != evaluator.scoring_version
+    ):
+        raise HypothesisLabError(
+            "baseline_scoring_mismatch",
+            "Baseline scoring_version in evaluator output does not match evaluator scoring_version.",
+        )
+    if (
+        "baseline_method_id" in raw_eval
+        and _norm_token(raw_eval["baseline_method_id"])
+        != _norm_token(baseline.baseline_method_id)
+    ):
+        raise HypothesisLabError(
+            "baseline_method_mismatch",
+            f"Evaluator output baseline_method_id {raw_eval['baseline_method_id']!r} does not "
+            f"match declared baseline '{baseline.baseline_method_id}'.",
+        )
+
+
+def _run_independent_verification(
+    *,
+    root: Path,
+    run_id: str,
+    scope: Mapping[str, Any],
+    proof_receipt: Mapping[str, Any] | None = None,
+    current_implementation_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Invoke pure-stdlib `verification_core.evaluate_bundle` independently."""
+    artifact_hashes = {
+        str(inp["path_or_id"]): str(inp["sha256"])
+        for inp in scope.get("inputs") or ()
+        if isinstance(inp, Mapping) and inp.get("path_or_id") and inp.get("sha256")
+    }
+    evidence_hashes = {
+        str(ref["id"]): str(ref["sha256"])
+        for ref in scope.get("evidence_refs") or ()
+        if isinstance(ref, Mapping) and ref.get("id") and ref.get("sha256")
+    }
+    requests: list[VerificationRequest] = [
+        VerificationRequest(
+            request_id=f"{run_id}-scope",
+            kind="scope",
+            payload={"scope": dict(scope)},
+            artifact_hashes=artifact_hashes or None,
+            evidence_hashes=evidence_hashes or None,
+            strict=True,
+        )
+    ]
+    if isinstance(proof_receipt, Mapping):
+        requests.append(
+            VerificationRequest(
+                request_id=f"{run_id}-receipt",
+                kind="receipt",
+                payload={"receipt": dict(proof_receipt)},
+                workspace_root=str(root),
+                current_implementation_sha256=current_implementation_sha256,
+                strict=True,
+            )
+        )
+    bundle = VerificationBundle(bundle_id=f"df140-{run_id}", requests=tuple(requests))
+    report = evaluate_bundle(bundle)
+    return {
+        "engine": "verification_core",
+        "bundle_id": report.bundle_id,
+        "verdict": report.verdict,
+        "ok": bool(report.ok),
+        "content_sha256": report.content_sha256,
+        "blocking_reasons": list(report.blocking_reasons),
+        "not_checked": list(report.not_checked),
+    }
 
 
 def _build_lab_verification_scope(
@@ -1046,6 +1209,7 @@ def propose_hypothesis_experiment(
             "runs": [],
             "latest_outcome": None,
             "proof_check": None,
+            "independent_verification": None,
             "negative_result_refs": [],
             "verification_scope": scope,
             "audit_log": [
@@ -1602,6 +1766,53 @@ def run_hypothesis_experiment(
         }
         artifact = dict(experiment_fn(exp_context)) if experiment_fn is not None else {}
 
+        # Defense-in-depth: block deep weight edits / DF-116 merge ops even if reported by a trial.
+        artifact_ops_raw = artifact.get("ops_performed")
+        if artifact_ops_raw is None:
+            artifact_ops_raw = artifact.get("requested_ops")
+        artifact_ops: list[str] = []
+        if artifact_ops_raw is not None:
+            if not isinstance(artifact_ops_raw, (list, tuple)):
+                raise HypothesisLabError(
+                    "invalid_field", "artifact ops_performed/requested_ops must be a list of strings"
+                )
+            artifact_ops = list(artifact_ops_raw)
+        artifact_surgery_reasons = _detect_deep_weight_surgery(
+            weight_surgery_requested=bool(
+                artifact.get("weight_surgery_performed") or artifact.get("weight_surgery_requested")
+            ),
+            requested_ops=artifact_ops,
+        )
+        if artifact_surgery_reasons:
+            now = _now_iso()
+            new_rev = current_rev + 1
+            record["status"] = "deferred_waiting_df116"
+            record["reason_code"] = "deferred_waiting_df116"
+            record["blocked"] = True
+            record["deferred_on"] = "DF-116"
+            record["execution_allowed"] = False
+            record["surgery_reasons"] = sorted(
+                set(record.get("surgery_reasons") or []) | set(artifact_surgery_reasons)
+            )
+            record["model_swap_triggered"] = False
+            record["auto_promoted"] = False
+            record["revision"] = new_rev
+            record["updated_at"] = now
+            record["audit_log"].append(
+                {
+                    "event": "run_blocked_df116",
+                    "status": "deferred_waiting_df116",
+                    "reason_code": "deferred_waiting_df116",
+                    "surgery_reasons": artifact_surgery_reasons,
+                    "recorded_at": now,
+                    "revision": new_rev,
+                }
+            )
+            snapshot = _public_snapshot(record)
+            record["idempotency_index"][idem_key] = {"action": "run", "response": snapshot}
+            _write_experiment(path, record)
+            return _public_snapshot(record)
+
         if evaluator_fn is not None:
             raw_eval = dict(evaluator_fn(artifact, eval_obj.to_dict()))
         elif eval_result is not None:
@@ -1651,23 +1862,12 @@ def run_hypothesis_experiment(
             }
             scope_verdict = "INCONCLUSIVE"
         else:
-            # Verify evaluator output didn't claim a different eval_digest or scoring_version.
-            if "eval_digest" in raw_eval and not hmac.compare_digest(
-                _require_sha256(raw_eval["eval_digest"], "eval_result.eval_digest"),
-                eval_obj.eval_digest,
-            ):
-                raise HypothesisLabError(
-                    "eval_digest_mismatch",
-                    "Evaluator output eval_digest does not match declared IndependentEvaluatorSpec.",
-                )
-            if (
-                "scoring_version" in raw_eval
-                and str(raw_eval["scoring_version"]).strip() != eval_obj.scoring_version
-            ):
-                raise HypothesisLabError(
-                    "scoring_version_mismatch",
-                    "Evaluator output scoring_version does not match declared IndependentEvaluatorSpec.",
-                )
+            # Verify evaluator output integrity, held-out isolation, and control parity.
+            _verify_eval_output_integrity(
+                raw_eval=raw_eval,
+                evaluator=eval_obj,
+                baseline=base_obj,
+            )
             outcome, reason_code, metrics = _classify_comparison(
                 baseline=base_obj,
                 eval_output=raw_eval,
@@ -1726,16 +1926,56 @@ def run_hypothesis_experiment(
             extra_not_checked=extra_not_checked,
         )
 
+        # Independently verify the DF-126 scope (and proof receipt if supplied) via verification_core.
+        independent_verification = _run_independent_verification(
+            root=root,
+            run_id=run_id,
+            scope=scope,
+            proof_receipt=proof_receipt,
+            current_implementation_sha256=current_implementation_sha256,
+        )
+        if outcome == "supported" and (
+            independent_verification["ok"] is not True
+            or independent_verification["verdict"] != "PASS"
+        ):
+            outcome = "UNVERIFIED"
+            reason_code = "independent_verifier_rejected"
+            scope_verdict = "UNVERIFIED"
+            extra_not_checked.append("independent_verifier_rejected")
+            scope = _build_lab_verification_scope(
+                method="paired_eval" if metrics.get("sample_count", 0) > 0 else "simulation_only",
+                verdict=scope_verdict,
+                sample_count=int(metrics.get("sample_count", 0)),
+                evaluator=eval_obj,
+                baseline=base_obj,
+                evidence_payload={
+                    "run_id": run_id,
+                    "outcome": outcome,
+                    "reason_code": reason_code,
+                    "metrics": metrics,
+                    "budget_usage": usage,
+                    "independent_verification": independent_verification,
+                },
+                evidence_id=run_id,
+                holdout_isolated=holdout_isolated,
+                model_id=record.get("model_id", "unspecified_model"),
+                model_sha256=record.get("model_sha256", ""),
+                train_dataset_digest=eff_train_digest or eval_obj.train_dataset_digest,
+                extra_not_checked=extra_not_checked,
+            )
+
         new_rev = current_rev + 1
         record["budget_usage"] = usage
         record["status"] = outcome
         record["reason_code"] = reason_code
+        record["independent_verification"] = independent_verification
         record["latest_outcome"] = {
             "run_id": run_id,
             "outcome": outcome,
             "reason_code": reason_code,
             "verdict": scope_verdict,
             "metrics": metrics,
+            "independent_verification": independent_verification,
         }
         record["runs"].append(
             {
@@ -1746,6 +1986,7 @@ def run_hypothesis_experiment(
                 "metrics": metrics,
                 "budget_usage": copy.deepcopy(usage),
                 "proof_check": copy.deepcopy(proof_check) if proof_check is not None else None,
+                "independent_verification": independent_verification,
                 "recorded_at": now,
             }
         )

@@ -3,6 +3,7 @@ import { type WorkspaceResult } from "../desktopIpc";
 import type { TranslationKey } from "../i18n";
 
 export type Theme = "system" | "light" | "dark" | "amber";
+export type UiMode = "simple" | "pro";
 export type OnboardingStep = "welcome" | "workspace" | "readiness" | null;
 export type RouteId =
   | "home"

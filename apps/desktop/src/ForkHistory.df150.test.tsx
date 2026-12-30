@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type StudioOverview, type StudioRun, desktopIpc } from "./desktopIpc";
 import { LanguageProvider, useI18n } from "./i18n";
-import { ForkHistoryDrawer, type ForkMilestone } from "./studio/ForkHistoryDrawer";
+import { ForkHistoryDrawer, studioRunsToMilestones, type ForkMilestone } from "./studio/ForkHistoryDrawer";
 import { RunHistoryCell } from "./studio/RunHistoryCell";
 
 afterEach(cleanup);
@@ -150,7 +150,7 @@ describe("DF-150 ForkHistoryDrawer & RunHistoryCell integration", () => {
     expect(onRequestServe).not.toHaveBeenCalled();
 
     // Action 2: Use This Model opens confirmation; Cancel leaves served model untouched
-    const serveCard = within(dialog).getByTestId("serve-model-card");
+    let serveCard = within(dialog).getByTestId("serve-model-card");
     expect(within(serveCard).getByText(/Changes served model/)).toBeTruthy();
     fireEvent.click(within(serveCard).getByRole("button", { name: "Use This Model" }));
     const confirmPanel = within(serveCard).getByTestId("serve-confirm-panel");
@@ -172,6 +172,7 @@ describe("DF-150 ForkHistoryDrawer & RunHistoryCell integration", () => {
     // Select M3 (missing evidence) -> Confirm & Serve must be disabled
     fireEvent.change(within(dialog).getByRole("searchbox"), { target: { value: "iteration 3" } });
     fireEvent.click(within(list).getByRole("button", { name: /M3/ }));
+    serveCard = within(dialog).getByTestId("serve-model-card");
     fireEvent.click(within(serveCard).getByRole("button", { name: "Use This Model" }));
     const confirmBtn = within(serveCard).getByRole("button", { name: "Confirm & Serve" }) as HTMLButtonElement;
     expect(confirmBtn.disabled).toBe(true);
@@ -209,4 +210,20 @@ describe("DF-150 ForkHistoryDrawer & RunHistoryCell integration", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Dùng bản này" }));
     expect(within(dialog).getByRole("button", { name: "Hủy" })).toBeTruthy();
   });
+});
+
+it("traces only recorded ancestry across sibling branches, including after filtering", () => {
+  const nodes = makeMilestones(4);
+  nodes[0].parent_checkpoint_id = "ckpt-m2";
+  nodes[0].branch_name = "retry";
+  render(<ForkHistoryDrawer open milestones={nodes} onClose={vi.fn()} />);
+  const map = screen.getByTestId("fork-milestone-list");
+  expect(map.querySelectorAll("path")).toHaveLength(3);
+  fireEvent.click(within(map).getByText("M4"));
+  expect(map.querySelectorAll("path.traced")).toHaveLength(2);
+  expect(within(map).getByText("M3").parentElement).not.toHaveClass("traced");
+  expect(screen.getByRole("button", {name:"Revert & Branch"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", {name:"retry"}));
+  expect(map.querySelectorAll("path")).toHaveLength(0);
+  expect(studioRunsToMilestones(makeRuns(3)).every(m => !m.parent_checkpoint_id)).toBe(true);
 });

@@ -268,7 +268,7 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
         }
     ) | _FINETUNE_PHASE_ONE_KEYS,
     "studio.local.probe": frozenset({"python_executable"}),
-    "studio.finetune.launch": frozenset({"lisa_layers", "pro_config"}) | _FINETUNE_PHASE_ONE_KEYS,
+    "studio.finetune.launch": frozenset({"lisa_layers", "pro_config", "model_revision"}) | _FINETUNE_PHASE_ONE_KEYS,
     "studio.pairs.export_preference": frozenset({"trait", "output_name"}),
     "studio.eval.diff_runs": frozenset({"metrics"}),
     "studio.eval.run_rubric": frozenset({
@@ -793,6 +793,8 @@ def _is_optional_empty_field(
 
 
 def _validate_studio_field(method: str, key: str, item: str) -> None:
+    if method == "studio.finetune.launch" and key == "model_revision" and not re.fullmatch("[0-9a-f]{40}", item):
+        raise ProtocolFault("DF618")
     if key == "execution_mode" and item and item not in {"colab_api", "notebook_fallback", "local", "local_mlx", "ssh_remote", "kaggle_api"}:
         raise ProtocolFault("DF618")
     if key == "local_device" and item and item not in {"auto", "cuda", "mps", "cpu"}:

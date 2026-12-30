@@ -40,6 +40,7 @@ describe("DF-122 ProjectLibraryPanel", () => {
         clear: () => storage.clear(),
       },
     });
+    window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
     window.location.hash = "#/";
   });
   afterEach(() => {

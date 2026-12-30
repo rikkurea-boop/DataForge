@@ -14,7 +14,7 @@ afterEach(() => {
   invoke.mockReset();
 });
 
-it.each(["en", "vi"])("renders empty-first Paper2Exec landing with Agent MCP/CLI gate in %s", (language) => {
+it.each(["en", "vi"])("renders empty-first Paper2Exec landing without inline Agent MCP/CLI card in %s", (language) => {
   vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
   render(
     <LanguageProvider>
@@ -26,11 +26,17 @@ it.each(["en", "vi"])("renders empty-first Paper2Exec landing with Agent MCP/CLI
   expect(screen.queryByRole("button", { name: /^(Run|Chạy)/ })).toBeNull();
   expect(screen.queryByText(/sample_parents/)).toBeNull();
   expect(screen.getByText(/arXiv · GitHub · X · Facebook/)).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "MCP" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "CLI" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: /Link \/ URL/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: /File \/ Folder|Tệp \/ Thư mục/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: /Batch|Nhập lô/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "MCP" })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "CLI" })).toBeNull();
+  expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
+  expect(screen.getByRole("button", { name: vn ? /Chờ Agent · MCP/ : /Waiting for Agent · MCP/ })).toBeTruthy();
 
-  const urlInput = screen.getByLabelText(vn ? "Đường dẫn bài báo hoặc bài viết" : "Paper or post URL");
+  const urlInput = screen.getByTestId("paper2exec-source-input");
   fireEvent.change(urlInput, { target: { value: "https://x.com/researcher/status/12345" } });
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("x_post");
   expect(
     screen.getByLabelText(vn ? "Nội dung bài viết / thread (tùy chọn)" : "Post / thread text (optional)"),
   ).toBeTruthy();
@@ -93,10 +99,11 @@ it("imports a paper link into a needs_review draft with Agent handoff", async ()
     </LanguageProvider>,
   );
 
-  fireEvent.change(screen.getByLabelText("Paper or post URL"), {
+  fireEvent.change(screen.getByTestId("paper2exec-source-input"), {
     target: { value: "https://arxiv.org/abs/2501.00001" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Import paper" }));
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("arxiv");
+  fireEvent.click(screen.getByTestId("paper2exec-import-submit"));
   expect(await screen.findByText(/needs_review/)).toBeTruthy();
   expect(screen.getByText(/Source: arxiv/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
@@ -141,8 +148,8 @@ it.each([
   const path = "/fixtures/" + displayName;
   const suffix = kind === "directory" ? "" : displayName.slice(displayName.lastIndexOf("."));
   const handled = vi.fn();
-  invoke.mockImplementation(async command => command === "research_accept_dropped"
-    ? { path, displayName, suffix, isDir: kind === "directory" }
+  invoke.mockImplementation(async command => command === "research_accept_dropped_all"
+    ? [{ path, displayName, suffix, isDir: kind === "directory" }]
     : { projects: [] });
   const pending = { nonce: 1, payload: { displayName, kind, suffix, sizeBytes: 0 } };
   const page = (ready: boolean) => (
@@ -153,25 +160,30 @@ it.each([
   const view = render(page(false));
   expect(invoke).not.toHaveBeenCalled();
   view.rerender(page(true));
-  expect(await screen.findByDisplayValue(path)).toBeTruthy();
-  expect(screen.getByText(displayName)).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "File / Folder", selected: true })).toBeTruthy();
+  expect(await screen.findByText(displayName)).toBeTruthy();
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain(kind === "directory" ? "local_repo" : "local_file");
   expect(screen.getByRole("heading", { name: "Paper2Exec" })).toBeTruthy();
-  expect(invoke).toHaveBeenCalledWith("research_accept_dropped", undefined);
+  expect(invoke).toHaveBeenCalledWith("research_accept_dropped_all", undefined);
   expect(handled).toHaveBeenCalledTimes(1);
 });
 
-it.each([["file", "Choose File (PDF / TeX / MD)"], ["folder", "Choose Repo Folder"]])(
-  "opens the native %s picker", async (mode, name) => {
-    const path = mode === "file" ? "/fixtures/paper.pdf" : "/fixtures/repo";
-    invoke.mockImplementation(async cmd => cmd === "research_pick_source"
-      ? { path, displayName: path.split("/").pop(), isDir: mode === "folder", suffix: "" }
-      : { projects: [] });
+it.each([["files", "paper2exec-pick-files"], ["folder", "paper2exec-pick-folder"]] as const)(
+  "opens the native %s picker", async (mode, testId) => {
+    const path = mode === "files" ? "/fixtures/paper.pdf" : "/fixtures/repo";
+    const selection = { path, displayName: path.split("/").pop(), isDir: mode === "folder", suffix: "" };
+    invoke.mockImplementation(async cmd => {
+      if (cmd === "research_pick_sources") return [selection];
+      if (cmd === "research_pick_source") return selection;
+      return { projects: [] };
+    });
     render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "File / Folder" }));
-    fireEvent.click(screen.getByRole("button", { name }));
-    expect(await screen.findByDisplayValue(path)).toBeTruthy();
-    expect(invoke).toHaveBeenCalledWith("research_pick_source", { mode });
+    fireEvent.click(screen.getByTestId(testId));
+    expect(await screen.findByText(selection.displayName!)).toBeTruthy();
+    if (mode === "files") {
+      expect(invoke).toHaveBeenCalledWith("research_pick_sources", undefined);
+    } else {
+      expect(invoke).toHaveBeenCalledWith("research_pick_source", { mode: "folder" });
+    }
   },
 );
 
@@ -183,12 +195,14 @@ it("highlights the browser dropzone and distinguishes a name from a full path", 
   const file = new File(["sample"], "sample.md");
   fireEvent.drop(zone, { dataTransfer: { files: [file] } });
   expect(zone.classList.contains("is-dragging")).toBe(false);
-  expect(screen.getByDisplayValue(file.name)).toBeTruthy();
+  expect(screen.getByText("sample.md")).toBeTruthy();
   expect(screen.getByText(/browser only provides/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove sample.md" }));
   Object.assign(file, { path: "/fixtures/sample.md" });
   fireEvent.drop(zone, { dataTransfer: { files: [file] } });
-  expect(screen.getByDisplayValue("/fixtures/sample.md")).toBeTruthy();
+  expect(screen.getByText("sample.md")).toBeTruthy();
   expect(screen.queryByText(/browser only provides/)).toBeNull();
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("local_file");
 });
 
 it("shows extraction status, next steps and a short source hash in a PDF draft", async () => {
@@ -243,23 +257,33 @@ it.each(["paper_method", "simplified_illustration", "user_variant"] as const)(
   },
 );
 
-it("shows connected agents, copies isolated MCP config and refreshes on focus", async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
+it("shows compact agent status chip without agent gate card, registers MCP directly on click, and refreshes on focus", async () => {
   let active = true;
-  invoke.mockImplementation(async (_, { request }) => request.action === "sessions"
-    ? { sessions: [{ session_id: "s", agent_name: "Lab", status: "active", stale: !active }] } : { projects: [] });
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "mcp_setup_install") {
+      return {
+        results: [{ id: "antigravity", label: "Antigravity", status: "installed", message: "ok", backupCreated: true }],
+        status: { clients: [], manualSnippetDefault: "{}", manualSnippetPaper2exec: "{}" },
+      };
+    }
+    const { request } = args as { request: { action: string } };
+    return request.action === "sessions"
+      ? { sessions: [{ session_id: "s", agent_name: "Lab", status: "active", stale: !active }] }
+      : { projects: [] };
+  });
+  window.location.hash = "#/research";
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
-  expect(await screen.findByText("Agent connected · Lab")).toBeTruthy();
+  const chip = await screen.findByRole("button", { name: /Agent connected · Lab/ });
   expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Setup" }));
-  expect(screen.getByText(/mcp --profile paper2exec/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
-  expect(JSON.parse(writeText.mock.calls[0][0]).mcpServers.dataforge.args.slice(0,4))
-    .toEqual(["--cli","mcp","--profile","paper2exec"]);
+  expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
+  fireEvent.click(chip);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("mcp_setup_install", { client: "all" }));
+  expect(window.location.hash).toBe("#/research");
+  expect(await screen.findByText(/Registered MCP \(1 AI\)/)).toBeTruthy();
   active = false;
   fireEvent.focus(window);
   expect(await screen.findByText(/Waiting for Agent/)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
 });
 
 it("shows four fidelity states, resolves discrepancies and prepares point edits", async () => {
@@ -459,9 +483,16 @@ it("renders math formulas cleanly without dumping raw JSON keys like entries", a
   expect(screen.getByText("paper_explicit").classList.contains("paper2exec-badge-good")).toBe(true);
 });
 
-it("auto-collapses the bulky agent setup panel once an agent is connected in an open project", async () => {
+it("keeps only the compact connected agent chip in an open project and registers MCP in place", async () => {
   const p = { ...demoProject("m2n2"), id: "connected-proj", revision: 2, map: { ...demoProject("m2n2").map, schema_version: "2.0" } };
-  invoke.mockImplementation(async (_, { request }) => {
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "mcp_setup_install") {
+      return {
+        results: [{ id: "antigravity", label: "Antigravity", status: "already_configured", message: "ok", backupCreated: false }],
+        status: { clients: [], manualSnippetDefault: "{}", manualSnippetPaper2exec: "{}" },
+      };
+    }
+    const { request } = args as { request: { action: string } };
     switch (request.action) {
       case "list": return { projects: [p] };
       case "inspect": return p;
@@ -470,12 +501,16 @@ it("auto-collapses the bulky agent setup panel once an agent is connected in an 
       default: return {};
     }
   });
+  window.location.hash = "#/research";
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
-  expect(await screen.findByText("Connected CLI · Fairy-CLI")).toBeTruthy();
+  const chip = await screen.findByRole("button", { name: /Connected CLI · Fairy-CLI/ });
   expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Setup" }));
-  expect(await screen.findByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeTruthy();
+  expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
+  fireEvent.click(chip);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("mcp_setup_install", { client: "all" }));
+  expect(window.location.hash).toBe("#/research");
+  expect(await screen.findByText(/MCP already registered/)).toBeTruthy();
 });
 
 it("refreshes Phase 3 artifacts after verify failure and allows re-running approved bundles", async () => {
@@ -563,26 +598,30 @@ it("reconnects an idle session in one click via session_heartbeat and collapses 
   expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
 });
 
-it.each(["en", "vi"])("warns when multiple files are dropped in browser (%s)", (language) => {
+it.each(["en", "vi"])("accepts all dropped browser files and auto-switches to batch mode (%s)", (language) => {
   vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
   const vn = language === "vi";
-  render(<LanguageProvider><ResearchLabPage /></LanguageProvider>);
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
   const zone = screen.getByText(vn ? /Kéo thả PDF/ : /Drop PDF/);
-  const first = new File(["a"], "paper-a.pdf");
-  const second = new File(["b"], "paper-b.pdf");
+  const first = Object.assign(new File(["a"], "paper-a.pdf"), { path: "/fixtures/paper-a.pdf" });
+  const second = Object.assign(new File(["b"], "paper-b.pdf"), { path: "/fixtures/paper-b.pdf" });
   fireEvent.drop(zone, { dataTransfer: { files: [first, second] } });
 
-  expect(screen.getByDisplayValue("paper-a.pdf")).toBeTruthy();
-  const alert = screen.getByRole("alert");
-  expect(alert.textContent).toContain("paper-b.pdf");
-  expect(alert.textContent).toContain(vn ? "Đã bỏ qua 1 tệp bổ sung" : "1 extra file(s) skipped");
+  expect(screen.getByText("paper-a.pdf")).toBeTruthy();
+  expect(screen.getByText("paper-b.pdf")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("2");
+  expect(screen.getByTestId("paper2exec-import-submit").textContent).toContain("2");
 });
 
-it("warns when a native multi-file drop skips extra files", async () => {
+it("accepts all native dropped files via research_accept_dropped_all without skipping", async () => {
   const handled = vi.fn();
   invoke.mockImplementation(async (command) =>
-    command === "research_accept_dropped"
-      ? { path: "/fixtures/paper-a.pdf", displayName: "paper-a.pdf", suffix: ".pdf", isDir: false }
+    command === "research_accept_dropped_all"
+      ? [
+          { path: "/fixtures/paper-a.pdf", displayName: "paper-a.pdf", suffix: ".pdf", isDir: false },
+          { path: "/fixtures/paper-b.pdf", displayName: "paper-b.pdf", suffix: ".pdf", isDir: false },
+        ]
       : { projects: [] },
   );
   const pending = {
@@ -592,8 +631,6 @@ it("warns when a native multi-file drop skips extra files", async () => {
       kind: "research" as const,
       suffix: ".pdf",
       sizeBytes: 100,
-      skippedFiles: ["paper-b.pdf", "paper-c.pdf"],
-      skippedCount: 2,
     },
   };
   render(
@@ -601,11 +638,48 @@ it("warns when a native multi-file drop skips extra files", async () => {
       <ResearchLabPage ready pendingResearchDrop={pending} onResearchDropHandled={handled} />
     </LanguageProvider>,
   );
-  expect(await screen.findByDisplayValue("/fixtures/paper-a.pdf")).toBeTruthy();
-  const alert = screen.getByRole("alert");
-  expect(alert.textContent).toContain("2 extra file(s) skipped");
-  expect(alert.textContent).toContain("paper-b.pdf");
-  expect(alert.textContent).toContain("paper-c.pdf");
+  expect(await screen.findByText("paper-a.pdf")).toBeTruthy();
+  expect(screen.getByText("paper-b.pdf")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("2");
+  expect(handled).toHaveBeenCalledTimes(1);
+});
+
+it("combines picked file + pasted URL and auto-routes to batch_ingest", async () => {
+  const seen: { action: string; sources?: string[] } = { action: "" };
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "research_pick_sources") {
+      return [{ path: "/fixtures/paper-a.pdf", displayName: "paper-a.pdf", suffix: ".pdf", isDir: false }];
+    }
+    const request = args?.request as { action: string; payload?: { sources?: string[] } };
+    if (request?.action === "list") return { projects: [] };
+    if (request?.action === "batch_list") return { batches: [] };
+    if (request?.action === "batch_ingest") {
+      seen.action = "batch_ingest";
+      seen.sources = request.payload?.sources;
+      return {
+        schema_version: "1.0",
+        project_id: "batch-study",
+        revision: 1,
+        updated_at: "2026-12-30T00:00:00Z",
+        summary: { total: 2, ingested: 1, pending_fetch: 1, duplicate: 0, unreadable: 0, corrupt: 0, skipped: 0, failed: 0, needs_review: 0 },
+        items: [],
+      };
+    }
+    return {};
+  });
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
+  fireEvent.click(screen.getByTestId("paper2exec-pick-files"));
+  expect(await screen.findByText("paper-a.pdf")).toBeTruthy();
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("local_file");
+
+  fireEvent.change(screen.getByTestId("paper2exec-source-input"), {
+    target: { value: "https://arxiv.org/abs/2401.00001" },
+  });
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("2");
+  fireEvent.click(screen.getByTestId("paper2exec-import-submit"));
+  await waitFor(() => expect(seen.action).toBe("batch_ingest"));
+  expect(seen.sources).toEqual(["/fixtures/paper-a.pdf", "https://arxiv.org/abs/2401.00001"]);
 });
 
 it("displays backend ingest warnings, skipped files, unreadable files and textNotExtracted", async () => {
@@ -707,11 +781,11 @@ it.each(["en", "vi"])("submits multi-source batch and retries failed item (%s)",
   });
 
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
-  fireEvent.click(screen.getByTestId("paper2exec-tab-batch"));
-  fireEvent.change(screen.getByTestId("paper2exec-batch-urls"), {
+  fireEvent.change(screen.getByTestId("paper2exec-source-input"), {
     target: { value: "/fixtures/paper-a.pdf\n/fixtures/corrupt.pdf" },
   });
-  fireEvent.click(screen.getByTestId("paper2exec-batch-submit"));
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("2");
+  fireEvent.click(screen.getByTestId("paper2exec-import-submit"));
 
   expect(await screen.findByText("paper-a.pdf")).toBeTruthy();
   expect(screen.getByText("corrupt.pdf")).toBeTruthy();
@@ -802,9 +876,11 @@ it.each(["en", "vi"] as const)("DF-153 compatibility plan renders verdicts, mini
   });
 
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
-  fireEvent.click(screen.getByTestId("paper2exec-tab-batch"));
-  fireEvent.change(screen.getByTestId("paper2exec-batch-urls"), { target: { value: "/fixtures/a.pdf" } });
-  fireEvent.click(screen.getByTestId("paper2exec-batch-submit"));
+  fireEvent.change(screen.getByTestId("paper2exec-source-input"), {
+    target: { value: "/fixtures/a.pdf\n/fixtures/b.pdf" },
+  });
+  expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("2");
+  fireEvent.click(screen.getByTestId("paper2exec-import-submit"));
 
   expect(await screen.findByTestId("paper2exec-compat-summary")).toBeTruthy();
   expect(screen.getByTestId("compat-group-grp-conflict").textContent).toContain("incompatible");

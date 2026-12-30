@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .cmd_convert import register_convert_parser
 from .cmd_sandbox import add_sandbox_subparsers
 
 
@@ -189,6 +190,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--artifact-root", default=None, help="local ArtifactStore root")
     commands = parser.add_subparsers(dest="command", required=True)
     add_sandbox_subparsers(commands)
+    register_convert_parser(commands)
 
     surgery = commands.add_parser("surgery", help="Merge adapters and evaluate weight edits")
     actions = surgery.add_subparsers(dest="surgery_command", required=True)
@@ -420,6 +422,37 @@ def _build_parser() -> argparse.ArgumentParser:
     studio_overview = studio_commands.add_parser("overview")
     studio_overview.add_argument("--workspace", type=Path, required=True)
     _add_output_options(studio_overview)
+
+    promotion = studio_commands.add_parser("fork-serve-check")
+    promotion.add_argument("--workspace", type=Path, required=True)
+    promotion.add_argument("--project-id", required=True)
+    promotion.add_argument("--checkpoint-id", required=True)
+    promotion.add_argument("--fencing-token", type=int, required=True)
+    promotion.add_argument("--active-sha256", required=True)
+    promotion.add_argument("--confirmed", action="store_true", required=True)
+    _add_output_options(promotion)
+
+    for operation in ("fork-history", "fork-branch"):
+        fork = studio_commands.add_parser(operation)
+        fork.add_argument("--workspace", type=Path, required=True)
+        fork.add_argument("--project-id", required=True)
+        if operation == "fork-branch":
+            fork.add_argument("--checkpoint-id", required=True)
+            fork.add_argument("--new-branch-name", required=True)
+            fork.add_argument("--fencing-token", type=int, required=True)
+        _add_output_options(fork)
+
+    for operation in ("fork-capture", "fork-train"):
+        fork = studio_commands.add_parser(operation)
+        fork.add_argument("--workspace", type=Path, required=True)
+        fork.add_argument("--project-id", required=True)
+        fork.add_argument("--fencing-token", type=int, required=True)
+        if operation == "fork-capture":
+            fork.add_argument("--run-id", required=True)
+        else:
+            fork.add_argument("--checkpoint-id", required=True)
+            fork.add_argument("--confirm-training", action="store_true", required=True)
+        _add_output_options(fork)
 
     memory = studio_commands.add_parser("project-memory", help="read approved case and Studio run references")
     memory.add_argument("--workspace", type=Path, required=True)

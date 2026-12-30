@@ -5,7 +5,6 @@ export type AutoForgeLanguage = "en" | "vi";
 export type AutoForgeStageId =
   | "dataset_audit"
   | "hardware_preflight"
-  | "gpu_release"
   | "train"
   | "export_gguf"
   | "forge_impact_eval";
@@ -103,6 +102,8 @@ export interface AutoForgeCopy {
   customOverridesCount: string;
   stagesHeading: string;
   stagesNote: string;
+  clickToConfigure: string;
+  activeStageBadge: string;
   statusLabel: Record<AutoForgeStageStatus, string>;
   stages: Record<AutoForgeStageId, AutoForgeStageCopy>;
   stopBannerTitle: string;
@@ -137,7 +138,7 @@ export interface AutoForgeCopy {
 }
 
 const en: AutoForgeCopy = {
-  title: "AutoForge One-Click Fine-Tune",
+  title: "AutoForge",
   subtitle: "One plan, one run button, fail-closed checks before promoting any model.",
   simpleBadge: "Simple Mode",
   dryRunBadge: "Preview Only · No Auto-Swap",
@@ -177,7 +178,9 @@ const en: AutoForgeCopy = {
   targetModulesHint: "Presets: auto, all_linear, attention_only, attention_mlp, or comma-separated layers.",
   customOverridesCount: "{count} override(s) active",
   stagesHeading: "Pipeline Stages (AutoForge)",
-  stagesNote: "Stages stay pending or unverified until real executor output and SHA-256 evidence are returned.",
+  stagesNote: "Click any stage card to configure it inline. Stages stay pending or unverified until real executor output and SHA-256 evidence are returned.",
+  clickToConfigure: "Click to configure",
+  activeStageBadge: "Open",
   statusLabel: {
     pending: "Pending",
     planned: "Planned",
@@ -192,33 +195,28 @@ const en: AutoForgeCopy = {
   },
   stages: {
     dataset_audit: {
-      label: "1. Dataset Audit",
-      description: "Check exact/near duplicates and enforce disjoint train/validation splits.",
+      label: "1. Dataset & Base Model",
+      description: "Import or pick a dataset, check splits, and choose the base model & objective.",
       module: "bundle_dedup + split_guard",
     },
     hardware_preflight: {
-      label: "2. Hardware Preflight",
-      description: "Estimate LoRA VRAM (and Kaggle disk if applicable) and probe serving health.",
-      module: "preflight + hardware_gate",
-    },
-    gpu_release: {
-      label: "3. GPU Release",
-      description: "Release active serving runtime VRAM before training on the same GPU.",
-      module: "training_handoff",
+      label: "2. Hardware & GPU Release",
+      description: "Probe hardware, release Local AI GPU memory, and pick Local, SSH GPU, or GPU Cloud (Colab / Kaggle).",
+      module: "preflight + training_handoff",
     },
     train: {
-      label: "4. Fine-Tune",
-      description: "Verify checkpoint resume contract and execute fine-tuning.",
+      label: "3. Fine-Tune",
+      description: "Set core parameters (or Pro overrides), launch training, and monitor live progress.",
       module: "resume_contract + service_training",
     },
     export_gguf: {
-      label: "5. Export & SHA-256",
-      description: "Export candidate artifact (e.g. GGUF) and verify SHA-256 digest.",
+      label: "4. Export & SHA-256",
+      description: "Export candidate artifact (GGUF / notebook) and verify SHA-256 digest.",
       module: "finetune_export + training_handoff",
     },
     forge_impact_eval: {
-      label: "6. Forge Impact Gate",
-      description: "Evaluate candidate against baseline using Forge Impact policy and exact SHA binding.",
+      label: "5. Forge Impact Gate",
+      description: "Compare candidate against baseline using Forge Impact policy and exact SHA binding.",
       module: "impact.gate",
     },
   },
@@ -317,7 +315,7 @@ const en: AutoForgeCopy = {
 };
 
 const vi: AutoForgeCopy = {
-  title: "AutoForge Tinh Chỉnh Một Chạm",
+  title: "AutoForge",
   subtitle: "Một kế hoạch, một nút chạy, kiểm tra fail-closed trước khi nâng cấp mô hình.",
   simpleBadge: "Chế độ đơn giản",
   dryRunBadge: "Xem trước · Không tự đổi mô hình",
@@ -357,7 +355,9 @@ const vi: AutoForgeCopy = {
   targetModulesHint: "Mẫu nhanh: auto, all_linear, attention_only, attention_mlp hoặc danh sách phân tách bằng dấu phẩy.",
   customOverridesCount: "Đang ghi đè {count} tham số",
   stagesHeading: "Các bước pipeline (AutoForge)",
-  stagesNote: "Các bước giữ trạng thái chờ hoặc chưa xác minh cho tới khi có kết quả thực thi và SHA-256 thật.",
+  stagesNote: "Bấm vào từng thẻ bước để mở cài đặt ngay bên dưới. Trạng thái giữ chờ hoặc chưa xác minh tới khi có kết quả và SHA-256 thật.",
+  clickToConfigure: "Bấm để thiết lập",
+  activeStageBadge: "Đang mở",
   statusLabel: {
     pending: "Chờ",
     planned: "Đã lập kế hoạch",
@@ -372,32 +372,27 @@ const vi: AutoForgeCopy = {
   },
   stages: {
     dataset_audit: {
-      label: "1. Kiểm tra dữ liệu",
-      description: "Kiểm tra trùng lặp và bắt buộc tách rời tập train/validation.",
+      label: "1. Dữ liệu & Mô hình nền",
+      description: "Nhập hoặc chọn bộ dữ liệu, kiểm tra tách tập và chọn mô hình nền & mục tiêu.",
       module: "bundle_dedup + split_guard",
     },
     hardware_preflight: {
-      label: "2. Kiểm tra phần cứng",
-      description: "Ước lượng VRAM LoRA (và dung lượng Kaggle nếu dùng) cùng trạng thái dịch vụ.",
-      module: "preflight + hardware_gate",
-    },
-    gpu_release: {
-      label: "3. Giải phóng GPU",
-      description: "Giải phóng VRAM của máy chủ đang phục vụ trước khi huấn luyện trên cùng GPU.",
-      module: "training_handoff",
+      label: "2. Phần cứng & Giải phóng GPU",
+      description: "Kiểm tra phần cứng, giải phóng GPU Local AI và chọn Local, SSH GPU hoặc GPU Cloud (Colab / Kaggle).",
+      module: "preflight + training_handoff",
     },
     train: {
-      label: "4. Huấn luyện",
-      description: "Xác minh checkpoint tiếp tục và chạy tinh chỉnh.",
+      label: "3. Huấn luyện",
+      description: "Chỉnh thông số cơ bản (hoặc Pro), chạy tinh chỉnh và theo dõi tiến độ trực tiếp.",
       module: "resume_contract + service_training",
     },
     export_gguf: {
-      label: "5. Xuất & SHA-256",
-      description: "Xuất mô hình ứng viên (ví dụ GGUF) và xác minh mã băm SHA-256.",
+      label: "4. Xuất & SHA-256",
+      description: "Xuất mô hình ứng viên (GGUF / notebook) và xác minh mã băm SHA-256.",
       module: "finetune_export + training_handoff",
     },
     forge_impact_eval: {
-      label: "6. Cổng Forge Impact",
+      label: "5. Kiểm định Forge Impact",
       description: "So sánh ứng viên với mô hình gốc theo chính sách Forge Impact và SHA-256.",
       module: "impact.gate",
     },

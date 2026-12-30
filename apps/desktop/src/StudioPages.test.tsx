@@ -2185,17 +2185,21 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const fineTune = await screen.findByRole("region", { name: "Unsloth LoRA Fine-Tune" });
     const steeringRun = screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" });
     expect(studioTabs.getAllByRole("tab").map((tab) => tab.textContent))
-      .toEqual(["All cells", "Model Hub", "Fine-Tune", "Steering"]);
+      .toEqual(["All cells", "Model Hub", "Model Converter", "Fine-Tune", "Steering"]);
     expect(Array.from(container.querySelectorAll(".colab-index"), (index) => index.textContent)).toEqual(["[1]", "[2]"]);
     expect(allCells).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("colab-compact-bar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("colab-scratchpad")).not.toBeInTheDocument();
 
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Model Converter" }));
+    expect(screen.getByRole("region", { name: "Model Converter" })).toBeVisible();
+    expect(fineTune).not.toBeInTheDocument();
+
     fireEvent.click(studioTabs.getByRole("tab", { name: "Fine-Tune" }));
-    expect(fineTune).toBeVisible();
+    expect(screen.getByRole("region", { name: "Unsloth LoRA Fine-Tune" })).toBeVisible();
     expect(steeringRun).not.toBeInTheDocument();
     fireEvent.click(studioTabs.getByRole("tab", { name: "Steering" }));
-    expect(fineTune).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Unsloth LoRA Fine-Tune" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" })).toBeVisible();
 
     fireEvent.click(allCells);

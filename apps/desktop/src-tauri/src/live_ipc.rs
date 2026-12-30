@@ -535,6 +535,7 @@ const P_WHISPER_FINETUNE_LAUNCH: &[ParamSpec] = &[
     p_opt("pro_config", "object", None, "Optional Pro Training overrides"),
 ];
 const P_FINETUNE_LAUNCH: &[ParamSpec] = &[
+    p_opt("model_revision", "string", None, "Pinned Hugging Face commit for local Fork recovery"),
     p_req("base_model", "string", "Hugging Face model ID or local model path"),
     p_req("manifest_artifact_id", "string", "Dataset manifest artifact ID"),
     p_opt("epochs", "integer", Some("1"), "Training epochs"),

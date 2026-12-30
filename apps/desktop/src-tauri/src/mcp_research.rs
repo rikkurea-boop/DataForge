@@ -34,6 +34,10 @@ pub(crate) const RESEARCH_ACTIONS: &[&str] = &[
     "batch_ingest",
     "batch_retry",
     "batch_attach",
+    "fork_history",
+    "fork_inspect",
+    "fork_branch",
+    "research_tool",
     "compat_get",
     "compat_analyze",
     "compat_constraints",
@@ -42,7 +46,7 @@ pub(crate) const RESEARCH_ACTIONS: &[&str] = &[
 pub(crate) fn research_tool_definitions() -> Value {
     json!([{
         "name": RESEARCH_TOOL_NAME,
-        "description": "Inspect and update Paper2Exec projects. Register with payload.agent_name, then send session_id heartbeats. For contract_submit use claim_id and record, for evidence_submit use claim_id and evidence_spans. Human approval and receipt signing are forbidden.",
+        "description": "Inspect and update Paper2Exec projects. Register with payload.agent_name, then send session_id heartbeats. For contract_submit use claim_id and record, for evidence_submit use claim_id and evidence_spans. For research_tool send project_id and payload.operation=catalog to discover operations, then payload.operation and payload.inputs. Use fork_history with the workspace project_id, fork_inspect with payload.checkpoint_id, fork_branch with payload.checkpoint_id, new_branch_name and fencing_token. Human approval, model serving and receipt signing are forbidden.",
         "inputSchema": {
             "type": "object", "additionalProperties": false, "required": ["action"],
             "properties": {
@@ -172,11 +176,67 @@ pub(crate) fn handle_research_tool_call(
             .map(String::from)
             .ok_or_else(|| format!("Missing or invalid {key}"))
     };
-    let project = args["project_id"]
-        .as_str()
-        .filter(|s| !s.is_empty() && !s.starts_with('-'));
+    let project = args["project_id"].as_str().filter(|s| {
+        let trimmed = s.trim();
+        !trimmed.is_empty()
+            && trimmed == *s
+            && !s.starts_with('-')
+            && !s.contains("..")
+            && !s.contains('/')
+            && !s.contains('\\')
+            && !s.contains('\0')
+    });
     if args.get("project_id").is_some() && project.is_none() {
         return Err("Invalid project_id".into());
+    }
+    if let (Some(pid), Some(payload_pid)) = (project, payload.get("project_id")) {
+        if payload_pid.as_str() != Some(pid) {
+            return Err("Mismatched payload project_id".into());
+        }
+    }
+    if matches!(action, "fork_history" | "fork_inspect" | "fork_branch") {
+        let pid = project.ok_or("Missing workspace project_id")?;
+        let branch = action == "fork_branch";
+        let mut argv = vec![
+            "studio".to_owned(), if branch { "fork-branch" } else { "fork-history" }.into(),
+            "--workspace".into(), ws.into(), "--project-id".into(), pid.into(), "--json".into(),
+        ];
+        let fields = match action {
+            "fork_branch" => 3,
+            "fork_inspect" => 1,
+            _ => 0,
+        };
+        if payload.as_object().map(|p| p.len()) != Some(fields) {
+            return Err("Unexpected fork fields".into());
+        }
+        if branch {
+            argv.extend([
+                "--checkpoint-id".into(), field("checkpoint_id")?,
+                "--new-branch-name".into(), field("new_branch_name")?,
+                "--fencing-token".into(), payload["fencing_token"].as_u64().ok_or("Missing fencing token")?.to_string(),
+            ]);
+        }
+        let mut report = public_result(&argv)?;
+        if report["ok"] != true || report["data"]["project_id"] != pid {
+            return Err("Invalid project or stale fork operation".into());
+        }
+        let mut data = report["data"].take();
+        if branch {
+            return Ok(json!({"project_id":pid, "branch_name":data["branch_name"],
+                "draft_checkpoint_id":data["draft_checkpoint_id"], "fencing_token":data["fencing_token"]}));
+        }
+        let rows = data["milestones"].as_array_mut().ok_or("Missing milestones")?;
+        for row in rows.iter_mut() {
+            if let Some(map) = row.as_object_mut() {
+                map.retain(|key, _| matches!(key.as_str(), "checkpoint_id" | "name" | "branch_name" |
+                    "parent_checkpoint_id" | "is_draft" | "created_at" | "run_id" | "eval_summary" | "delta_summary"));
+            }
+        }
+        if action == "fork_inspect" {
+            let id = field("checkpoint_id")?;
+            return rows.iter().find(|row| row["checkpoint_id"] == id).cloned().ok_or("Unknown checkpoint".into());
+        }
+        return Ok(json!({"project_id":pid, "milestones":data["milestones"], "fencing_token":data["fencing_token"]}));
     }
     if matches!(action, "session_register" | "session_heartbeat") {
         let mut argv = base(&action.replace('_', "-"));
@@ -263,10 +323,16 @@ pub(crate) fn handle_research_tool_call(
         }
         "contract_submit" | "evidence_submit" => {
             let claim_id = field("claim_id")?;
+            let pid = project.ok_or("Missing project_id")?;
             // fidelity-put replaces a whole record. Preserve the other sections when submitting a patch.
             let mut get = base("fidelity-get");
-            get.push(project.ok_or("Missing project_id")?.into());
+            get.push(pid.into());
             let refs = run_cli(&get)?;
+            if let Some(actual_pid) = refs.get("project_id").and_then(Value::as_str) {
+                if actual_pid != pid {
+                    return Err("Mismatched project_id in fidelity response".into());
+                }
+            }
             let exists = refs["fidelity_refs"]
                 .as_array()
                 .ok_or("Invalid fidelity list")?
@@ -275,6 +341,11 @@ pub(crate) fn handle_research_tool_call(
             let mut record = if exists {
                 get.extend(["--claim-id".into(), claim_id.clone()]);
                 let mut current = run_cli(&get)?;
+                if let Some(actual_pid) = current.get("project_id").and_then(Value::as_str) {
+                    if actual_pid != pid {
+                        return Err("Mismatched project_id in claim response".into());
+                    }
+                }
                 current["record"].take()
             } else {
                 json!({})
@@ -380,6 +451,23 @@ fn redact(value: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fork_access_is_scoped_and_cannot_serve() {
+        let args = json!({"action":"fork_inspect","project_id":"a","payload":{"checkpoint_id":"M2"}});
+        let result = handle_research_tool_call(Path::new("."), &args, |argv| {
+            assert_eq!(argv[1], "fork-history");
+            Ok(json!({"ok":true,"data":{"project_id":"a","milestones":[
+                {"checkpoint_id":"M2","config_summary":{"token":"hidden"}}
+            ]}}))
+        }).unwrap();
+        assert_eq!(result, json!({"checkpoint_id":"M2"}));
+        for action in ["fork_serve", "fork_branch", "fork_train"] {
+            let mut invalid = args.clone();
+            invalid["action"] = action.into();
+            assert!(handle_research_tool_call(Path::new("."), &invalid, |_| panic!()).is_err());
+        }
+    }
+
     #[test]
     fn single_research_tool() {
         let tools = research_tool_definitions();
@@ -517,6 +605,25 @@ mod tests {
     }
 
     #[test]
+    fn research_tools_route_without_review_authority() {
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"research_tool","project_id":"p","payload":{"operation":"catalog"}}),
+            |argv| {
+                assert_eq!(argv[1], "research-tool");
+                assert_eq!(argv[5], "p");
+                assert_eq!(argv[6], "--payload");
+                Ok(json!({}))
+            },
+        ).unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action":"research_review","project_id":"p"}),
+            |_| panic!("approval must never reach the CLI"),
+        ).is_err());
+    }
+
+    #[test]
     fn compat_actions_route_and_validate() {
         handle_research_tool_call(
             Path::new("."),
@@ -557,5 +664,58 @@ mod tests {
             &json!({"action":"compat_get","project_id":"b1","expected_revision":1}),
             |_| panic!(),
         ).is_err());
+    }
+
+    #[test]
+    fn df123_missing_invalid_and_mismatched_project_ids_fail_closed() {
+        for action in [
+            "evidence_submit",
+            "contract_submit",
+            "branch_create",
+            "run_execute",
+            "batch_ingest",
+            "fork_branch",
+            "research_tool",
+            "compat_analyze",
+        ] {
+            let err = handle_research_tool_call(
+                Path::new("."),
+                &json!({"action": action, "payload": {}}),
+                |_| panic!("missing project_id must fail closed"),
+            )
+            .unwrap_err();
+            assert!(err.to_ascii_lowercase().contains("project_id"), "{action}: {err}");
+        }
+        for bad_pid in ["", "   ", " proj", "../other", "a/b", r"a\b", "-flag"] {
+            assert!(
+                handle_research_tool_call(
+                    Path::new("."),
+                    &json!({"action": "research_tool", "project_id": bad_pid, "payload": {"operation": "catalog"}}),
+                    |_| panic!("invalid project_id must fail closed"),
+                )
+                .is_err(),
+                "expected error for bad_pid={bad_pid:?}"
+            );
+        }
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "research_tool", "project_id": "proj-a", "payload": {"project_id": "proj-b", "operation": "catalog"}}),
+            |_| panic!("conflicting payload.project_id must fail closed"),
+        )
+        .is_err());
+        let put_called = std::cell::Cell::new(false);
+        let err = handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "evidence_submit", "project_id": "proj-a", "payload": {"claim_id": "c1", "evidence_spans": []}}),
+            |argv| {
+                if argv[1] == "fidelity-put" {
+                    put_called.set(true);
+                }
+                Ok(json!({"project_id": "proj-b", "fidelity_refs": []}))
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("Mismatched project_id"));
+        assert!(!put_called.get(), "fidelity-put must not run after project mismatch");
     }
 }

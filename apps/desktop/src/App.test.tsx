@@ -87,6 +87,7 @@ describe("DataForge desktop D3 product journey", () => {
         get length() { return store.size; },
       },
     });
+    window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
     window.location.hash = "#/home";
   });
 
@@ -143,7 +144,9 @@ describe("DataForge desktop D3 product journey", () => {
     expect(await screen.findByRole("heading", { name: "Paper2Exec" })).toBeVisible();
     expect(window.location.hash).toBe("#/research");
     expect(await screen.findByRole("button", { name: "Import paper" })).toBeDisabled();
-    expect(screen.getByRole("tab", { name: "MCP" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "MCP" })).not.toBeInTheDocument();
+    expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
+    expect(screen.getByRole("button", { name: /Waiting for Agent · MCP/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Run · main/ })).not.toBeInTheDocument();
   });
 

@@ -12,6 +12,7 @@ from dataforge_workbench.behavior import (
     replay_cases,
 )
 from dataforge_workbench.cli import main
+from dataforge_workbench.cli.single_node import init_workspace
 from dataforge_workbench.studio.models import StudioError
 
 
@@ -200,6 +201,7 @@ def test_regressions_and_missing_predictions(tmp_path):
 
 
 def test_df033_capture_fields_redaction_and_legacy_case(tmp_path, capsys):
+    init_workspace(tmp_path, persist_identity=False)
     runtime = tmp_path / "runtime.json"
     runtime.write_text('{"context_tokens": 2048}', encoding="utf-8")
     assert main([
@@ -229,6 +231,7 @@ def test_df033_capture_fields_redaction_and_legacy_case(tmp_path, capsys):
 
 
 def test_dforge_behavior_json_roundtrip(tmp_path, capsys):
+    init_workspace(tmp_path, persist_identity=False)
     def run(command, *args, code=0):
         assert main(["behavior", command, "--workspace", str(tmp_path), *map(str, args), "--json"]) == code
         data = json.loads(capsys.readouterr().out)
@@ -364,6 +367,7 @@ def test_importer_preserves_context_messages_and_tool_trajectories_with_redactio
 
 @pytest.mark.parametrize("format", ["sft", "preference"])
 def test_hermes_review_to_dataset(tmp_path, capsys, format):
+    init_workspace(tmp_path, persist_identity=False)
     path = tmp_path / "hermes.json"
     metadata = {
         "model_id": "demo",

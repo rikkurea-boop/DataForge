@@ -6,6 +6,7 @@ import pytest
 
 from dataforge_workbench.behavior import BehaviorStore, replay_cases
 from dataforge_workbench.cli import main
+from dataforge_workbench.cli.single_node import init_workspace
 
 
 def _seed_three_json_cases(store: BehaviorStore):
@@ -48,6 +49,7 @@ def test_df099_three_human_edited_json_answers_unchanged_config_never_claim_ai_f
 
 
 def test_df099_saved_data_cli_replay_unchanged_config_never_recommends_config_fix(tmp_path, capsys):
+    init_workspace(tmp_path, persist_identity=False)
     with BehaviorStore(tmp_path) as store:
         _, edited = _seed_three_json_cases(store)
 

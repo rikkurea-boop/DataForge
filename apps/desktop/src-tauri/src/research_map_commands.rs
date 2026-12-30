@@ -104,6 +104,8 @@ pub(super) enum Request {
         attachment: Value,
         expected_revision: Option<u64>,
     },
+    ResearchTool { payload: Value },
+    ResearchReview { payload: Value },
     CompatGet,
     CompatAnalyze {
         payload: Value,
@@ -141,6 +143,8 @@ pub(super) async fn research_map(
             | Request::BatchIngest { .. }
             | Request::BatchRetry { .. }
             | Request::BatchAttach { .. }
+            | Request::ResearchTool { .. }
+            | Request::ResearchReview { .. }
             | Request::CompatAnalyze { .. }
             | Request::CompatConstraints { .. }
             | Request::Branch { .. }
@@ -432,6 +436,12 @@ pub(super) async fn research_map(
                 ],
                 &[],
             ),
+            Request::ResearchTool { payload } => workbench_cli_args(
+                cmd, "research-tool", ws, [project], [("--payload", Some(payload.to_string()))], &[],
+            ),
+            Request::ResearchReview { payload } => workbench_cli_args(
+                cmd, "research-review", ws, [project], [("--payload", Some(payload.to_string()))], &[("--confirm-review", Some(true))],
+            ),
             Request::CompatGet => workbench_cli_args(cmd, "compat-get", ws, [project], [], &[]),
             Request::CompatAnalyze {
                 payload,
@@ -572,6 +582,29 @@ pub(super) async fn research_accept_dropped(
 }
 
 #[tauri::command]
+pub(super) async fn research_accept_dropped_all(
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+) -> Result<Vec<ResearchSourceSelection>, DesktopDiagnostic> {
+    let prefs = Arc::clone(preferences.inner());
+    super::spawn_ipc(move || {
+        let Some((_, picked_paths)) = super::take_dropped_paths_if_valid_workspace(&prefs)? else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::with_capacity(picked_paths.len());
+        for path in &picked_paths {
+            if let Ok(source) = validate_research_source_path(path) {
+                out.push(source);
+            }
+        }
+        if out.is_empty() {
+            return Err(DesktopDiagnostic::new("DF103"));
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(super) async fn research_pick_source(
     app: tauri::AppHandle,
     preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
@@ -692,4 +725,45 @@ fn dropped_file_research_validation() {
         assert!(validate_research_source_path(&alias).is_err());
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dropped_files_research_drains_multi_and_single_fallback() {
+    let ws = std::env::temp_dir().join(format!("research-drop-multi-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(ws.join("datasets")).unwrap();
+    fs::create_dir_all(ws.join("configs")).unwrap();
+    fs::create_dir_all(ws.join("runs")).unwrap();
+    fs::create_dir_all(ws.join("state")).unwrap();
+    fs::create_dir_all(ws.join("artifacts")).unwrap();
+    fs::write(ws.join("state").join("dataforge.sqlite"), b"").unwrap();
+    fs::write(ws.join("dataforge.project.json"), r#"{"project_id":"drop-multi"}"#).unwrap();
+    let p1 = ws.join("paper-a.pdf");
+    let p2 = ws.join("paper-b.md");
+    fs::write(&p1, b"%PDF-1.4").unwrap();
+    fs::write(&p2, b"# Paper B").unwrap();
+
+    let mut pref = WorkspacePreference::default();
+    pref.workspace = Some(ws.clone());
+    pref.selections.dropped_file = Some(p1.clone());
+    pref.selections.dropped_files = vec![p1.clone(), p2.clone()];
+    let prefs = Mutex::new(pref);
+
+    let (_, drained) = super::take_dropped_paths_if_valid_workspace(&prefs)
+        .unwrap()
+        .unwrap();
+    assert_eq!(drained, vec![p1.clone(), p2.clone()]);
+    assert!(super::take_dropped_paths_if_valid_workspace(&prefs)
+        .unwrap()
+        .is_none());
+
+    // Fallback to single dropped_file when dropped_files is empty.
+    {
+        let mut guard = prefs.lock().unwrap();
+        guard.selections.dropped_file = Some(p1.clone());
+    }
+    let (_, fallback) = super::take_dropped_paths_if_valid_workspace(&prefs)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fallback, vec![p1]);
+    fs::remove_dir_all(ws).unwrap();
 }

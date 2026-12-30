@@ -81,3 +81,15 @@ def test_paper(cli):
         "executable" in cli("run", paper["id"], "--branch", "main", error=True)["error"]
     )
     assert cli("inspect", paper["id"]) == paper
+
+
+def test_research_tool_requires_existing_project_and_explicit_review(cli):
+    tool = ("research-tool", "study", "--payload")
+    catalog = '{"operation":"catalog"}'
+    cli(*tool, catalog, error=True)
+    cli("init", "m2n2", "--project-id", "study")
+    assert "paper-approve" in cli(*tool, catalog)["requires_review"]
+    cli(*tool, "input.json", error=True)
+    cli(*tool, '{"operation":"paper-approve"}', error=True)
+    with pytest.raises(SystemExit, match="2"):
+        cli("research-review", "study", "--payload", '{"operation":"paper-approve"}')

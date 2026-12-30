@@ -56,6 +56,7 @@ from .resume_contract import (
 )
 from .runner_protocol import atomic_write_json
 from .split_guard import assert_disjoint_splits, guard_mlx_train_val_split
+from .swap_evidence import SwapAuthorization, SwapMode, SwapPolicy
 from .training_handoff import verify_artifact
 
 AUTOFORGE_SCHEMA_VERSION = "dataforge.studio.autoforge.v1"
@@ -1904,9 +1905,10 @@ class AutoForgeOrchestrator:
             )
 
         verification_scope = eval_payload.get("verification_scope")
+        impact_policy = request.impact_policy or ImpactGatePolicy()
         gate = evaluate_impact_gate(
             comparison,
-            policy=request.impact_policy or ImpactGatePolicy(),
+            policy=impact_policy,
             xray=eval_payload.get("xray") if isinstance(eval_payload.get("xray"), dict) else None,
             release_artifact=release_artifact,
             candidate_eval=candidate_eval,
@@ -2076,7 +2078,14 @@ class AutoForgeOrchestrator:
             )
 
         swap_comparison = eval_payload.get("swap_comparison")
+        # An evaluation cannot opt automatic promotion into legacy or manual mode.
+        policy = eval_payload.get("swap_policy")
+        authorization = eval_payload.get("swap_authorization")
+        minimum = SwapPolicy(policy_digest=plan.policy_digest, min_samples=impact_policy.min_samples)
         swap_kwargs: dict[str, Any] = {
+            "swap_mode": SwapMode.POLICY_GATED,
+            "policy": policy,
+            "authorization": authorization,
             "confirmed": True,
             "served_sha256_fn": exec_hooks.served_sha256_fn,
             "candidate_artifact_ref": run_record["candidate_artifact_ref"],
@@ -2084,9 +2093,6 @@ class AutoForgeOrchestrator:
             "release_artifact_sha256": release_sha or candidate_sha,
         }
         for payload_key, swap_key in (
-            ("swap_mode", "swap_mode"),
-            ("swap_policy", "policy"),
-            ("swap_authorization", "authorization"),
             ("verification_scope", "verification_scope"),
             ("artifact_paths", "artifact_paths"),
             ("artifact_hashes", "artifact_hashes"),
@@ -2107,6 +2113,21 @@ class AutoForgeOrchestrator:
             active_artifact_ref=request.active_artifact_ref,
         )
         try:
+            if (
+                not isinstance(policy, SwapPolicy)
+                or policy.policy_digest != minimum.policy_digest
+                or not policy.require_verification_scope
+                or not policy.require_live_eval
+                or not policy.require_holdout_isolated
+                or policy.min_samples < minimum.min_samples
+                or not minimum.required_permissions <= policy.required_permissions
+                or not minimum.forbidden_methods <= policy.forbidden_methods
+                or not policy.allowed_roles <= minimum.allowed_roles
+                or not policy.allowed_score_sources <= minimum.allowed_score_sources
+            ):
+                raise StudioError("DF618", "AutoForge requires a matching, strict swap policy")
+            if not isinstance(authorization, SwapAuthorization):
+                raise StudioError("DF618", "AutoForge requires explicit swap authorization")
             receipt = controller.swap(candidate_sha, **swap_kwargs)
         except StudioError as exc:
             error_details: dict[str, Any] = {"error": exc.message}

@@ -44,12 +44,32 @@ export interface ForkHistoryCopy {
   serveSuccess: (name: string) => string;
   actionFailed: string;
   localPreviewNote: string;
+  fullscreenEnter: string;
+  fullscreenExit: string;
+  zoomInLabel: string;
+  zoomOutLabel: string;
+  zoomResetLabel: string;
+  panHint: string;
+  compareToggle: string;
+  compareExit: string;
+  compareTitle: string;
+  compareSlotA: string;
+  compareSlotB: string;
+  compareSwap: string;
+  comparePickHint: string;
+  compareSectionLineage: string;
+  compareSectionDataset: string;
+  compareSectionConfig: string;
+  compareSectionResults: string;
+  compareSameBadge: string;
+  compareDiffBadge: string;
+  compareNoConfigKeys: string;
 }
 
 const en: ForkHistoryCopy = {
   openButton: "Full History & Fork",
   drawerTitle: "Full History & Fork",
-  drawerSubtitle: "Browse every milestone beyond the 8 most recent runs. Forking a branch never changes the served model.",
+  drawerSubtitle: "Start a new branch from a saved milestone. The original branch and serving model stay unchanged.",
   closeLabel: "Close",
   searchLabel: "Search all milestones",
   searchPlaceholder: "Search by milestone, branch, ID, or note…",
@@ -66,7 +86,7 @@ const en: ForkHistoryCopy = {
   branchLabel: "Branch",
   noteLabel: "Note",
   evalLabel: "Evaluation",
-  evidenceReady: "Verified evidence present",
+  evidenceReady: "Evaluation attached",
   evidenceMissing: "Evidence missing — serving blocked",
   noNote: "No note recorded",
   noEval: "No evaluation attached",
@@ -89,13 +109,33 @@ const en: ForkHistoryCopy = {
   serveBlockedNoEvidence: "Cannot serve this milestone without verified evaluation evidence.",
   serveSuccess: (name) => `Serving model switched to "${name}".`,
   actionFailed: "Action could not be completed.",
-  localPreviewNote: "Live backend IPC not connected; displaying local in-memory history.",
+  localPreviewNote: "Saved checkpoints unavailable. Run history is read-only.",
+  fullscreenEnter: "Full screen",
+  fullscreenExit: "Exit full screen",
+  zoomInLabel: "Zoom in",
+  zoomOutLabel: "Zoom out",
+  zoomResetLabel: "Reset zoom",
+  panHint: "Drag map to pan · Use +/- to zoom",
+  compareToggle: "Compare 2 branches",
+  compareExit: "Close comparison",
+  compareTitle: "Branch comparison",
+  compareSlotA: "Branch A",
+  compareSlotB: "Branch B",
+  compareSwap: "Swap A ↔ B",
+  comparePickHint: "Click a second milestone on the map or pick from the lists below. Serving model stays unchanged.",
+  compareSectionLineage: "Lineage & Serving",
+  compareSectionDataset: "Dataset / Source",
+  compareSectionConfig: "Configuration & Changes",
+  compareSectionResults: "Results & Evidence",
+  compareSameBadge: "Same",
+  compareDiffBadge: "Different",
+  compareNoConfigKeys: "No structured config fields recorded.",
 };
 
 const vi: ForkHistoryCopy = {
   openButton: "Toàn bộ lịch sử & Fork",
   drawerTitle: "Toàn bộ lịch sử & Fork",
-  drawerSubtitle: "Xem đầy đủ mọi mốc vượt quá 8 lần chạy gần nhất. Tạo nhánh thử không bao giờ đổi mô hình đang phục vụ.",
+  drawerSubtitle: "Chọn một mốc cũ để thử hướng mới. Nhánh gốc và mô hình đang dùng vẫn được giữ nguyên.",
   closeLabel: "Đóng",
   searchLabel: "Tìm trong toàn bộ các mốc",
   searchPlaceholder: "Tìm theo tên mốc, nhánh, mã hoặc ghi chú…",
@@ -112,7 +152,7 @@ const vi: ForkHistoryCopy = {
   branchLabel: "Nhánh",
   noteLabel: "Ghi chú",
   evalLabel: "Đánh giá",
-  evidenceReady: "Đã có bằng chứng xác minh",
+  evidenceReady: "Có kết quả đánh giá",
   evidenceMissing: "Thiếu bằng chứng — đã chặn đổi mô hình",
   noNote: "Chưa có ghi chú",
   noEval: "Chưa có kết quả đánh giá",
@@ -135,7 +175,27 @@ const vi: ForkHistoryCopy = {
   serveBlockedNoEvidence: "Không thể dùng bản này khi chưa có bằng chứng đánh giá đã xác minh.",
   serveSuccess: (name) => `Đã chuyển mô hình đang phục vụ sang "${name}".`,
   actionFailed: "Không thể hoàn tất thao tác.",
-  localPreviewNote: "Chưa kết nối IPC backend trực tiếp; đang hiển thị lịch sử cục bộ trong bộ nhớ.",
+  localPreviewNote: "Chưa tải được kho mốc. Bạn chỉ có thể xem lịch sử chạy.",
+  fullscreenEnter: "Toàn màn hình",
+  fullscreenExit: "Thu gọn",
+  zoomInLabel: "Phóng to",
+  zoomOutLabel: "Thu nhỏ",
+  zoomResetLabel: "Đặt lại tỷ lệ",
+  panHint: "Kéo thả sơ đồ để di chuyển · Dùng +/- để phóng to/thu nhỏ",
+  compareToggle: "So sánh 2 nhánh",
+  compareExit: "Đóng so sánh",
+  compareTitle: "So sánh hai nhánh",
+  compareSlotA: "Nhánh A",
+  compareSlotB: "Nhánh B",
+  compareSwap: "Đổi A ↔ B",
+  comparePickHint: "Bấm mốc thứ hai trên sơ đồ hoặc chọn ở danh sách bên dưới. Mô hình đang phục vụ không thay đổi.",
+  compareSectionLineage: "Quan hệ nguồn & phục vụ",
+  compareSectionDataset: "Dữ liệu nguồn",
+  compareSectionConfig: "Cấu hình & Thay đổi",
+  compareSectionResults: "Kết quả & Bằng chứng",
+  compareSameBadge: "Giống nhau",
+  compareDiffBadge: "Khác nhau",
+  compareNoConfigKeys: "Chưa có trường cấu hình chi tiết.",
 };
 
 export function getForkHistoryCopy(locale: ForkHistoryLocale = "en"): ForkHistoryCopy {

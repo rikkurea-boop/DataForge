@@ -31,6 +31,40 @@ def _studio_command(args: argparse.Namespace, json_output: bool) -> int:
 
     operation = args.studio_command
     try:
+        if operation == "fork-serve-check":
+            from ..studio.fork_history_ops import check_fork_promotion
+
+            data = check_fork_promotion(
+                args.workspace, args.project_id, args.checkpoint_id, active_sha256=args.active_sha256,
+                fencing_token=args.fencing_token, confirmed=args.confirmed,
+            )
+            return _render(DiagnosticReport.build("studio fork-serve-check", data=data), json_output)
+        if operation in {"fork-history", "fork-branch"}:
+            from ..studio.fork_history_ops import (
+                list_all_milestones,
+                revert_and_fork_branch,
+            )
+
+            if operation == "fork-history":
+                data = list_all_milestones(args.workspace, args.project_id)
+            else:
+                data = revert_and_fork_branch(
+                    args.workspace, args.project_id, args.checkpoint_id, args.new_branch_name,
+                    expected_fencing_token=args.fencing_token,
+                    create_draft=True, draft_name=args.new_branch_name,
+                )
+            return _render(DiagnosticReport.build(f"studio {operation}", data=data), json_output)
+        if operation in {"fork-capture", "fork-train"}:
+            from ..studio.fork_training import capture_run, resume_training
+
+            svc = StudioService(args.workspace)
+            if operation == "fork-capture":
+                data = capture_run(svc, args.project_id, args.run_id, args.fencing_token)
+            else:
+                data = resume_training(
+                    svc, args.project_id, args.checkpoint_id, args.fencing_token, confirmed=args.confirm_training,
+                )
+            return _render(DiagnosticReport.build(f"studio {operation}", data=data), json_output)
         if operation == "project-memory":
             from ..memory.project import project_memory
 

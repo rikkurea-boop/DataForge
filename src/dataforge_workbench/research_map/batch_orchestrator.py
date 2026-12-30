@@ -1128,7 +1128,7 @@ def _maybe_record_negative_results(
     control_scores = [
         float(b["score"])
         for b in bundles.values()
-        if b["role"] == "control" and b["status"] == "completed" and b["score"] is not None
+        if b["role"] == "control" and b["status"] == "completed" and b["score"] is not None and b["paired_measurement"]
     ]
     if not control_scores:
         return
@@ -1138,7 +1138,7 @@ def _maybe_record_negative_results(
     for b in bundles.values():
         if b["role"] == "control" or b["status"] != "completed":
             continue
-        if b.get("negative_result_id"):
+        if not b["paired_measurement"] or b.get("negative_result_id"):
             continue
         score = b["score"]
         improved = b["improved_count"]
@@ -1288,6 +1288,11 @@ def run_orchestration_bundle(
             result = copy.deepcopy(bundle)
             result["idempotent_replay"] = False
             return result
+
+        # A group may have been halted after human approval.
+        compat, ledger = _auto_load_compat_and_conflicts(workspace_root, pid, None, None, None, None)
+        _check_df153_compatibility([bundle], compat)
+        _check_df155_halted_groups([bundle], ledger)
 
         # Dependency readiness check.
         unmet = [dep for dep in bundle["depends_on"] if bundles[dep]["status"] != "completed"]
@@ -1587,6 +1592,140 @@ def cancel_orchestration(
     return state
 
 
+def held_out_spec(workspace_root, project_id, *, held_out):
+    """Pin the exact prompts, targets, order and unique IDs before approving a plan."""
+    if not isinstance(held_out, list) or not held_out:
+        raise ValueError("Provide a nonempty held_out array")
+    seen = set()
+    for row in held_out:
+        if not isinstance(row, dict) or set(row) != {"id", "prompt", "expected"}:
+            raise ValueError("Held-out rows require id, prompt, expected")
+        if not all(isinstance(v, str) and v.strip() for v in row.values()) or row["id"] in seen:
+            raise ValueError("Held-out rows require nonempty strings and unique IDs")
+        seen.add(row["id"])
+    return {"eval_digest": _sha256_obj(held_out), "scoring_version": "exact-match-v1"}
+
+
+def _paired_predictions(store, pid, state, arm, targets):
+    from ..security.paths import open_artifact_file
+
+    branch = store.get_branch(pid, arm["branch_name"])
+    head = branch["head_checkpoint_id"]
+    base = state["base_checkpoint_id"]
+    checkpoint = store.get_checkpoint(pid, head)
+    if (
+        branch["branch_id"] != arm["branch_id"]
+        or branch["forked_from_checkpoint_id"] != base
+        or checkpoint["branch_id"] != branch["branch_id"]
+        or checkpoint["is_draft"]
+        or base not in {m["checkpoint_id"] for m in store.trace_checkpoint_ancestry(pid, head)}
+        or checkpoint["base_model"]["sha256"] != state["model_version"]
+        or "eval" not in arm["permission_scope"]
+    ):
+        raise ValueError(f"Invalid evaluation scope for {arm['bundle_id']}")
+    files = [f for f in checkpoint["output_artifacts"] if f.get("name") == "predictions.json"]
+    if len(files) != 1 or files[0].get("storage") != "managed_blob":
+        raise ValueError(f"Missing managed predictions.json for {arm['bundle_id']}")
+    digest = files[0]["sha256"]
+    if not _is_sha256_hex(digest):
+        raise ValueError("Invalid prediction digest")
+    with open_artifact_file(store.blob_root / "sha256" / digest[:2] / digest) as stream:
+        raw = stream.read(16_777_217)
+    if len(raw) > 16_777_216 or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Prediction file too large or changed")
+    report = json.loads(raw)
+    if not isinstance(report, dict):
+        raise TypeError("Invalid prediction report")
+    pins = {
+        "eval_digest": state["eval_digest"], "held_out_eval_id": state["held_out_eval_id"],
+        "model_version": state["model_version"], "branch_id": arm["branch_id"],
+        "code_digest": arm["code_digest"], "base_checkpoint_id": base,
+        "adapter_sha256": (checkpoint["adapter_ref"] or {}).get("sha256"),
+    }
+    if any(k not in report or report[k] != v for k, v in pins.items()):
+        raise ValueError("Prediction provenance mismatch")
+    predictions = report.get("predictions")
+    if not isinstance(predictions, dict) or predictions.keys() != targets.keys() or not all(
+        isinstance(pred, str) for pred in predictions.values()
+    ):
+        raise ValueError("Predictions must cover the same held-out IDs exactly")
+    passed = {key for key, expected in targets.items() if predictions[key].strip() == expected.strip()}
+    return passed, {"id": head, "kind": "checkpoint_predictions", "sha256": digest}
+
+
+def measure_orchestration(workspace_root, project_id, orchestration_id, *, expected_revision, held_out):
+    """Rescore immutable branch outputs. Never accept caller-supplied aggregate metrics."""
+    from time import monotonic
+
+    from ..labs.model_git import ModelGitStore
+    from ..security.paths import reject_link_ancestors
+    from ..security.project_gate import verify_project_target
+    from ..studio.fork_history_ops import resolve_model_git_db_path
+
+    pins = held_out_spec(workspace_root, project_id, held_out=held_out)
+    targets = {row["id"]: row["expected"] for row in held_out}
+    pid = _safe_id(project_id)
+    oid = _safe_id(orchestration_id)
+    workspace = Path(workspace_root).absolute()
+    identity = verify_project_target(workspace, require_persisted_identity=True)
+    db = resolve_model_git_db_path(workspace)
+    reject_link_ancestors(db)
+    if not db.is_file():
+        raise ValueError("Missing Studio model store")
+    with _orchestration_lock(workspace_root, pid, oid) as path:
+        state = _load_state_unlocked(path, pid, oid)
+        if type(expected_revision) is not int or state["revision"] != expected_revision:
+            raise RevisionConflictError("Stale batch revision")
+        if any(state[k] != v for k, v in pins.items()):
+            raise ValueError("Held-out digest or scorer mismatch")
+        if state["state"] not in ("completed", "completed_with_failures") or state.get("measurement"):
+            raise ValueError("Require a finished, unmeasured batch")
+        arms = [b for b in state["bundles"].values() if b["status"] == "completed"]
+        controls = [b for b in arms if b["role"] == "control"]
+        if len(controls) != 1 or len(arms) < 2:
+            raise ValueError("Require one completed control and at least one candidate")
+        approval = state["approval"]
+        if approval["actor_kind"] != "human" or approval["via_mcp"] or any(
+            arm["bundle_id"] not in approval["active_approved_bundle_ids"] for arm in arms
+        ):
+            raise PermissionError("Batch scope is not approved")
+        if any(
+            arm[k] != state[k] for arm in arms
+            for k in ("held_out_eval_id", "eval_digest", "model_version", "scoring_version")
+        ):
+            raise ValueError("Evaluation pins changed after approval")
+        start = monotonic()
+        with ModelGitStore(db) as store:
+            base = store.get_checkpoint(identity.project_id, state["base_checkpoint_id"])
+            if base["base_model"]["sha256"] != state["model_version"]:
+                raise ValueError("Pin model_version to the base model SHA-256")
+            measured = {}
+            for arm in arms:
+                measured[arm["bundle_id"]] = _paired_predictions(
+                    store, identity.project_id, state, arm, targets
+                )
+        elapsed = monotonic() - start
+        if _budget_exceeds(state["budget_spent"], {**_zero_cost(), "wall_seconds": elapsed},
+                           state["approval"]["budget_limit"]):
+            raise ValueError("Insufficient wall budget for scoring")
+        state["budget_spent"]["wall_seconds"] += elapsed
+        baseline = measured[controls[0]["bundle_id"]][0]
+        for arm in arms:
+            passed, ref = measured[arm["bundle_id"]]
+            arm.update(
+                probe_score=arm["score"], score=len(passed) / len(targets), sample_count=len(targets),
+                improved_count=len(passed - baseline), regressed_count=len(baseline - passed),
+                paired_measurement=True, evidence_refs=[*arm["evidence_refs"], ref],
+                measured_checkpoint_id=ref["id"],
+            )
+        state["measurement"] = {"source": "checkpoint_predictions", "scoring_seconds": elapsed}
+        state["revision"] += 1
+        state["updated_at"] = _now_iso()
+        _append_history(state, "paired_measurement", "human", state["measurement"])
+        _write_state(path, state)
+    return summarize_orchestration_comparison(workspace_root, pid, oid)
+
+
 def summarize_orchestration_comparison(
     workspace_root: Path | str,
     project_id: str,
@@ -1645,7 +1784,7 @@ def summarize_orchestration_comparison(
             )
 
     control_bundle = next((b for b in completed_bundles if b["role"] == "control"), None)
-    control_score = control_bundle["score"] if control_bundle else None
+    control_score = control_bundle["score"] if control_bundle and control_bundle["paired_measurement"] else None
 
     arms: list[dict[str, Any]] = []
     evidence_refs: list[dict[str, Any]] = []
@@ -1657,7 +1796,7 @@ def summarize_orchestration_comparison(
         delta: float | None = None
         conclusion = "UNVERIFIED"
         if b["status"] == "completed":
-            if b["score"] is not None and control_score is not None:
+            if b["paired_measurement"] and b["score"] is not None and control_score is not None:
                 delta = float(b["score"]) - float(control_score)
             if b["role"] == "control":
                 conclusion = "baseline" if (b["score"] is not None and b["paired_measurement"]) else "UNVERIFIED"
@@ -1692,6 +1831,7 @@ def summarize_orchestration_comparison(
                 "cost_summary": copy.deepcopy(b["cost_summary"]),
                 "score": b["score"],
                 "delta_vs_control": delta,
+                "measured_checkpoint_id": b.get("measured_checkpoint_id"),
                 "improved_count": b["improved_count"],
                 "regressed_count": b["regressed_count"],
                 "sample_count": b["sample_count"],
@@ -1739,9 +1879,11 @@ def summarize_orchestration_comparison(
             }
         ]
 
+    if state.get("measurement"):
+        not_checked.extend(["prediction_generation", "training_holdout_overlap"])
     if overall_conclusion == "UNVERIFIED" or not evidence_refs:
         scope_verdict = "UNVERIFIED"
-    elif not attribution_complete or any(b["status"] == "failed" for b in state["bundles"].values()):
+    elif state.get("measurement") or not attribution_complete or any(b["status"] == "failed" for b in state["bundles"].values()):
         scope_verdict = "INCONCLUSIVE"
     elif overall_conclusion == "improved":
         scope_verdict = "PASS"
@@ -1764,7 +1906,7 @@ def summarize_orchestration_comparison(
         ],
         sample_count=min(sample_counts) if sample_counts else 0,
         split=f"held_out:{pinned_eval}",
-        holdout_isolated=True,
+        holdout_isolated=not state.get("measurement") and overall_conclusion != "UNVERIFIED",
         not_checked=not_checked,
         verdict=scope_verdict,
         evidence_refs=evidence_refs,
@@ -1780,6 +1922,7 @@ def summarize_orchestration_comparison(
         "model_version": pinned_model,
         "scoring_version": pinned_scoring,
         "arms": arms,
+        "measurement": state.get("measurement"),
         "not_run_bundles": list(state["not_run_bundles"]),
         "attribution_complete": attribution_complete,
         "attribution_note": attribution_note,

@@ -1,5 +1,21 @@
+import type { ForkMilestone } from "./studio/ForkHistoryDrawer";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { redactSensitiveText } from "./cliRedaction";
+
+export type ForkHistoryResult = {
+  project_id: string;
+  workspace_generation: number;
+  fencing_token: number;
+  milestones: ForkMilestone[];
+};
+
+type ForkCapture = Omit<ForkHistoryResult, "milestones"> & { run_id: string };
+type ForkAction = Omit<ForkHistoryResult, "milestones"> & { checkpoint_id: string; confirmed: true };
+
+export type ForkBranchRequest = Omit<ForkHistoryResult, "milestones"> & {
+  checkpoint_id: string;
+  new_branch_name: string;
+};
 
 export function subscribeStudioRefresh(refresh: () => void, listenNative: boolean) {
   return subscribeRefresh(refresh, listenNative, "dataforge:studio-runs-changed");
@@ -540,6 +556,37 @@ export type DiagnosticsPreflightResult = {
   engines: PreflightEngineItem[];
   workspace_configured: boolean;
   redacted_report_json: string;
+};
+
+export type McpClientStatus = {
+  id: string;
+  label: string;
+  detected: boolean;
+  configured: boolean;
+  paper2execConfigured: boolean;
+  autoLaunch: boolean;
+  configDisplayPath: string;
+  format: string;
+};
+
+export type McpSetupStatus = {
+  executableAvailable: boolean;
+  clients: McpClientStatus[];
+  manualSnippetDefault: string;
+  manualSnippetPaper2exec: string;
+};
+
+export type McpInstallItemResult = {
+  id: string;
+  label: string;
+  status: "installed" | "already_configured" | "skipped" | "error";
+  backupCreated: boolean;
+  message: string;
+};
+
+export type McpInstallReport = {
+  results: McpInstallItemResult[];
+  status: McpSetupStatus;
 };
 
 export type DiagnosticsMicTestResult = {
@@ -2389,6 +2436,7 @@ export interface BehaviorHandoffResult {
 
 type CommandPayloads = {
   research_accept_dropped: undefined;
+  research_accept_dropped_all: undefined;
   research_pick_source: { mode: "file" | "folder" };
   research_pick_sources: undefined;
   research_map: { project: string; request: ResearchRequest };
@@ -2531,6 +2579,8 @@ type CommandPayloads = {
   export_run: { manifestArtifactId: string; manifestContentHash: string };
   diagnostics_preflight: undefined;
   diagnostics_mic_test: undefined;
+  mcp_setup_status: undefined;
+  mcp_setup_install: { client?: string };
   diagnostics_status: undefined;
   diagnostics_doctor: undefined;
   diagnostics_verify: { kind: "run" | "artifact"; identifier: string };
@@ -2631,6 +2681,7 @@ type CommandPayloads = {
   studio_vlm_finetune_launch: VlmFinetuneLaunchPayload;
   studio_whisper_finetune_launch: WhisperFinetuneLaunchPayload;
   studio_finetune_launch: StudioFinetuneOptions & {
+    modelRevision?: string;
     baseModel: string;
     manifestArtifactId: string;
     epochs: string;
@@ -2710,6 +2761,7 @@ type CommandPayloads = {
     keepTopK?: string;
     normalize: boolean;
   };
+  studio_fork: { request: { action: "history" } | ({ action: "branch" } & ForkBranchRequest) | ({ action: "train" | "serve" } & ForkAction) | ({ action: "capture" } & ForkCapture) };
   studio_runs_list: undefined;
   studio_run_cancel: { runId: string };
   hf_model_tree: {
@@ -2885,6 +2937,8 @@ function normalizeDatasetSummary(raw: DatasetSummary | Record<string, unknown>):
 export const desktopIpc = {
   researchAcceptDropped: () =>
     call<"research_accept_dropped", ResearchSourceSelection | null>("research_accept_dropped", undefined),
+  researchAcceptDroppedAll: () =>
+    call<"research_accept_dropped_all", ResearchSourceSelection[]>("research_accept_dropped_all", undefined),
   researchPickSource: (mode: "file" | "folder") =>
     call<"research_pick_source", ResearchSourceSelection | null>("research_pick_source", { mode }),
   researchPickSources: () =>
@@ -2924,6 +2978,7 @@ export const desktopIpc = {
             : R extends { action: "revision_propose" | "skill_export" | "oracle_verify" | "discrepancy_resolve" | "upgrade_v2" } ? Record<string, unknown>
             : R extends { action: "batch_list" } ? { batches: ResearchBatchSummary[] }
             : R extends { action: "batch_get" | "batch_ingest" | "batch_retry" | "batch_attach" } ? ResearchBatch
+            : R extends { action: "research_tool" | "research_review" } ? unknown
             : R extends { action: "compat_get" | "compat_analyze" | "compat_constraints" } ? ResearchCompatPlan
             : ResearchProject
     >("research_map", { project, request }),
@@ -3018,6 +3073,8 @@ export const desktopIpc = {
   runExport: (manifestArtifactId: string, manifestContentHash: string) => call<"export_run", ExportResult>("export_run", { manifestArtifactId, manifestContentHash }),
   diagnosticsPreflight: () => call<"diagnostics_preflight", DiagnosticsPreflightResult>("diagnostics_preflight", undefined),
   diagnosticsMicTest: () => call<"diagnostics_mic_test", DiagnosticsMicTestResult>("diagnostics_mic_test", undefined),
+  mcpSetupStatus: () => call<"mcp_setup_status", McpSetupStatus>("mcp_setup_status", undefined),
+  mcpSetupInstall: (client = "all") => call<"mcp_setup_install", McpInstallReport>("mcp_setup_install", { client }),
   diagnosticStatus: () => call<"diagnostics_status", DiagnosticReportResult>("diagnostics_status", undefined),
   diagnosticDoctor: () => call<"diagnostics_doctor", DiagnosticDoctorResult>("diagnostics_doctor", undefined),
   diagnosticVerify: (kind: "run" | "artifact", identifier: string) => call<"diagnostics_verify", DiagnosticReportResult>("diagnostics_verify", { kind, identifier }),
@@ -3146,6 +3203,20 @@ export const desktopIpc = {
     call<"studio_vector_inspect", VectorInspectionResult>("studio_vector_inspect", { vectorId }),
   studioVectorEdit: (payload: CommandPayloads["studio_vector_edit"]) =>
     call<"studio_vector_edit", VectorEditResult>("studio_vector_edit", payload),
+  forkHistory: () => call<"studio_fork", ForkHistoryResult>("studio_fork", { request: { action: "history" } }),
+  forkCapture: (input: ForkCapture) =>
+    call<"studio_fork", {project_id: string; checkpoint_id: string}>(
+      "studio_fork", {request: {...input, action: "capture"}}),
+  forkTrain: (input: ForkAction) =>
+    call<"studio_fork", {project_id: string; run_id: string; checkpoint_id: string; first_restored_step: number}>(
+      "studio_fork", {request: {...input, action: "train"}}),
+  forkServe: (input: ForkAction) =>
+    call<"studio_fork", {project_id: string; status: string; serving_checkpoint_id: string}>(
+      "studio_fork", {request: {...input, action: "serve"}}),
+  forkBranch: (input: ForkBranchRequest) =>
+    call<"studio_fork", { branch_name: string; draft_checkpoint_id: string; fencing_token: number }>(
+      "studio_fork", { request: { ...input, action: "branch" } },
+    ),
   studioRunsList: () => call<"studio_runs_list", { runs: StudioRun[] }>("studio_runs_list", undefined),
   studioRunCancel: (runId: string) => call<"studio_run_cancel", StudioRunCancelResult>("studio_run_cancel", { runId }),
   hfModelTree: (payload: CommandPayloads["hf_model_tree"]) =>
@@ -3525,6 +3596,7 @@ export type ResearchRequest =
   | { action: "batch_ingest"; payload: { sources: unknown[]; dataforge_project_id?: string }; expected_revision?: number }
   | { action: "batch_retry"; item_id: string; source?: string; expected_revision?: number }
   | { action: "batch_attach"; item_id: string; attachment: { kind: string; ref: string }; expected_revision?: number }
+  | { action: "research_tool" | "research_review"; payload: Record<string, unknown> }
   | { action: "compat_get" }
   | { action: "compat_analyze"; payload: { methods: unknown[]; constraints?: Partial<ResearchCompatConstraints> }; expected_revision?: number }
   | { action: "compat_constraints"; payload: Partial<ResearchCompatConstraints> | { constraints: Partial<ResearchCompatConstraints> }; expected_revision?: number }

@@ -67,7 +67,14 @@ BENEFIT_VERDICTS = (
     "improved",
     "no_improvement",
     "regressed",
+    "INCONCLUSIVE",
     "UNVERIFIED",
+)
+_LINEAGE_KEYS = (
+    "dataset_digest",
+    "source_digest",
+    "base_checkpoint_id",
+    "base_run_id",
 )
 _REPRO_TO_DISCOVERY_STATUS = {
     "reproduced": "reproduced",
@@ -282,6 +289,282 @@ def _normalize_versions(
     return merged, extra_not_checked
 
 
+def _normalize_source_lineage(
+    raw: Mapping[str, Any] | None,
+    *,
+    label: str = "source_lineage",
+) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise PaperPipelineError("invalid_input", f"{label} must be a mapping")
+    normalized: dict[str, str] = {}
+    for key, value in sorted(raw.items()):
+        key_str = str(key)
+        if key_str == "versions":
+            continue
+        if value is None:
+            continue
+        cleaned = _require_non_empty_str(value, f"{label}.{key_str}")
+        if (
+            key_str in ("dataset_digest", "source_digest")
+            or key_str.endswith(("_sha256", "_digest"))
+        ) and not _valid_sha256_hex(cleaned):
+            raise PaperPipelineError(
+                "invalid_input",
+                f"{label}.{key_str} must be a 64-character lowercase hex digest",
+            )
+        normalized[key_str] = cleaned
+    return normalized
+
+
+def _merge_source_lineage(
+    *sources: Mapping[str, str],
+) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for src in sources:
+        for key, value in src.items():
+            if key in merged and merged[key] != value:
+                raise PaperPipelineError(
+                    "lineage_mismatch",
+                    f"Conflicting source_lineage for {key!r}: {merged[key]!r} != {value!r}",
+                )
+            merged[key] = value
+    return merged
+
+
+def _validate_held_out_artifact(
+    artifact: Mapping[str, Any],
+    *,
+    expected_eval_id: str,
+    expected_eval_digest: str | None,
+    caller_baseline: float | None,
+    caller_candidate: float | None,
+    caller_improved: int | None,
+    caller_regressed: int | None,
+    caller_unchanged: int,
+) -> dict[str, Any]:
+    if not isinstance(artifact, Mapping):
+        raise PaperPipelineError("invalid_input", "held_out_artifact must be a mapping")
+
+    art_eval_id = artifact.get("held_out_eval_id")
+    if art_eval_id is not None and str(art_eval_id).strip() != expected_eval_id:
+        raise PaperPipelineError(
+            "digest_mismatch",
+            f"held_out_artifact.held_out_eval_id {art_eval_id!r} != {expected_eval_id!r}",
+        )
+
+    art_eval_digest = artifact.get("eval_digest")
+    resolved_eval_digest = expected_eval_digest
+    if art_eval_digest is not None:
+        if not isinstance(art_eval_digest, str) or not _valid_sha256_hex(art_eval_digest.strip()):
+            raise PaperPipelineError(
+                "digest_mismatch",
+                "held_out_artifact.eval_digest must be a 64-character lowercase hex digest",
+            )
+        clean_art_digest = art_eval_digest.strip()
+        if resolved_eval_digest is not None and clean_art_digest != resolved_eval_digest:
+            raise PaperPipelineError(
+                "digest_mismatch",
+                f"held_out_artifact.eval_digest {clean_art_digest!r} != {resolved_eval_digest!r}",
+            )
+        resolved_eval_digest = clean_art_digest
+
+    digest_keys = ("content_sha256", "artifact_sha256")
+    canonical_body = {k: v for k, v in artifact.items() if k not in digest_keys}
+    computed_artifact_digest = _sha256_obj(canonical_body)
+    for dkey in digest_keys:
+        if artifact.get(dkey) is not None:
+            claimed = str(artifact[dkey]).strip()
+            if not _valid_sha256_hex(claimed) or claimed != computed_artifact_digest:
+                raise PaperPipelineError(
+                    "digest_mismatch",
+                    f"held_out_artifact.{dkey} mismatch against canonical payload",
+                )
+
+    def _resolve_score(field: str, caller_val: float | None) -> float | None:
+        art_val = artifact.get(field)
+        if art_val is not None:
+            if not _is_finite_number(art_val):
+                raise PaperPipelineError(
+                    "invalid_input", f"held_out_artifact.{field} must be a finite number"
+                )
+            if caller_val is not None:
+                if not _is_finite_number(caller_val):
+                    raise PaperPipelineError(
+                        "invalid_input", f"{field} must be a finite number"
+                    )
+                if abs(float(art_val) - float(caller_val)) > 1e-12:
+                    raise PaperPipelineError(
+                        "digest_mismatch",
+                        f"{field} ({caller_val}) does not match held_out_artifact.{field} ({art_val})",
+                    )
+            return float(art_val)
+        return float(caller_val) if caller_val is not None and _is_finite_number(caller_val) else None
+
+    def _resolve_count(field: str, caller_val: int | None, *, default_zero: bool = False) -> int | None:
+        art_val = artifact.get(field)
+        if art_val is not None:
+            if isinstance(art_val, bool) or type(art_val) is not int or art_val < 0:
+                raise PaperPipelineError(
+                    "invalid_input", f"held_out_artifact.{field} must be a non-negative integer"
+                )
+            if caller_val is not None and (not default_zero or caller_val != 0) and int(caller_val) != art_val:
+                raise PaperPipelineError(
+                    "digest_mismatch",
+                    f"{field} ({caller_val}) does not match held_out_artifact.{field} ({art_val})",
+                )
+            return art_val
+        return caller_val
+
+    raw_lineage = artifact.get("source_lineage")
+    top_lineage = {k: artifact[k] for k in _LINEAGE_KEYS if artifact.get(k) is not None}
+    art_lineage = _merge_source_lineage(
+        _normalize_source_lineage(top_lineage, label="held_out_artifact"),
+        _normalize_source_lineage(
+            raw_lineage if isinstance(raw_lineage, Mapping) else None,
+            label="held_out_artifact.source_lineage",
+        ),
+    )
+
+    art_cost = artifact.get("cost_summary")
+    if art_cost is not None and not isinstance(art_cost, Mapping):
+        raise PaperPipelineError(
+            "invalid_input", "held_out_artifact.cost_summary must be a mapping"
+        )
+
+    return {
+        "eval_digest": resolved_eval_digest,
+        "artifact_digest": computed_artifact_digest,
+        "baseline_score": _resolve_score("baseline_score", caller_baseline),
+        "candidate_score": _resolve_score("candidate_score", caller_candidate),
+        "improved_count": _resolve_count("improved_count", caller_improved),
+        "regressed_count": _resolve_count("regressed_count", caller_regressed),
+        "unchanged_count": _resolve_count("unchanged_count", caller_unchanged, default_zero=True) or 0,
+        "cost_summary": dict(art_cost or {}),
+        "source_lineage": art_lineage,
+    }
+
+
+def _cross_check_prior_run_lineage(
+    *,
+    current_lineage: Mapping[str, str],
+    current_versions: Mapping[str, str],
+    current_eval_id: str,
+    current_eval_digest: str | None,
+    prior_pipeline_id: str | None,
+    prior_pipeline: Mapping[str, Any] | None,
+    prior_run_lineage: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    if prior_pipeline is None and prior_run_lineage is None:
+        return {
+            "checked": False,
+            "status": "not_provided",
+            "prior_pipeline_id": prior_pipeline_id,
+            "prior_run_id": None,
+            "current_lineage": dict(current_lineage),
+            "prior_lineage": {},
+            "mismatches": [],
+        }
+
+    prior_benefit = (
+        prior_pipeline.get("benefit")
+        if isinstance(prior_pipeline, Mapping) and isinstance(prior_pipeline.get("benefit"), Mapping)
+        else {}
+    )
+    prior_lineage_raw: dict[str, Any] = {}
+    if isinstance(prior_pipeline, Mapping) and isinstance(prior_pipeline.get("source_lineage"), Mapping):
+        prior_lineage_raw.update(prior_pipeline["source_lineage"])
+    if isinstance(prior_benefit.get("source_lineage"), Mapping):
+        prior_lineage_raw.update(prior_benefit["source_lineage"])
+    prior_versions_raw: dict[str, Any] = {}
+    if isinstance(prior_pipeline, Mapping) and isinstance(prior_pipeline.get("versions"), Mapping):
+        prior_versions_raw.update(prior_pipeline["versions"])
+    prior_eval_id = (
+        str(prior_benefit["held_out_eval_id"]).strip()
+        if prior_benefit.get("held_out_eval_id")
+        else None
+    )
+    prior_eval_digest = (
+        str(prior_benefit["eval_digest"]).strip()
+        if prior_benefit.get("eval_digest")
+        else None
+    )
+    prior_run_id: str | None = None
+
+    if prior_run_lineage is not None:
+        if not isinstance(prior_run_lineage, Mapping):
+            raise PaperPipelineError("invalid_input", "prior_run_lineage must be a mapping")
+        if prior_run_lineage.get("run_id") is not None:
+            prior_run_id = _require_non_empty_str(prior_run_lineage["run_id"], "prior_run_lineage.run_id")
+        if prior_run_lineage.get("held_out_eval_id") is not None:
+            prior_eval_id = _require_non_empty_str(
+                prior_run_lineage["held_out_eval_id"], "prior_run_lineage.held_out_eval_id"
+            )
+        if prior_run_lineage.get("eval_digest") is not None:
+            ed = _require_non_empty_str(prior_run_lineage["eval_digest"], "prior_run_lineage.eval_digest")
+            if not _valid_sha256_hex(ed):
+                raise PaperPipelineError(
+                    "invalid_input",
+                    "prior_run_lineage.eval_digest must be a 64-character lowercase hex digest",
+                )
+            prior_eval_digest = ed
+        if isinstance(prior_run_lineage.get("versions"), Mapping):
+            prior_versions_raw.update(prior_run_lineage["versions"])
+        for k, v in prior_run_lineage.items():
+            if k in ("run_id", "held_out_eval_id", "eval_digest", "versions"):
+                continue
+            prior_lineage_raw[k] = v
+
+    prior_lineage = _normalize_source_lineage(prior_lineage_raw, label="prior_run_lineage")
+    mismatches: list[str] = []
+
+    for key in sorted(set(prior_lineage.keys()) | set(_LINEAGE_KEYS)):
+        if key in prior_lineage:
+            if key not in current_lineage:
+                mismatches.append(f"{key}:missing_in_current")
+            elif current_lineage[key] != prior_lineage[key]:
+                mismatches.append(f"{key}:diverged")
+
+    for vkey in ("model_sha256", "dataset_version", "evaluator_version"):
+        pval = prior_versions_raw.get(vkey)
+        if not isinstance(pval, str) or not pval.strip() or pval.startswith("unspecified-"):
+            continue
+        if current_versions.get(vkey) != pval.strip():
+            mismatches.append(f"versions.{vkey}:diverged")
+
+    if prior_eval_id is not None and prior_eval_id != current_eval_id:
+        mismatches.append("held_out_eval_id:diverged")
+
+    if prior_eval_digest is not None:
+        if current_eval_digest is None:
+            mismatches.append("eval_digest:missing_in_current")
+        elif current_eval_digest != prior_eval_digest:
+            mismatches.append("eval_digest:diverged")
+
+    return {
+        "checked": True,
+        "status": "diverged" if mismatches else "matched",
+        "prior_pipeline_id": prior_pipeline_id,
+        "prior_run_id": prior_run_id,
+        "current_lineage": dict(current_lineage),
+        "prior_lineage": dict(prior_lineage),
+        "mismatches": mismatches,
+    }
+
+
+def _check_workspace_root(workspace_root: Path | str | None) -> Path:
+    if workspace_root is None:
+        raise PaperPipelineError("project_required", "workspace_root is required")
+    raw = str(workspace_root)
+    if not raw.strip() or "\0" in raw:
+        raise PaperPipelineError("project_required", "workspace_root must be a non-empty path")
+    candidate = Path(raw)
+    if candidate.is_symlink():
+        raise PaperPipelineError("project_required", "Unsafe symlink workspace_root")
+    return candidate.resolve()
+
+
 def _check_no_symlinks(root: Path, relative: Path) -> Path:
     cursor = root
     for part in relative.parts:
@@ -293,7 +576,7 @@ def _check_no_symlinks(root: Path, relative: Path) -> Path:
 
 def _pipeline_dir(workspace_root: Path | str, project_id: str) -> Path:
     pid = _safe_id(project_id, "project_id")
-    root = Path(workspace_root).resolve()
+    root = _check_workspace_root(workspace_root)
     rel = Path("research_map") / "paper_pipelines" / pid
     return _check_no_symlinks(root, rel)
 
@@ -301,7 +584,7 @@ def _pipeline_dir(workspace_root: Path | str, project_id: str) -> Path:
 def _pipeline_path(workspace_root: Path | str, project_id: str, pipeline_id: str) -> Path:
     pid = _safe_id(project_id, "project_id")
     plid = _safe_id(pipeline_id, "pipeline_id")
-    root = Path(workspace_root).resolve()
+    root = _check_workspace_root(workspace_root)
     rel = Path("research_map") / "paper_pipelines" / pid / f"{plid}.json"
     return _check_no_symlinks(root, rel)
 
@@ -310,7 +593,7 @@ def _pipeline_path(workspace_root: Path | str, project_id: str, pipeline_id: str
 def _pipeline_lock(workspace_root: Path | str, project_id: str, pipeline_id: str):
     pid = _safe_id(project_id, "project_id")
     plid = _safe_id(pipeline_id, "pipeline_id")
-    root = Path(workspace_root).resolve()
+    root = _check_workspace_root(workspace_root)
     directory = _pipeline_dir(root, pid)
     directory.mkdir(parents=True, exist_ok=True)
     lock_rel = Path("research_map") / "paper_pipelines" / pid / f"{plid}.lock"
@@ -551,6 +834,8 @@ def extract_method_stage(
     compile_artifact_id: str | None = None,
     paper_baseline_metric: float | None = None,
     versions: Mapping[str, Any] | None = None,
+    source_lineage: Mapping[str, Any] | None = None,
+    prior_pipeline_id: str | None = None,
     idempotency_key: str | None = None,
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
@@ -588,6 +873,12 @@ def extract_method_stage(
             "dataset_version": "paper-extracted",
             "evaluator_version": "paper-pipeline-v1",
         },
+    )
+    clean_lineage = _normalize_source_lineage(source_lineage)
+    clean_prior_id = (
+        _safe_id(prior_pipeline_id, "prior_pipeline_id")
+        if prior_pipeline_id is not None
+        else None
     )
 
     with _pipeline_lock(workspace_root, pid, plid):
@@ -706,6 +997,8 @@ def extract_method_stage(
             "method": method,
             "budget_limit": clean_budget,
             "versions": clean_versions,
+            "source_lineage": clean_lineage,
+            "prior_pipeline_id": clean_prior_id,
             "approval": None,
             "isolated_run": None,
             "reproduction": None,
@@ -1253,6 +1546,10 @@ def record_project_benefit_stage(
     not_checked: list[str] | None = None,
     versions: Mapping[str, Any] | None = None,
     evidence_refs: list[dict[str, Any]] | None = None,
+    held_out_artifact: Mapping[str, Any] | None = None,
+    source_lineage: Mapping[str, Any] | None = None,
+    prior_pipeline_id: str | None = None,
+    prior_run_lineage: Mapping[str, Any] | None = None,
     idempotency_key: str | None = None,
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
@@ -1287,18 +1584,87 @@ def record_project_benefit_stage(
         clean_eval_digest = (
             eval_digest.strip() if isinstance(eval_digest, str) and eval_digest.strip() else None
         )
-        base_ok = baseline_score is not None and _is_finite_number(baseline_score)
-        cand_ok = candidate_score is not None and _is_finite_number(candidate_score)
+        if clean_eval_digest is not None and not _valid_sha256_hex(clean_eval_digest):
+            raise PaperPipelineError(
+                "invalid_input",
+                "eval_digest must be a 64-character lowercase hex SHA-256 digest",
+            )
 
-        counts_supplied = improved_count is not None or regressed_count is not None
-        imp = int(improved_count or 0)
-        reg = int(regressed_count or 0)
-        unch = int(unchanged_count)
+        held_out_source = "caller_supplied"
+        held_out_artifact_digest: str | None = None
+        artifact_lineage: dict[str, str] = {}
+        eff_baseline = baseline_score
+        eff_candidate = candidate_score
+        eff_improved = improved_count
+        eff_regressed = regressed_count
+        eff_unchanged = unchanged_count
+        eff_cost = dict(cost_summary or {})
+
+        if held_out_artifact is not None:
+            validated_art = _validate_held_out_artifact(
+                held_out_artifact,
+                expected_eval_id=clean_eval_id,
+                expected_eval_digest=clean_eval_digest,
+                caller_baseline=baseline_score,
+                caller_candidate=candidate_score,
+                caller_improved=improved_count,
+                caller_regressed=regressed_count,
+                caller_unchanged=unchanged_count,
+            )
+            held_out_source = "direct_artifact"
+            held_out_artifact_digest = validated_art["artifact_digest"]
+            clean_eval_digest = validated_art["eval_digest"]
+            eff_baseline = validated_art["baseline_score"]
+            eff_candidate = validated_art["candidate_score"]
+            eff_improved = validated_art["improved_count"]
+            eff_regressed = validated_art["regressed_count"]
+            eff_unchanged = validated_art["unchanged_count"]
+            if not eff_cost:
+                eff_cost = validated_art["cost_summary"]
+            artifact_lineage = validated_art["source_lineage"]
+
+        base_ok = eff_baseline is not None and _is_finite_number(eff_baseline)
+        cand_ok = eff_candidate is not None and _is_finite_number(eff_candidate)
+
+        counts_supplied = eff_improved is not None or eff_regressed is not None
+        imp = int(eff_improved or 0)
+        reg = int(eff_regressed or 0)
+        unch = int(eff_unchanged)
         sample_count = imp + reg + unch
 
         normalized_versions, ver_not_checked = _normalize_versions(
             versions, pipeline.get("versions") or {}
         )
+        current_lineage = _merge_source_lineage(
+            _normalize_source_lineage(pipeline.get("source_lineage"), label="pipeline.source_lineage"),
+            artifact_lineage,
+            _normalize_source_lineage(source_lineage, label="source_lineage"),
+        )
+        eff_prior_id = (
+            _safe_id(prior_pipeline_id, "prior_pipeline_id")
+            if prior_pipeline_id is not None
+            else pipeline.get("prior_pipeline_id")
+        )
+        prior_pipeline_doc: dict[str, Any] | None = None
+        if eff_prior_id is not None:
+            try:
+                prior_pipeline_doc = _load_pipeline_unlocked(workspace_root, pid, eff_prior_id)
+            except FileNotFoundError as exc:
+                raise PaperPipelineError(
+                    "lineage_mismatch",
+                    f"Prior pipeline {eff_prior_id!r} not found in project {pid!r}",
+                ) from exc
+
+        lineage_check = _cross_check_prior_run_lineage(
+            current_lineage=current_lineage,
+            current_versions=normalized_versions,
+            current_eval_id=clean_eval_id,
+            current_eval_digest=clean_eval_digest,
+            prior_pipeline_id=eff_prior_id,
+            prior_pipeline=prior_pipeline_doc,
+            prior_run_lineage=prior_run_lineage,
+        )
+
         all_not_checked = [*ver_not_checked, *(not_checked or [])]
         if not counts_supplied:
             all_not_checked.append("per_item_counts_not_supplied")
@@ -1314,15 +1680,17 @@ def record_project_benefit_stage(
             all_not_checked.append("held_out_measurements_missing")
             eval_sha = _sha256_text(f"missing-eval:{clean_eval_id}")
         else:
-            b_val = float(baseline_score)
-            c_val = float(candidate_score)
+            b_val = float(eff_baseline)
+            c_val = float(eff_candidate)
             delta = (c_val - b_val) if higher_is_better else (b_val - c_val)
-            eval_sha = (
-                clean_eval_digest
-                if _valid_sha256_hex(clean_eval_digest)
-                else _sha256_text(clean_eval_digest)
-            )
-            if delta < 0.0 or reg > imp:
+            eval_sha = clean_eval_digest
+            if lineage_check["status"] == "diverged":
+                benefit_verdict = "INCONCLUSIVE"
+                scope_verdict = "INCONCLUSIVE"
+                reason = "prior_run_lineage_mismatch"
+                all_not_checked.append("prior_run_lineage_mismatch")
+                neg_outcome = ""
+            elif delta < 0.0 or reg > imp:
                 benefit_verdict = "regressed"
                 scope_verdict = "FAIL"
                 reason = "project_benefit_regressed"
@@ -1365,7 +1733,7 @@ def record_project_benefit_stage(
                         "held_out_eval_id": clean_eval_id,
                         "eval_digest": clean_eval_digest,
                         "reproduction_status": repro_status,
-                        "cost_summary": dict(cost_summary or {}),
+                        "cost_summary": eff_cost,
                     },
                     reproduction_status=_REPRO_TO_DISCOVERY_STATUS.get(repro_status, "failed"),
                     scientific_outcome=neg_outcome,
@@ -1380,6 +1748,22 @@ def record_project_benefit_stage(
             },
             *_normalize_evidence_refs(evidence_refs),
         ]
+        if held_out_artifact_digest is not None:
+            combined_evidence.append(
+                {
+                    "id": f"held-out-artifact:{clean_eval_id}",
+                    "kind": "held_out_artifact",
+                    "sha256": held_out_artifact_digest,
+                }
+            )
+        if lineage_check["checked"]:
+            combined_evidence.append(
+                {
+                    "id": f"prior-run-lineage:{eff_prior_id or lineage_check['prior_run_id'] or 'external'}",
+                    "kind": "prior_run_lineage_check",
+                    "sha256": _sha256_obj(lineage_check),
+                }
+            )
         scope = build_verification_scope(
             method="paired_eval",
             inputs=[
@@ -1412,14 +1796,18 @@ def record_project_benefit_stage(
         pipeline["benefit"] = {
             "held_out_eval_id": clean_eval_id,
             "eval_digest": clean_eval_digest,
-            "baseline_score": float(baseline_score) if base_ok else None,
-            "candidate_score": float(candidate_score) if cand_ok else None,
+            "held_out_source": held_out_source,
+            "held_out_artifact_digest": held_out_artifact_digest,
+            "baseline_score": float(eff_baseline) if base_ok else None,
+            "candidate_score": float(eff_candidate) if cand_ok else None,
             "delta": delta,
             "higher_is_better": bool(higher_is_better),
             "improved_count": imp if counts_supplied else None,
             "regressed_count": reg if counts_supplied else None,
             "unchanged_count": unch,
-            "cost_summary": dict(cost_summary or {}),
+            "cost_summary": eff_cost,
+            "source_lineage": current_lineage,
+            "lineage_check": lineage_check,
             "benefit_verdict": benefit_verdict,
             "reason_code": reason,
             "negative_result_id": (
@@ -1443,6 +1831,8 @@ def record_project_benefit_stage(
             benefit_verdict,
             {
                 "held_out_eval_id": clean_eval_id,
+                "held_out_source": held_out_source,
+                "lineage_status": lineage_check["status"],
                 "negative_result_id": (
                     negative_record_dict["id"] if negative_record_dict is not None else None
                 ),
@@ -1563,6 +1953,12 @@ def build_studio_handoff_for_pipeline(
             raise PaperPipelineError(
                 "stage_violation",
                 f"Studio handoff requires benefit_measured/improved; got state={pipeline.get('state')!r}, verdict={benefit_verdict!r}",
+            )
+        lineage_check = benefit.get("lineage_check") or {}
+        if lineage_check.get("status") == "diverged":
+            raise PaperPipelineError(
+                "lineage_mismatch",
+                "Studio handoff blocked: source/run lineage diverged from prior run",
             )
         spec = build_studio_handoff_spec(
             project,

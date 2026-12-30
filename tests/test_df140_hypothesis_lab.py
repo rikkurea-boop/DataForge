@@ -258,6 +258,13 @@ def test_happy_path_df155_mode_c_to_supported_with_df126_scope(tmp_path: Path) -
     assert ran["latest_outcome"]["metrics"]["statistically_verified"] is True
     assert ran["latest_outcome"]["metrics"]["effective_delta"] > 0.08
     assert ran["proof_check"]["effective_valid"] is True
+    iv = ran["independent_verification"]
+    assert iv["engine"] == "verification_core"
+    assert iv["ok"] is True
+    assert iv["verdict"] == "PASS"
+    assert len(iv["content_sha256"]) == 64
+    assert ran["latest_outcome"]["independent_verification"] == iv
+    assert ran["runs"][-1]["independent_verification"] == iv
 
     scope = validate_verification_scope(ran["verification_scope"], verify_digest=True)
     assert scope["verdict"] == "PASS"
@@ -733,3 +740,303 @@ def test_idempotency_revision_conflict_and_project_isolation(tmp_path: Path) -> 
     with pytest.raises(FileNotFoundError):
         get_hypothesis_experiment(tmp_path, "proj-two", "exp-iso-01")
     assert len(list_hypothesis_experiments(tmp_path, "proj-one")) == 1
+
+
+@pytest.mark.parametrize(
+    "blocked_op",
+    [
+        "merge_stack",
+        "weight_merge",
+        "tsv_m",
+        "iso_c",
+        "ties",
+        "dare",
+        "laser",
+        "lora_surgery",
+        "spectral_surgery",
+        "deep_weight_edit",
+    ],
+)
+def test_df116_merge_and_deep_weight_edit_ops_blocked_in_core_lab(
+    tmp_path: Path, blocked_op: str
+) -> None:
+    exp = propose_hypothesis_experiment(
+        tmp_path,
+        "proj-df116-block",
+        statement=f"Attempt {blocked_op} inside core hypothesis lab",
+        prediction="Higher accuracy",
+        falsifiable_test="Holdout eval",
+        baseline_control="known-baseline-v1",
+        stop_condition="Stop on regression",
+        budget_limit=BudgetLimit(max_runs=1, max_cost_usd=2.0),
+        hypothesis_author="alice",
+        idempotency_key=f"df116-propose-{blocked_op}",
+        requested_ops=[blocked_op],
+    )
+    assert exp["status"] == "deferred_waiting_df116"
+    assert exp["deferred_on"] == "DF-116"
+    assert exp["blocked"] is True
+    assert exp["execution_allowed"] is False
+    assert f"op:{blocked_op}" in exp["surgery_reasons"]
+
+
+def test_runtime_artifact_weight_merge_blocked_before_evaluator(tmp_path: Path) -> None:
+    eval_called = False
+
+    def _eval_should_not_run(artifact, ev):
+        nonlocal eval_called
+        eval_called = True
+        return {"candidate_score": 0.99, "baseline_score": 0.50}
+
+    exp = propose_hypothesis_experiment(
+        tmp_path,
+        "proj-rt-block",
+        statement="Innocent-looking proposal that tries DF-116 merge at runtime",
+        prediction="Improves score",
+        falsifiable_test="Holdout eval",
+        baseline_control="known-baseline-v1",
+        stop_condition="Stop on fail",
+        budget_limit=BudgetLimit(max_runs=1, max_cost_usd=2.0),
+        hypothesis_author="alice",
+        idempotency_key="rt-block-prop",
+        experiment_id="exp-rt-block",
+        evaluator=_evaluator(),
+        baseline=_baseline(score=0.70),
+    )
+    approved = approve_hypothesis_run(
+        tmp_path,
+        "proj-rt-block",
+        "exp-rt-block",
+        actor="alice",
+        actor_kind="human",
+        rationale="Approved for runtime block test",
+        idempotency_key="rt-block-app",
+        expected_revision=exp["revision"],
+    )
+    blocked = run_hypothesis_experiment(
+        tmp_path,
+        "proj-rt-block",
+        "exp-rt-block",
+        idempotency_key="rt-block-run",
+        experiment_fn=lambda ctx: {"ops_performed": ["ties"]},
+        evaluator_fn=_eval_should_not_run,
+        expected_revision=approved["revision"],
+    )
+    assert blocked["status"] == "deferred_waiting_df116"
+    assert blocked["deferred_on"] == "DF-116"
+    assert blocked["blocked"] is True
+    assert blocked["execution_allowed"] is False
+    assert "op:ties" in blocked["surgery_reasons"]
+    assert eval_called is False
+
+
+def test_eval_output_integrity_and_control_checks(tmp_path: Path) -> None:
+    cases = [
+        ("holdout_false", {"holdout_isolated": False}, "data_leakage_rejected"),
+        ("split_mismatch", {"eval_split": "train"}, "eval_split_mismatch"),
+        ("train_digest_leak", {"train_dataset_digest": EVAL_DIGEST}, "data_leakage_rejected"),
+        ("tuning_digest_leak", {"tuning_dataset_digests": [EVAL_DIGEST]}, "data_leakage_rejected"),
+        ("base_eval_mismatch", {"baseline_eval_digest": OTHER_EVAL_DIGEST}, "baseline_eval_mismatch"),
+        ("base_score_ver", {"baseline_scoring_version": "eval-v9.9"}, "baseline_scoring_mismatch"),
+        ("base_method", {"baseline_method_id": "different-base"}, "baseline_method_mismatch"),
+    ]
+    for idx, (label, bad_field, expected_code) in enumerate(cases):
+        eid = f"exp-int-{idx}"
+        exp = propose_hypothesis_experiment(
+            tmp_path,
+            "proj-integrity",
+            statement=f"Integrity case {label}",
+            prediction="Beat baseline",
+            falsifiable_test="Holdout",
+            baseline_control="known-baseline-v1",
+            stop_condition="Stop",
+            budget_limit=BudgetLimit(max_runs=1, max_cost_usd=2.0),
+            hypothesis_author="alice",
+            idempotency_key=f"int-prop-{label}",
+            experiment_id=eid,
+            evaluator=_evaluator(),
+            baseline=_baseline(score=0.72),
+        )
+        approved = approve_hypothesis_run(
+            tmp_path,
+            "proj-integrity",
+            eid,
+            actor="alice",
+            actor_kind="human",
+            rationale="Approved",
+            idempotency_key=f"int-app-{label}",
+            expected_revision=exp["revision"],
+        )
+        eval_payload = {
+            "eval_digest": EVAL_DIGEST,
+            "scoring_version": "eval-v1.0",
+            "candidate_score": 0.85,
+            "baseline_score": 0.72,
+            **bad_field,
+        }
+        with pytest.raises(HypothesisLabError) as exc:
+            run_hypothesis_experiment(
+                tmp_path,
+                "proj-integrity",
+                eid,
+                idempotency_key=f"int-run-{label}",
+                eval_result=eval_payload,
+                expected_revision=approved["revision"],
+            )
+        assert exc.value.code == expected_code, f"{label}: got {exc.value.code}"
+
+
+def test_independent_verifier_failure_downgrades_supported_to_unverified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataforge_workbench.research_map.hypothesis_lab as lab_mod
+
+    exp = propose_hypothesis_experiment(
+        tmp_path,
+        "proj-iv-fail",
+        statement="Verifier gate check",
+        prediction="Higher score",
+        falsifiable_test="Holdout",
+        baseline_control="known-baseline-v1",
+        stop_condition="Stop",
+        budget_limit=BudgetLimit(max_runs=1, max_cost_usd=2.0),
+        hypothesis_author="alice",
+        idempotency_key="iv-fail-prop",
+        experiment_id="exp-iv-fail",
+        evaluator=_evaluator(),
+        baseline=_baseline(score=0.70),
+    )
+    approved = approve_hypothesis_run(
+        tmp_path,
+        "proj-iv-fail",
+        "exp-iv-fail",
+        actor="alice",
+        actor_kind="human",
+        rationale="Approved",
+        idempotency_key="iv-fail-app",
+        expected_revision=exp["revision"],
+    )
+
+    monkeypatch.setattr(
+        lab_mod,
+        "_run_independent_verification",
+        lambda **kwargs: {
+            "engine": "verification_core",
+            "bundle_id": "df140-fake",
+            "verdict": "FAIL",
+            "ok": False,
+            "content_sha256": "0" * 64,
+            "blocking_reasons": ["scope_digest_mismatch"],
+            "not_checked": [],
+        },
+    )
+    res = run_hypothesis_experiment(
+        tmp_path,
+        "proj-iv-fail",
+        "exp-iv-fail",
+        idempotency_key="iv-fail-run",
+        eval_result={
+            "eval_digest": EVAL_DIGEST,
+            "scoring_version": "eval-v1.0",
+            "candidate_score": 0.90,
+            "baseline_score": 0.70,
+        },
+        expected_revision=approved["revision"],
+    )
+    assert res["status"] == "UNVERIFIED"
+    assert res["reason_code"] == "independent_verifier_rejected"
+    assert res["verification_scope"]["verdict"] == "UNVERIFIED"
+    assert "independent_verifier_rejected" in res["verification_scope"]["not_checked"]
+    assert res["independent_verification"]["ok"] is False
+    assert res["model_swap_triggered"] is False
+    assert res["auto_promoted"] is False
+
+
+def test_cli_research_tool_runs_independent_verifier_and_blocks_df116_merge(
+    tmp_path: Path,
+) -> None:
+    from dataforge_workbench.cli.research_tools import research_tool
+
+    blocked = research_tool(
+        tmp_path,
+        "proj-cli",
+        {
+            "operation": "experiment-propose",
+            "inputs": {
+                "statement": "Merge LoRA stacks inside lab",
+                "prediction": "Higher score",
+                "falsifiable_test": "Holdout",
+                "baseline_control": "known-baseline-v1",
+                "stop_condition": "Stop",
+                "budget_limit": {"max_runs": 1, "max_cost_usd": 2.0},
+                "hypothesis_author": "alice",
+                "idempotency_key": "cli-df116",
+                "requested_ops": ["merge_stack"],
+            },
+        },
+    )
+    assert blocked["status"] == "deferred_waiting_df116"
+    assert blocked["deferred_on"] == "DF-116"
+
+    proposed = research_tool(
+        tmp_path,
+        "proj-cli",
+        {
+            "operation": "experiment-propose",
+            "inputs": {
+                "statement": "Controlled adapter hypothesis",
+                "prediction": "Higher F1",
+                "falsifiable_test": "Holdout eval",
+                "baseline_control": "known-baseline-v1",
+                "stop_condition": "Stop on regression",
+                "budget_limit": {"max_runs": 1, "max_cost_usd": 2.0},
+                "hypothesis_author": "alice",
+                "idempotency_key": "cli-ok",
+                "experiment_id": "exp-cli-ok",
+                "evaluator": _evaluator().to_dict(),
+                "baseline": _baseline(score=0.72).to_dict(),
+            },
+        },
+    )
+    approved = research_tool(
+        tmp_path,
+        "proj-cli",
+        {
+            "operation": "experiment-approve",
+            "inputs": {
+                "experiment_id": "exp-cli-ok",
+                "actor": "alice",
+                "rationale": "Human approved",
+                "idempotency_key": "cli-app",
+                "expected_revision": proposed["revision"],
+            },
+        },
+        review=True,
+    )
+    evaluated = research_tool(
+        tmp_path,
+        "proj-cli",
+        {
+            "operation": "experiment-evaluate",
+            "inputs": {
+                "experiment_id": "exp-cli-ok",
+                "idempotency_key": "cli-run",
+                "eval_result": {
+                    "eval_digest": EVAL_DIGEST,
+                    "scoring_version": "eval-v1.0",
+                    "eval_split": "held_out",
+                    "holdout_isolated": True,
+                    "candidate_score": 0.81,
+                    "baseline_score": 0.72,
+                },
+                "expected_revision": approved["revision"],
+            },
+        },
+        review=True,
+    )
+    assert evaluated["status"] == "supported"
+    assert evaluated["independent_verification"]["engine"] == "verification_core"
+    assert evaluated["independent_verification"]["ok"] is True
+    assert evaluated["independent_verification"]["verdict"] == "PASS"
+    assert evaluated["model_swap_triggered"] is False
+    assert evaluated["auto_promoted"] is False

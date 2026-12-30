@@ -111,6 +111,39 @@ LEGACY_WORKER_IMPORTS = {
 # The sidecar can use NumPy for weight streaming when the optional runtime has it.
 OPTIONAL_LAZY_IMPORTS = {
     "studio/weights_streaming.py": {("_try_import_numpy", "numpy", None)},
+    "converter/backends/dense_to_moe.py": {
+        ("_execute_ffn_split", "safetensors.torch", "load_file"),
+        ("_execute_ffn_split", "safetensors.torch", "save_file"),
+        ("_execute_ffn_split", "torch", None),
+        ("_partition_neurons", "torch", None),
+    },
+    "converter/backends/diffusion.py": {
+        ("_execute_conversion", "diffusers", None),
+        ("_execute_conversion", "safetensors", "safe_open"),
+        ("_execute_conversion", "safetensors.torch", "save_file"),
+        ("_execute_conversion", "torch", None),
+    },
+    "converter/backends/gpu_quant.py": {
+        ("_build_torchao_spec", "torchao.quantization", None),
+        ("convert", "bitsandbytes", None),
+        ("convert", "torch", None),
+        ("convert", "torchao", None),
+        ("convert", "torchao.quantization", "quantize_"),
+        ("convert", "transformers", None),
+    },
+    "converter/backends/lora_merge.py": {
+        ("convert", "peft", "PeftModel"),
+        ("convert", "torch", None),
+        ("convert", "transformers", None),
+    },
+    "converter/backends/onnx_coreml.py": {
+        ("_execute_coreml", "coremltools", None),
+        ("_execute_coreml", "coremltools.optimize.coreml", None),
+        ("_execute_coreml", "torch", None),
+        ("_execute_coreml", "transformers", None),
+        ("_execute_onnx", "onnxruntime.quantization", "QuantType"),
+        ("_execute_onnx", "onnxruntime.quantization", "quantize_dynamic"),
+    },
 }
 
 

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from dataforge_workbench.impact.gate import ImpactGatePolicy
+from dataforge_workbench.impact.verification_scope import build_verification_scope
 from dataforge_workbench.studio.autoforge import (
     AUTOFORGE_STAGES,
     AutoForgeBudget,
@@ -19,6 +20,7 @@ from dataforge_workbench.studio.autoforge import (
     AutoForgeRequest,
 )
 from dataforge_workbench.studio.models import StudioError
+from dataforge_workbench.studio.swap_evidence import SwapAuthorization, SwapPolicy
 
 BASE_SHA = "a" * 64
 CAND_SHA = "b" * 64
@@ -83,6 +85,31 @@ def _passing_eval_payload(
     }
 
 
+def _verified_payload(*, candidate_sha: str, policy_digest: str) -> dict[str, Any]:
+    return {
+        **_passing_eval_payload(candidate_sha=candidate_sha, policy_digest=policy_digest),
+        "swap_policy": SwapPolicy(policy_digest=policy_digest, min_samples=20),
+        "swap_authorization": SwapAuthorization(
+            caller_id="test", role="autonomous_gate", permissions=frozenset({"swap:promote"}),
+            approved=True, target_sha256=candidate_sha, policy_digest=policy_digest,
+        ),
+        "verification_scope": build_verification_scope(
+            method="paired_eval",
+            inputs=[
+                {"role": "baseline", "path_or_id": "base", "sha256": BASE_SHA},
+                {"role": "candidate", "path_or_id": "candidate", "sha256": candidate_sha},
+            ],
+            versions={"app_version": "1", "model_id": "test", "model_sha256": candidate_sha,
+                      "dataset_version": "1", "evaluator_version": "1"},
+            assumptions=[], sample_count=30, split="holdout", holdout_isolated=True,
+            not_checked=[], verdict="PASS",
+            evidence_refs=[{"id": "report", "kind": "paired_eval_report", "sha256": OTHER_SHA}],
+        ),
+        "artifact_hashes": {"base": BASE_SHA, "candidate": candidate_sha},
+        "evidence_hashes": {"report": OTHER_SHA},
+    }
+
+
 def _happy_executors(
     *,
     calls: dict[str, int],
@@ -114,7 +141,7 @@ def _happy_executors(
         calls["eval"] = calls.get("eval", 0) + 1
         if eval_override is not None:
             return eval_override
-        return _passing_eval_payload(
+        return _verified_payload(
             candidate_sha=ctx["candidate_sha256"],
             policy_digest=ctx["policy_digest"],
         )
@@ -185,7 +212,7 @@ def test_full_simulated_end_to_end_happy_path(tmp_path: Path) -> None:
         release_gpu_fn=lambda _ctx: (calls.__setitem__("release", 1) or True),
         train_fn=lambda _ctx: (calls.__setitem__("train", 1) or {"checkpoint_path": str(tmp_path / "ckpt")}),
         export_fn=export,
-        impact_eval_fn=lambda ctx: _passing_eval_payload(
+        impact_eval_fn=lambda ctx: _verified_payload(
             candidate_sha=ctx["candidate_sha256"],
             policy_digest=plan.policy_digest,
         ),
@@ -484,3 +511,45 @@ def test_confirm_swap_false_keeps_candidate_only(tmp_path: Path) -> None:
     assert result["active_sha256"] == BASE_SHA
     assert result["candidate_sha256"] == CAND_SHA
     assert calls.get("served_probe", 0) == 0
+
+
+@pytest.mark.parametrize("mode", [None, "legacy", "manual_override"])
+def test_autoforge_cannot_downgrade_swap_without_evidence(tmp_path: Path, mode: str | None) -> None:
+    orch = AutoForgeOrchestrator(tmp_path / "state")
+    req = _make_request(impact_policy=None)
+    payload = _passing_eval_payload(policy_digest=req.policy_digest())
+    if mode:
+        payload["swap_mode"] = mode
+    calls: dict[str, int] = {}
+    executors = _happy_executors(calls=calls, served={"sha": CAND_SHA}, eval_override=payload)
+    result = orch.run(req, executors=executors, confirm_swap=True)
+    assert result["reason"] == "swap_rejected"
+    assert result["serving_model_untouched"] is True
+    assert result["active_sha256"] == BASE_SHA
+    assert "served_probe" not in calls
+
+
+@pytest.mark.parametrize("case", ["policy", "authority", "scope", "digest", "samples", "permission"])
+def test_autoforge_rejects_weakened_or_missing_policy_inputs(tmp_path: Path, case: str) -> None:
+    orch = AutoForgeOrchestrator(tmp_path / "state")
+    req = _make_request()
+    payload = _verified_payload(candidate_sha=CAND_SHA, policy_digest=req.policy_digest())
+    overrides: dict[str, Any] = {"policy_digest": req.policy_digest(), "min_samples": 20}
+    if case == "policy":
+        payload["swap_policy"] = {}
+    elif case == "authority":
+        payload["swap_authorization"] = {}
+    else:
+        overrides.update({
+            "scope": {"require_verification_scope": False},
+            "digest": {"policy_digest": OTHER_SHA},
+            "samples": {"min_samples": 1},
+            "permission": {"required_permissions": frozenset()},
+        }[case])
+        payload["swap_policy"] = SwapPolicy(**overrides)
+    calls: dict[str, int] = {}
+    executors = _happy_executors(calls=calls, served={"sha": CAND_SHA}, eval_override=payload)
+    result = orch.run(req, executors=executors, confirm_swap=True)
+    assert result["reason"] == "swap_rejected"
+    assert result["serving_model_untouched"] is True
+    assert "served_probe" not in calls

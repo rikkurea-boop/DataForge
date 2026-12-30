@@ -1148,6 +1148,58 @@ def _process_candidates(
     return proposals, excluded
 
 
+def validate_approved_public_keywords(
+    public_keywords: list[str] | tuple[str, ...],
+    *,
+    private_terms: list[str] | None = None,
+    client_names: list[str] | None = None,
+    internal_snippets: list[str] | None = None,
+    max_keywords: int = 6,
+    max_keyword_length: int = 100,
+) -> list[str]:
+    """Validate explicitly user-approved public keywords, failing closed on any leak.
+
+    Unlike `sanitize_outbound_query` (which redacts sensitive tokens), this gate
+    REJECTS the entire request if any keyword contains PII, credentials, paths,
+    private IPs/hostnames, raw quoted text, code blocks, or caller-supplied
+    private terms.
+    """
+    if (
+        not isinstance(public_keywords, (list, tuple))
+        or not 1 <= len(public_keywords) <= max_keywords
+    ):
+        raise PrivacySanitizationError(
+            f"Supply 1 to {max_keywords} explicitly approved public keywords."
+        )
+
+    terms = _collect_private_terms(private_terms, client_names, internal_snippets)
+    validated: list[str] = []
+    for raw_kw in public_keywords:
+        if not isinstance(raw_kw, str):
+            raise PrivacySanitizationError("Approved public keywords must be strings.")
+        kw = _normalize_whitespace(raw_kw)
+        if not kw or len(kw) > max_keyword_length:
+            raise PrivacySanitizationError(
+                f"Each approved public keyword must be 1..{max_keyword_length} characters."
+            )
+        if len(re.findall(r"[A-Za-z0-9]", kw)) < 2:
+            raise PrivacySanitizationError(
+                "Approved public keyword must contain at least two alphanumeric characters."
+            )
+        for term in terms:
+            if term.lower() in kw.lower():
+                raise PrivacySanitizationError(
+                    "Approved public keyword contains a private term; external query blocked."
+                )
+        for category, pattern in _PRIVACY_PATTERNS:
+            if pattern.search(kw):
+                raise PrivacySanitizationError(
+                    f"Approved public keyword rejected by privacy gate ({category})."
+                )
+        validated.append(kw)
+    return validated
+
+
 def run_supplemental_search(
     workspace_root: Path | str,
     project_id: str,
@@ -1158,6 +1210,8 @@ def run_supplemental_search(
     actor: str = "system",
     issues: list[str] | None = None,
     general_keywords: list[str] | None = None,
+    approved_public_keywords: list[str] | None = None,
+    require_approved_keywords: bool = False,
     private_terms: list[str] | None = None,
     client_names: list[str] | None = None,
     internal_snippets: list[str] | None = None,
@@ -1186,11 +1240,28 @@ def run_supplemental_search(
     if type(min_relevance) not in (int, float) or not (0.0 <= float(min_relevance) <= 1.0):
         raise ValueError("min_relevance must be in [0.0, 1.0]")
 
+    terms = _collect_private_terms(private_terms, client_names, internal_snippets)
+    validated_approved_keywords: list[str] | None = None
+    if network_allowed and external_search_fn is not None:
+        if require_approved_keywords and approved_public_keywords is None:
+            raise PrivacySanitizationError(
+                "External search requires explicitly approved public keywords."
+            )
+        if approved_public_keywords is not None:
+            validated_approved_keywords = validate_approved_public_keywords(
+                approved_public_keywords,
+                private_terms=terms,
+            )
+    elif approved_public_keywords is not None:
+        validated_approved_keywords = validate_approved_public_keywords(
+            approved_public_keywords,
+            private_terms=terms,
+        )
+
     root = Path(workspace_root).resolve()
     path = _ledger_path(root, pid)
     lock_path = _ledger_path(root, pid, ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    terms = _collect_private_terms(private_terms, client_names, internal_snippets)
 
     with LocalFileLock(lock_path, timeout=10):
         ledger = _load_ledger_unlocked(path, pid) if path.exists() else _empty_ledger(pid)
@@ -1204,13 +1275,22 @@ def run_supplemental_search(
             )
         dismissed_ctx = dict(ledger["dismissed"].get(ctx) or {})
 
-    question_bundle = generate_research_questions(
-        project_goal=project_goal,
-        trigger_reason=trigger_reason,
-        issues=issues,
-        private_terms=terms,
-        general_keywords=general_keywords,
-    )
+    if validated_approved_keywords is not None:
+        question_bundle = generate_research_questions(
+            project_goal=" ".join(validated_approved_keywords),
+            trigger_reason=trigger_reason,
+            issues=None,
+            private_terms=terms,
+            general_keywords=validated_approved_keywords,
+        )
+    else:
+        question_bundle = generate_research_questions(
+            project_goal=project_goal,
+            trigger_reason=trigger_reason,
+            issues=issues,
+            private_terms=terms,
+            general_keywords=general_keywords,
+        )
     questions = question_bundle["questions"]
 
     raw_candidates: list[dict[str, Any]] = []
@@ -1346,6 +1426,8 @@ def run_supplemental_search(
     supporting_ids = [p["proposal_id"] for p in proposals if p["stance"] == "supporting"]
     abstract_only_ids = [p["proposal_id"] for p in proposals if p["abstract_only"]]
 
+    halted_preserved = _halted_groups_snapshot(root, pid)
+
     session_record: dict[str, Any] = {
         "session_id": session_id,
         "project_id": pid,
@@ -1355,6 +1437,8 @@ def run_supplemental_search(
         "status": status,
         "limits_hit": limits_hit,
         "network_allowed": bool(network_allowed),
+        "approved_keywords_only": validated_approved_keywords is not None,
+        "halted_groups_preserved": halted_preserved,
         "calls_used": calls_used,
         "max_calls": max_calls,
         "timeout_seconds": float(timeout_seconds),
@@ -1556,7 +1640,7 @@ def dismiss_proposal(
 
 
 def _halted_groups_snapshot(workspace_root: Path, project_id: str) -> list[str]:
-    """Read-only snapshot of halted DF-155 groups so we never mutate or unlock them."""
+    """Read-only snapshot of halted/paused DF-155 groups so we never mutate or unlock them."""
     try:
         conflict_ledger = load_conflict_ledger(workspace_root, project_id)
     except (FileNotFoundError, OSError, ValueError):
@@ -1565,7 +1649,10 @@ def _halted_groups_snapshot(workspace_root: Path, project_id: str) -> list[str]:
     for entry in (conflict_ledger.get("conflicts") or {}).values():
         if not isinstance(entry, dict):
             continue
-        if entry.get("status") != "halted" and entry.get("active_mode") != MODE_A:
+        if (
+            entry.get("status") not in {"halted", "paused"}
+            and entry.get("active_mode") != MODE_A
+        ):
             continue
         for gid in entry.get("halted_groups") or []:
             if isinstance(gid, str) and gid:
@@ -1576,6 +1663,137 @@ def _halted_groups_snapshot(workspace_root: Path, project_id: str) -> list[str]:
         if fallback_gid:
             halted.add(fallback_gid)
     return sorted(halted)
+
+
+def propose_local_supplemental_searches(
+    workspace_root: Path | str,
+    project_id: str,
+    *,
+    project_goal: str,
+    missing_evidence: list[str] | None = None,
+    conflicts: list[str] | None = None,
+    repeated_translation_errors: list[str] | None = None,
+    error_repeat_threshold: int = 2,
+    context_prefix: str = "proactive",
+    actor: str = "system",
+    auto_run_local: bool = False,
+    local_search_fn: Callable[[dict[str, Any]], list[dict[str, Any]]] | None = None,
+    private_terms: list[str] | None = None,
+    client_names: list[str] | None = None,
+    internal_snippets: list[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministically propose offline local supplemental searches from triggers.
+
+    Triggers when (1) evidence is missing, (2) sources/hypotheses conflict (including
+    active halted/paused entries in the DF-155 conflict ledger), or (3) repeated
+    translation errors reach `error_repeat_threshold`.
+
+    Never sends external network requests, never starts a background loop, and never
+    modifies or unlocks halted/paused conflict groups.
+    """
+    pid = _check_id(project_id, "project ID")
+    ctx_prefix = _check_context_key(context_prefix)
+    actor_name = _require_actor(actor)
+    if not isinstance(project_goal, str) or not project_goal.strip():
+        raise ValueError("project_goal must be a non-empty string")
+    if type(error_repeat_threshold) is not int or error_repeat_threshold < 1:
+        raise ValueError("error_repeat_threshold must be an integer >= 1")
+
+    root = Path(workspace_root).resolve()
+    halted_preserved = _halted_groups_snapshot(root, pid)
+
+    missing_items = [
+        x.strip() for x in (missing_evidence or []) if isinstance(x, str) and x.strip()
+    ]
+    conflict_items = [
+        x.strip() for x in (conflicts or []) if isinstance(x, str) and x.strip()
+    ]
+    error_items = [
+        x.strip()
+        for x in (repeated_translation_errors or [])
+        if isinstance(x, str) and x.strip()
+    ]
+
+    triggers: list[tuple[str, list[str], str]] = []
+    if missing_items:
+        triggers.append(
+            (
+                "missing_evidence",
+                missing_items,
+                f"{len(missing_items)} missing evidence item(s) detected.",
+            )
+        )
+    if conflict_items or halted_preserved:
+        reason_parts: list[str] = []
+        if conflict_items:
+            reason_parts.append(f"{len(conflict_items)} conflict(s) reported")
+        if halted_preserved:
+            reason_parts.append(
+                f"{len(halted_preserved)} halted/paused group(s) preserved read-only"
+            )
+        triggers.append(
+            ("contradiction", conflict_items, "; ".join(reason_parts) + ".")
+        )
+    if len(error_items) >= error_repeat_threshold:
+        triggers.append(
+            (
+                "repeated_translation_error",
+                error_items,
+                f"{len(error_items)} translation error(s) reached threshold {error_repeat_threshold}.",
+            )
+        )
+
+    terms = _collect_private_terms(private_terms, client_names, internal_snippets)
+    suggestions: list[dict[str, Any]] = []
+    for reason, issues, summary in triggers:
+        ctx_key = f"{ctx_prefix}:{reason}"
+        q_bundle = generate_research_questions(
+            project_goal=project_goal,
+            trigger_reason=reason,
+            issues=issues,
+            private_terms=terms,
+        )
+        local_result: dict[str, Any] | None = None
+        if auto_run_local:
+            local_result = run_supplemental_search(
+                root,
+                pid,
+                trigger_reason=reason,
+                project_goal=project_goal,
+                context_key=ctx_key,
+                actor=actor_name,
+                issues=issues,
+                private_terms=terms,
+                local_search_fn=local_search_fn,
+                external_search_fn=None,
+                network_allowed=False,
+            )
+        suggestions.append(
+            {
+                "trigger_reason": reason,
+                "context_key": ctx_key,
+                "evidence_summary": summary,
+                "recommended_operation": "sources-search",
+                "network_allowed": False,
+                "requires_human_approval_for_external": True,
+                "questions": q_bundle["questions"],
+                "local_search_result": local_result,
+            }
+        )
+
+    return {
+        "project_id": pid,
+        "triggered": bool(suggestions),
+        "trigger_reasons": [s["trigger_reason"] for s in suggestions],
+        "suggestions": suggestions,
+        "halted_groups_preserved": halted_preserved,
+        "network_allowed": False,
+        "external_queries_sent": 0,
+        "auto_unlocked_halted_groups": False,
+        "background_loop_started": False,
+        "executed_code": False,
+        "generated_at": _now_iso(),
+    }
 
 
 def add_proposal_to_analysis(

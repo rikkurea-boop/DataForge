@@ -756,6 +756,9 @@ fn schema_lists_all_routes_and_all_rpc_methods() {
     }
 
     let full = schema_document_filtered(None, true).unwrap();
+    let ft = find_method_spec("studio.finetune.launch").unwrap();
+    let revision = ft.params.iter().find(|p| p.name == "model_revision").unwrap();
+    assert_eq!((revision.param_type, revision.required, revision.default), ("string", false, None));
     let mut legacy = Vec::new();
     for method in full["methods"].as_array().unwrap() {
         let name = method["method"].as_str().unwrap();
@@ -773,6 +776,7 @@ fn schema_lists_all_routes_and_all_rpc_methods() {
                     name, "studio.finetune.launch" | "studio.notebook.export" | "studio.vlm.finetune.launch",
                 )
             ))
+            .filter(|p| !(name == "studio.finetune.launch" && p["name"] == "model_revision"))
             .filter(|p| !(name == "studio.colab.exec_cell" && p["name"] == "allow_create"))
             .map(|p| serde_json::json!([p["name"], p["type"], p["required"], p["default"]]))
             .collect();

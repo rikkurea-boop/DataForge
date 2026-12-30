@@ -246,7 +246,7 @@ def test_create_project_rolls_back_on_interrupted_or_failed_write(
     assert list(ws.iterdir()) == []
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX chmod read-only check skipped on Windows/root")
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses chmod read-only checks")
 def test_unwritable_directory_fails_closed(tmp_path: Path) -> None:
     ws = tmp_path / "readonly-ws"
     ws.mkdir()

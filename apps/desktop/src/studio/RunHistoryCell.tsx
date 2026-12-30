@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { desktopIpc, type StudioRun, type EvalSuiteResult } from "../desktopIpc";
 import { formatRunDuration } from "./studioHelpers";
 import { type StudioColabFallbackState, type StudioOverview } from "../desktopIpc";
@@ -65,14 +65,12 @@ export function RunHistoryCell({
   hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
   cancelActiveRun, hideTelemetryOutputs, projectName, milestones, onRevertAndFork, onRequestServe,
 }: RunHistoryCellProps) {
-  const { t, language } = useI18n();
-  const forkCopy = getForkHistoryCopy(language);
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(8);
   const [expanded, setExpanded] = useState("");
   const [archive, setArchive] = useState<StudioRun[]>([]);
   const [failed, setFailed] = useState(false);
-  const [forkDrawerOpen, setForkDrawerOpen] = useState(false);
   const recent = overview!.runs;
   const more = overview!.counts.runs > recent.length;
   useEffect(() => {
@@ -84,8 +82,10 @@ export function RunHistoryCell({
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [more, recent]);
-  const ids = new Set(recent.map(run => run.run_id));
-  const runs = more ? [...recent, ...archive.filter(run => !ids.has(run.run_id))] : recent;
+  const runs = useMemo(() => {
+    const ids = new Set(recent.map(run => run.run_id));
+    return more ? [...recent, ...archive.filter(run => !ids.has(run.run_id))] : recent;
+  }, [recent, more, archive]);
   const matches = runs.filter(run => [run.run_id, run.kind, run.base_model, run.created_at,
     run.config_summary?.manifest_artifact_id, run.artifacts.sft_jsonl_path]
     .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
@@ -109,13 +109,7 @@ export function RunHistoryCell({
         <h2 className="ft-tui-legend" id="studio-runs-title">{t("studio.recentRuns")}</h2>
         <div className="welcome-actions-row">
           {hasActiveRun && <span className="d5-badge">{t("studio.activeRunPolling")}</span>}
-          <button
-            type="button"
-            className="secondary-action"
-            onClick={() => setForkDrawerOpen(true)}
-          >
-            {forkCopy.openButton}
-          </button>
+          <ProjectFork {...{projectName, runs, milestones, onRevertAndFork, onRequestServe, hasActiveRun, busy, manualRefresh}} />
           <button
             type="button"
             className="secondary-action"
@@ -256,15 +250,106 @@ export function RunHistoryCell({
       {matches.length > limit && <button type="button" className="secondary-action"
         onClick={() => setLimit(limit + 8)}>{t("studio.historyMore")}</button>}
       <RunComparePanel runs={runs} />
-      <ForkHistoryDrawer
-        open={forkDrawerOpen}
-        onClose={() => setForkDrawerOpen(false)}
-        locale={language}
-        projectName={projectName}
-        milestones={milestones ?? studioRunsToMilestones(runs)}
-        onRevertAndFork={onRevertAndFork}
-        onRequestServe={onRequestServe}
-      />
     </ColabCell>
   );
+}
+
+export function ProjectFork({projectName, runs, milestones, onRevertAndFork, onRequestServe, hasActiveRun,
+  busy, manualRefresh, onSetup}: Pick<RunHistoryCellProps, "projectName" | "milestones" | "onRevertAndFork" |
+    "onRequestServe" | "hasActiveRun" | "busy" | "manualRefresh"> & {
+      runs: StudioRun[]; onSetup?: (stage: "dataset_audit" | "train") => void;
+    }) {
+  const { language } = useI18n();
+  const vi = language === "vi";
+  const forkCopy = getForkHistoryCopy(language);
+  const [forkDrawerOpen, setForkDrawerOpen] = useState(false);
+  const [allRuns, setAllRuns] = useState<StudioRun[]>([]);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof desktopIpc.forkHistory>>>();
+  useEffect(() => {
+    if (!forkDrawerOpen || milestones) return;
+    let active = true;
+    if (onSetup) desktopIpc.studioRunsList().then(result => {
+      if (active) setAllRuns(result.runs);
+    }).catch(() => { if (active) setAllRuns([]); });
+    desktopIpc.forkHistory().then(data => {
+      if (active) setHistory(data);
+    }).catch(() => { if (active) setHistory(undefined); });
+    return () => { active = false; };
+  }, [forkDrawerOpen, milestones]);
+  const tree = useMemo(() => {
+    if (milestones) return milestones;
+    const saved = history?.milestones ?? [];
+    const savedRuns = new Map(saved.map(m => [m.run_id, m.checkpoint_id]));
+    const byId = new Map([...allRuns, ...runs].map(run => [run.run_id, run]));
+    const unsaved = studioRunsToMilestones(Array.from(byId.values()).filter(run => !savedRuns.has(run.run_id)));
+    for (const m of unsaved) {
+      if (m.parent_checkpoint_id) m.parent_checkpoint_id = savedRuns.get(m.parent_checkpoint_id) ?? m.parent_checkpoint_id;
+    }
+    return [...saved, ...unsaved];
+  }, [history, milestones, runs, allRuns]);
+  const fork: ForkHistoryDrawerProps["onRevertAndFork"] = history && !milestones
+    ? async ({checkpointId, newBranchName}) => {
+        const result = await desktopIpc.forkBranch({
+          project_id: history.project_id, checkpoint_id: checkpointId, new_branch_name: newBranchName,
+          fencing_token: history.fencing_token, workspace_generation: history.workspace_generation,
+        });
+        const refreshed = await desktopIpc.forkHistory();
+        if (refreshed.project_id !== history.project_id || refreshed.workspace_generation !== history.workspace_generation ||
+            !refreshed.milestones.some(m => m.checkpoint_id === result.draft_checkpoint_id)) {
+          throw new Error(forkCopy.actionFailed);
+        }
+        setHistory(refreshed);
+        return {ok: true, branchName: result.branch_name, draftId: result.draft_checkpoint_id};
+      } : undefined;
+
+  const scope = history && !milestones ? {
+    project_id: history.project_id, fencing_token: history.fencing_token, workspace_generation: history.workspace_generation,
+  } : null;
+  async function refresh(id: string, serving = false) {
+    const data = await desktopIpc.forkHistory();
+    if (data.project_id !== scope?.project_id || data.workspace_generation !== scope.workspace_generation ||
+        !data.milestones.some(m => m.checkpoint_id === id && (!serving || m.is_serving))) {
+      throw new Error(forkCopy.actionFailed);
+    }
+    setHistory(data);
+    manualRefresh();
+  }
+  return <>
+          <button
+            type="button"
+            className={onSetup ? "primary-action" : "secondary-action"}
+            onClick={() => setForkDrawerOpen(true)}
+          >
+            {onSetup ? (vi ? "Fork · Không gian huấn luyện" : "Fork · Training workspace") : forkCopy.openButton}
+          </button>
+      <ForkHistoryDrawer
+        open={forkDrawerOpen}
+        onClose={() => { setForkDrawerOpen(false); setHistory(undefined); setAllRuns([]); }}
+        locale={language}
+        projectName={projectName}
+        milestones={tree}
+        onRevertAndFork={onRevertAndFork ?? fork}
+        onSetup={onSetup}
+        onContinue={scope && !busy && !hasActiveRun ? async m => {
+          if (m.runOnly) {
+            const saved = await desktopIpc.forkCapture({...scope, run_id: m.checkpoint_id});
+            await refresh(saved.checkpoint_id);
+            return {ok: true, draftId: saved.checkpoint_id, message: vi ? "Đã lưu mốc" : "Checkpoint saved"};
+          }
+          const result = await desktopIpc.forkTrain({...scope, checkpoint_id: m.checkpoint_id, confirmed: true});
+          await refresh(result.checkpoint_id);
+          return {ok: true, draftId: result.checkpoint_id, message: vi
+            ? `Bước đầu sau phục hồi ${result.first_restored_step} · ${result.run_id}`
+            : `First step after recovery ${result.first_restored_step} · ${result.run_id}`};
+        } : undefined}
+        onRequestServe={onRequestServe ?? (scope ? async ({checkpointId, confirmed}) => {
+          if (!confirmed) throw new Error(forkCopy.actionFailed);
+          const result = await desktopIpc.forkServe({...scope, checkpoint_id: checkpointId, confirmed});
+          if (result.status !== "served" || result.serving_checkpoint_id !== checkpointId ||
+              result.project_id !== scope.project_id) throw new Error(forkCopy.actionFailed);
+          await refresh(checkpointId, true);
+          return {ok: true, servingModelChanged: true};
+        } : undefined)}
+      />
+  </>;
 }

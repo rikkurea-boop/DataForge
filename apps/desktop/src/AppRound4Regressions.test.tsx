@@ -28,6 +28,7 @@ describe("App Round 4 regressions", () => {
       setItem: (key: string, value: string) => storage.set(key, String(value)),
       removeItem: (key: string) => storage.delete(key),
     } });
+    window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
     window.location.hash = "#/sources";
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (command: string) => {

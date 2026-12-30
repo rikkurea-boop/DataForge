@@ -61,6 +61,7 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
         clear: () => storage.clear(),
       },
     });
+    window.localStorage.setItem("dataforge.desktop.uiMode", "pro");
     window.location.hash = "#/";
   });
 

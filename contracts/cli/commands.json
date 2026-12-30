@@ -1109,6 +1109,25 @@
           "subcommands": []
         },
         {
+          "name": "research-review",
+          "options": [
+            "--confirm-review",
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "research-tool",
+          "options": [
+            "--json",
+            "--payload",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "revision-propose",
           "options": [
             "--expected-revision",
@@ -1430,6 +1449,68 @@
             "--no-live",
             "--runtime-spec",
             "--vaccine-vector-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork-branch",
+          "options": [
+            "--checkpoint-id",
+            "--fencing-token",
+            "--json",
+            "--new-branch-name",
+            "--no-live",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork-capture",
+          "options": [
+            "--fencing-token",
+            "--json",
+            "--no-live",
+            "--project-id",
+            "--run-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork-history",
+          "options": [
+            "--json",
+            "--no-live",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork-serve-check",
+          "options": [
+            "--active-sha256",
+            "--checkpoint-id",
+            "--confirmed",
+            "--fencing-token",
+            "--json",
+            "--no-live",
+            "--project-id",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork-train",
+          "options": [
+            "--checkpoint-id",
+            "--confirm-training",
+            "--fencing-token",
+            "--json",
+            "--no-live",
+            "--project-id",
             "--workspace"
           ],
           "subcommands": []
