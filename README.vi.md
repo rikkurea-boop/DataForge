@@ -281,7 +281,18 @@ Chạy mô hình GGUF đã xuất bằng Ollama (`ollama create my-model -f ./st
 
 ---
 
-## Có gì mới ở `v1.4.1`
+## Có gì mới ở `v1.5.0`
+
+- **Chế độ Đơn giản / Chế độ Chuyên sâu (Simple / Pro Mode):** Chuyển nhanh giữa giao diện tối giản cho tác vụ phổ biến và chế độ Chuyên sâu đầy đủ (18 siêu tham số fine-tune, lượng tử hóa nâng cao, tách Dense → MoE và thiết kế định dạng tùy chỉnh).
+- **Chuyển đổi định dạng Model đa năng & Học công thức nén (Recipe Learner):** Hỗ trợ chuyển đổi **GGUF** (kèm dynamic `--tensor-type`), **MLX** (kèm mixed-bit `quant_predicate`), **gộp LoRA → SafeTensors**, **INT8 / NF4 / FP8**, **ONNX / CoreML**, **Diffusion FP8**, **AWQ / GPTQ / EXL2** và **Dense → MoE** (cảnh báo `NEEDS_HEALING`). Tích hợp **Recipe Learner** thuần stdlib (đọc header GGUF v2/v3, MLX/HF config, README) và **DequantizeBridge** (chốt Auto Up-bit chống lượng tử hóa kép).
+  - *Đo thực tế trên `Qwen2.5-0.5B-Instruct` (BF16):* GGUF Dynamic Q4 (`unsloth_dynamic_q4`) giảm **65%** suy giảm PPL so với `Q4_K_M` (`+0.99%` vs. `+2.83%`); MLX Mixed-Bit HQ giảm **52%** độ lệch KL so với 4-bit đồng nhất (`0.2009` vs. `0.4203`); `qint8_g64` giảm **46.86%** dung lượng layer `q_proj` (`cosine = 0.999975`, `rmse = 0.000469`).
+- **Model Format SDK v1 (Mở rộng khai báo & cách ly an toàn):**
+  - Container lossless `indexed_v1` căn hàng khối, index SHA-256 cuối tệp và khôi phục luồng SafeTensors đã kiểm chứng.
+  - Python SDK thuần + bộ test conformance + adapter mẫu `DFX2` (file model không thể tự đăng ký mã thực thi).
+  - Worker subprocess cô lập (`python -I`, ghim SHA-256, timeout/quota/`setrlimit`, khóa đường dẫn trong workspace).
+  - Đồng bộ CLI (`dataforge convert format-*`), MCP dưới `dataforge_eval` (giữ khóa 15 tool), **Trình thiết kế định dạng Desktop** (khớp theme Light/Dark/Amber) và bộ chọn ứng viên **Pareto** theo ngân sách.
+
+### Trước đó ở `v1.4.1`
 
 - **Khép kín Behavior Lab ↔ Forge Impact:** Nhập hàng loạt 1 giao dịch, thu hồi duyệt lưu DB, bàn giao SFT/DPO/ORPO không rò rỉ holdout, 3 bộ đếm bấm được **Sửa được / Hỏng thêm / Chưa kiểm tra**, huy hiệu `score_source`, chặn đổi bản, hoàn tác và đưa lỗi về Behavior Lab.
 - **Minh bạch thực thi & đánh giá:** Tách 9 công thức `plan_only`, bổ sung `llm.sft_rslora.v1` (`experimental_opt_in`, chờ GPU thật), sửa lỗi nDCG trùng & kiểu `bool` GRPO và nghiệm thu 3 chiều (`structure_status` / `reload_status` / `inference_status`).

@@ -281,7 +281,18 @@ Run exported GGUF models with Ollama (`ollama create my-model -f ./studio/export
 
 ---
 
-## What's New in `v1.4.1`
+## What's New in `v1.5.0`
+
+- **Simple Mode / Pro Mode (`Chế độ Đơn giản / Chuyên sâu`):** Switch seamlessly between a streamlined guided flow (common presets & safe defaults) and full Pro controls (18 training hyperparameters, advanced quantization, Dense → MoE splitting, and custom format specs).
+- **Universal Model Format Converter & Recipe Learner:** Convert checkpoints across **GGUF** (incl. dynamic `--tensor-type`), **MLX** (incl. mixed-bit `quant_predicate`), **LoRA merge → SafeTensors**, **INT8 / NF4 / FP8**, **ONNX / CoreML**, **Diffusion FP8**, **AWQ / GPTQ / EXL2**, and **Dense → MoE** (`NEEDS_HEALING` guard). Includes a pure-stdlib **Compression Recipe Learner** (inspects GGUF v2/v3 headers, MLX/HF configs, and READMEs) and **DequantizeBridge** with Auto Up-bit double-quantization guard.
+  - *Measured on `Qwen2.5-0.5B-Instruct` (BF16):* GGUF Dynamic Q4 (`unsloth_dynamic_q4`) cut PPL loss by **65%** vs. uniform `Q4_K_M` (`+0.99%` vs. `+2.83%`); MLX Mixed-Bit HQ cut KL divergence by **52%** vs. uniform 4-bit (`0.2009` vs. `0.4203`); `qint8_g64` reduced a sample BF16 projection by **46.86%** (`cosine = 0.999975`, `rmse = 0.000469`).
+- **Model Format SDK v1 (Declarative & Isolated Extensibility):**
+  - Lossless `indexed_v1` container with aligned blocks, end-of-file SHA-256 index, and verified SafeTensors streaming restore.
+  - Pure-Python SDK + conformance suite + sample `DFX2` external adapter (model files can never auto-register code).
+  - Subprocess-isolated adapter worker (`python -I`, SHA-256 digest pinning, timeout/quota/`setrlimit`, workspace path confinement).
+  - Unified CLI (`dataforge convert format-*`), MCP actions under `dataforge_eval` (15-tool lock preserved), Desktop **Format Spec Designer** (Light/Dark/Amber theme parity), and budget-aware **Pareto candidate search**.
+
+### Previously in `v1.4.1`
 
 - **Closed-Loop Behavior Lab ↔ Forge Impact:** Single-transaction batch import, persisted revoke approval, direct SFT/DPO/ORPO handoff without holdout leakage, clickable **Fixed / Regressed / Unchecked** counters, `score_source` badges, swap blocks, rollback, and send-back to Behavior Lab.
 - **Honest Execution & Evaluation:** 9 `plan_only` recipes separated from real executors, opt-in `llm.sft_rslora.v1` (`experimental_opt_in`, pending GPU run), nDCG duplicate & GRPO `bool` fixes, and 3-dimension acceptance (`structure_status` / `reload_status` / `inference_status`).
