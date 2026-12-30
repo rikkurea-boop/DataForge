@@ -4,40 +4,50 @@
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0429"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Transitive glib 0.18.5 pinned by Tauri v2 gtk-rs / webkit2gtk; no non-breaking upstream upgrade in gtk3/webkit2gtk 4.1 stack."
 
 [[IgnoredVulns]]
 id = "GHSA-wrw7-89jp-8q8g"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "GitHub Advisory alias for RUSTSEC-2024-0429 (glib 0.18.5 transitive Tauri v2 gtk-rs dependency)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0370"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Unmaintained compile-time proc-macro-error 1.0.4 transitive dependency of gtk-rs proc macros in Tauri v2."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Transitive chrono 0.4.45 pulled by Tauri v2 ecosystem; no upstream patched version published."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Unmaintained zvariant 4.2.0 transitive Linux keyring/zbus 4 dependency; not reachable on macOS/Windows and no zbus 4 patch exists."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0371"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Unmaintained zbus_names 3.0.0 transitive Linux keyring/zbus 4 dependency."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
-ignoreUntil = 2027-06-01
+effectiveUntil = 2027-06-01
 reason = "Unmaintained zvariant_derive 4.2.0 compile-time macro transitive Linux keyring/zbus 4 dependency."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0724"
 effectiveUntil = 2027-06-01
 reason = "Inactive optional transitive zbus 4.4.0 via keyring 3.6.3/secret-service 4.0.0 (async-secret-service is not enabled; Linux uses sync-secret-service/dbus-secret-service, and no zbus 4 patch exists — fixed only in zbus 6.9.0)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0740"
+effectiveUntil = 2027-06-01
+reason = "Inactive optional transitive zbus 4.4.0 via keyring 3.6.3/secret-service 4.0.0 (async-secret-service is not enabled; Linux uses sync-secret-service/dbus-secret-service, and no zbus 4 patch exists — fixed only in zbus 5.19.2)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0741"
+effectiveUntil = 2027-06-01
+reason = "Inactive optional transitive zvariant 4.2.0 via keyring 3.6.3/secret-service 4.0.0/zbus 4.4.0 (async-secret-service is not enabled; Linux uses sync-secret-service, and no zbus 4/zvariant 4 patch exists — fixed only in zvariant 5.15.2)."
