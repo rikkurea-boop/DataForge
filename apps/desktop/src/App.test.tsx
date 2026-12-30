@@ -1854,7 +1854,7 @@ describe("DataForge desktop D3 product journey", () => {
 
     const studioTabs = within(screen.getByRole("tablist", { name: "Model Studio cells" }));
     expect(studioTabs.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "All cells", "Model Hub", "Fine-Tune", "Steering",
+      "All cells", "Model Hub", "Model Converter", "Fine-Tune", "Steering",
     ]);
     fireEvent.click(studioTabs.getByRole("tab", { name: "Steering" }));
     expect(screen.queryByTestId("colab-connect-btn")).not.toBeInTheDocument();

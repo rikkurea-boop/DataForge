@@ -1,5 +1,5 @@
 {
-  "command_count": 28,
+  "command_count": 29,
   "commands": [
     {
       "name": "artifacts",
@@ -144,6 +144,145 @@
             "--no-live",
             "--state-db",
             "--workspace"
+          ],
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "name": "convert",
+      "options": [],
+      "subcommands": [
+        {
+          "name": "format-inspect",
+          "options": [
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "format-plan",
+          "options": [
+            "--allow-lossy",
+            "--format-ref",
+            "--json",
+            "--spec",
+            "--workspace-root"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "format-run",
+          "options": [
+            "--allow-lossy",
+            "--expected-digest",
+            "--format-ref",
+            "--json",
+            "--output",
+            "--overwrite",
+            "--spec",
+            "--workspace-root"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "format-schema",
+          "options": [
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "format-validate",
+          "options": [
+            "--json",
+            "--spec"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "format-verify",
+          "options": [
+            "--json",
+            "--mode",
+            "--source"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "inspect",
+          "options": [
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "learn-recipe",
+          "options": [
+            "--id",
+            "--json",
+            "--name",
+            "--no-save",
+            "--source"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "plan",
+          "options": [
+            "--allow-lossy",
+            "--base-model",
+            "--group-size",
+            "--json",
+            "--output",
+            "--preset",
+            "--recipe"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "presets",
+          "options": [
+            "--all",
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "recipes",
+          "options": [
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "run",
+          "options": [
+            "--allow-lossy",
+            "--base-model",
+            "--dry-run",
+            "--experts",
+            "--group-size",
+            "--imatrix",
+            "--json",
+            "--output",
+            "--preset",
+            "--recipe",
+            "--top-k"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "toolchains",
+          "options": [
+            "--json"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "verify",
+          "options": [
+            "--json"
           ],
           "subcommands": []
         }
