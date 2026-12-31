@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from dataforge_workbench.converter.formats.worker import isolation_supported, ru
 _DFX2 = Path(__file__).resolve().parents[1] / "examples" / "custom_format_adapter" / "dfx2_adapter.py"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimit isolation only available on Darwin/Linux")
 def test_df172_isolated_worker_probe_and_conformance():
     caps = isolation_supported()
     assert caps["subprocess_isolation"] is True
@@ -42,6 +44,7 @@ def test_df172_isolated_worker_probe_and_conformance():
     assert conf["output_bytes"] > 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX rlimit isolation only available on Darwin/Linux")
 def test_df172_worker_rejects_tampered_digest_and_escape_and_timeout(tmp_path: Path):
     bad = run_isolated_adapter(_DFX2, "0" * 64, action="probe")
     assert bad["ok"] is False

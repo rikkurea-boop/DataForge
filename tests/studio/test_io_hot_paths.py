@@ -112,8 +112,8 @@ def test_run_summary_cache_invalidates_same_size_rewrite_even_with_restored_mtim
     service.runs_list()
     path = service.runs_dir / "run-a.json"
     before = path.stat()
-    raw = path.read_text().replace('"loss": 0.2', '"loss": 0.9')
-    path.write_text(raw)
+    raw = path.read_bytes().replace(b'"loss": 0.2', b'"loss": 0.9')
+    path.write_bytes(raw)
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert path.stat().st_size == before.st_size
     assert service.runs_list()["runs"][0]["events"][0]["loss"] == 0.9
