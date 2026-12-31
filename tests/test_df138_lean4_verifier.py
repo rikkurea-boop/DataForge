@@ -161,6 +161,7 @@ def test_missing_lean_binary_fails_closed_unverified(tmp_path: Path, monkeypatch
     assert r2["reason_code"] == "runtime_unavailable"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_real_cli_contract_success_via_fake_lean(tmp_path: Path, monkeypatch) -> None:
     captured_calls: list[dict] = []
     real_worker = gate._run_sandboxed_worker
@@ -247,6 +248,7 @@ def test_real_cli_rejects_missing_expected_statement(tmp_path: Path) -> None:
     assert receipt["reason_code"] == "missing_expected_statement"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_real_cli_timeout_exit_code_and_missing_axiom_report(tmp_path: Path) -> None:
     # Timeout during check -> unknown / lean_timeout
     slow_lean = _write_fake_lean(tmp_path, name="lean_slow", sleep_s=1.5)
@@ -298,6 +300,7 @@ def test_real_cli_timeout_exit_code_and_missing_axiom_report(tmp_path: Path) -> 
     assert r_pure["axioms"] == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_real_cli_wrapper_statement_mismatch_error(tmp_path: Path) -> None:
     nonce = _h(
         "proof-lean4:add_zero_id:"
@@ -351,6 +354,7 @@ def test_wrong_or_weakened_statement_rejected(tmp_path: Path, bad_source: str) -
     assert receipt["verification_scope"]["verdict"] == "FAIL"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_toolchain_version_mismatch_rejected(tmp_path: Path) -> None:
     wrong_ver_lean = _write_fake_lean(
         tmp_path,
@@ -411,6 +415,7 @@ def test_incomplete_proof_and_forbidden_tokens_rejected(
     assert expected_token in receipt["forbidden_axioms_detected"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_unbalanced_comment_and_unexpected_axioms_rejected(tmp_path: Path) -> None:
     fake_lean = _write_fake_lean(tmp_path)
     r_unbal, _ = verify_lean4_obligation(
@@ -452,6 +457,7 @@ def test_unbalanced_comment_and_unexpected_axioms_rejected(tmp_path: Path) -> No
     assert "sorry" in r_warn["forbidden_axioms_detected"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 def test_tampered_receipt_rejected_by_integrity_check(tmp_path: Path) -> None:
     fake_lean = _write_fake_lean(tmp_path)
     receipt, _ = verify_lean4_obligation(

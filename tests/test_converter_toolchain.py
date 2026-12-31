@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import inspect
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -135,6 +136,7 @@ def test_binary_and_script_discovery_with_mocked_shutil_which(
     assert optimum.path == fake_paths["optimum-cli"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX chmod executable bit check not enforceable on Windows")
 def test_user_space_llama_cpp_dir_discovery_without_path(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

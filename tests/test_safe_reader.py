@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,7 @@ class ReaderTests(unittest.TestCase):
             json.dumps(dict(weight_map=mapping, metadata=dict(total_size=size)))
         )
 
+    @unittest.skipIf(os.name == "nt", "1 TiB sparse truncate requires POSIX sparse file support")
     def test_sparse(self):
         size = 1 << 40
         write(self.one, {"x": tensor(size)}, size)
