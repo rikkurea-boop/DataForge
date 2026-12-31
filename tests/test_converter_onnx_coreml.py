@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import sys
@@ -365,6 +366,7 @@ class TestValidationAndRejection:
 
 
 class TestZeroRootDiscoveryAndMockedExecution:
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX chmod executable bit check not enforceable on Windows")
     def test_zero_root_discovery_finds_toolchain_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         custom_dir = tmp_path / "toolchains"
         bin_dir = custom_dir / "bin"
