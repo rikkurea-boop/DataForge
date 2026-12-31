@@ -502,6 +502,7 @@ def test_tampered_receipt_rejected_by_integrity_check(tmp_path: Path) -> None:
     assert i5["effective_valid"] is False
     assert os.path.exists(tmp_path / ".secrets" / "paper2exec_broker.key")
 
+@pytest.mark.skipif(os.name == "nt", reason="executable fake Lean fixture needs POSIX shebang")
 @pytest.mark.parametrize(
     ("toolchain", "version", "reason"),
     [
