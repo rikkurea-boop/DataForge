@@ -1,10 +1,14 @@
 """Export an actionable, read-only Paper2Skill bundle from a project snapshot."""
 
+import ast
 import json
+import keyword
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..studio.models import atomic_write_text
 from .formal_gate import list_proof_receipts
 from .schema_v2 import PROFILES
 from .store import ResearchMapStore
@@ -23,6 +27,166 @@ def _safe_text(value):
     ):
         return value
     return ""
+
+
+def _safe_label(value, max_len: int = 180) -> str:
+    return _safe_prose(value, max_len)
+
+
+def _safe_source_id(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    if (
+        not value
+        or value.startswith("/")
+        or ".." in value
+        or ".secrets" in value.casefold()
+        or any(ch.isspace() for ch in value)
+        or _CONTROL_CHARS_RE.search(value)
+        or _LOCAL_PATH_RE.search(value)
+    ):
+        return ""
+    if re.fullmatch(r"[\w.:/@+-]{1,180}", value):
+        return value
+    return ""
+
+
+def _safe_module_stem(value, fallback: str = "operator") -> str:
+    cleaned = _safe_id(value, fallback)
+    stem = re.sub(r"[^a-zA-Z0-9_]+", "_", cleaned).strip("_")
+    if not stem:
+        stem = fallback
+    if stem[0].isdigit() or keyword.iskeyword(stem):
+        stem = f"op_{stem}"
+    return stem[:80]
+
+
+def _safe_choice(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (bool, int, float)):
+        return _format_value(value)
+    if isinstance(value, str):
+        return _safe_prose(value, 120)
+    return _format_value(value)
+
+
+def _exported_top_level_symbols(script_text: str) -> set[str]:
+    try:
+        tree = ast.parse(script_text)
+    except SyntaxError:
+        return set()
+    symbols: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            symbols.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    symbols.add(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            symbols.add(node.target.id)
+    return symbols
+
+
+def _detect_local_test_imports(
+    test_text: str, module_stem: str, defined_symbols: set[str]
+) -> tuple[bool, list[str], int]:
+    try:
+        tree = ast.parse(test_text)
+    except SyntaxError:
+        return False, [], 0
+    insert_after = 0
+    for idx, node in enumerate(tree.body):
+        is_docstring = (
+            idx == 0
+            and isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        )
+        is_future = isinstance(node, ast.ImportFrom) and node.module == "__future__"
+        if is_docstring or is_future:
+            insert_after = max(insert_after, getattr(node, "end_lineno", None) or node.lineno)
+        else:
+            break
+    needs_bootstrap = False
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                if item.name.split(".")[0] == module_stem:
+                    needs_bootstrap = True
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            root = node.module.split(".")[0]
+            if root == module_stem:
+                needs_bootstrap = True
+                continue
+            if (
+                root.isidentifier()
+                and not keyword.iskeyword(root)
+                and ".secrets" not in root.casefold()
+                and root not in sys.stdlib_module_names
+            ):
+                imported_names = [item.name for item in node.names]
+                if (
+                    imported_names
+                    and "*" not in imported_names
+                    and defined_symbols
+                    and all(name in defined_symbols for name in imported_names)
+                ):
+                    aliases.add(root)
+                    needs_bootstrap = True
+    return needs_bootstrap, sorted(aliases), insert_after
+
+
+def _prepare_exported_test_text(
+    test_text: str, module_stem: str, script_text: str
+) -> str:
+    cleaned = test_text.rstrip() + "\n"
+    if not script_text.strip():
+        return cleaned
+    defined_symbols = _exported_top_level_symbols(script_text)
+    needs_bootstrap, aliases, insert_after = _detect_local_test_imports(
+        cleaned, module_stem, defined_symbols
+    )
+    if not needs_bootstrap:
+        return cleaned
+    bootstrap = [
+        "import pathlib as _p2s_pathlib",
+        "import sys as _p2s_sys",
+        "",
+        "_p2s_dir = str(_p2s_pathlib.Path(__file__).resolve().parent)",
+        "if _p2s_dir not in _p2s_sys.path:",
+        "    _p2s_sys.path.insert(0, _p2s_dir)",
+    ]
+    if aliases:
+        alias_tuple = ", ".join(json.dumps(name) for name in [module_stem, *aliases])
+        bootstrap.extend(
+            [
+                "import importlib.util as _p2s_importlib_util",
+                "",
+                f"_p2s_spec = _p2s_importlib_util.spec_from_file_location({json.dumps(module_stem)}, _p2s_pathlib.Path(__file__).resolve().parent / {json.dumps(f'{module_stem}.py')})",
+                "if _p2s_spec is not None and _p2s_spec.loader is not None:",
+                "    _p2s_mod = _p2s_sys.modules.get(" + json.dumps(module_stem) + ")",
+                "    if _p2s_mod is None:",
+                "        _p2s_mod = _p2s_importlib_util.module_from_spec(_p2s_spec)",
+                "        _p2s_sys.modules[" + json.dumps(module_stem) + "] = _p2s_mod",
+                "        _p2s_spec.loader.exec_module(_p2s_mod)",
+                f"    for _p2s_alias in ({alias_tuple},):",
+                "        _p2s_sys.modules.setdefault(_p2s_alias, _p2s_mod)",
+            ]
+        )
+    lines = cleaned.splitlines()
+    head = lines[:insert_after]
+    tail = lines[insert_after:]
+    parts: list[str] = []
+    if head:
+        parts.extend(head)
+        parts.append("")
+    parts.extend(bootstrap)
+    parts.append("")
+    parts.extend(tail)
+    return "\n".join(parts).rstrip() + "\n"
 
 
 def _safe_id(value, fallback="item"):
@@ -60,18 +224,28 @@ def _md_cell(value) -> str:
 
 def _citation(source):
     data = {
-        key: _safe_text(source.get(key))
-        for key in ("id", "title", "section", "equation")
+        "id": _safe_source_id(source.get("id")),
+        "title": _safe_label(source.get("title"), 180),
+        "section": _safe_label(source.get("section"), 180),
+        "equation": _safe_label(source.get("equation"), 180),
     }
     url = source.get("url", "")
-    if (
-        isinstance(url, str)
-        and re.fullmatch(r"https://[\w./#-]+", url)
-        and ".secrets" not in url.casefold()
-        and urlsplit(url).netloc
-        in ("arxiv.org", "doi.org", "github.com", "openreview.net")
-    ):
-        data["url"] = url
+    if isinstance(url, str):
+        cleaned_url = url.strip().rstrip("}.),;")
+        if (
+            re.fullmatch(r"https://[\w./:#?=&%-]+", cleaned_url)
+            and ".secrets" not in cleaned_url.casefold()
+            and urlsplit(cleaned_url).netloc
+            in (
+                "arxiv.org",
+                "doi.org",
+                "github.com",
+                "openreview.net",
+                "huggingface.co",
+                "research.nvidia.com",
+            )
+        ):
+            data["url"] = cleaned_url
     return data
 
 
@@ -191,14 +365,14 @@ def _math_summary(artifacts, proofs):
         status = "warning"
     elif proved or "verified" in statuses:
         status = "verified"
-    return dict(
-        tier="formal_proved" if proved else "exact_oracle_stdlib",
-        status=status,
-        exact_oracle_checks=checks,
-        formal_results=results,
-        formal_receipts_count=len(receipts),
-        proof_receipts=receipts,
-    )
+    return {
+        "tier": "formal_proved" if proved else "exact_oracle_stdlib",
+        "status": status,
+        "exact_oracle_checks": checks,
+        "formal_results": results,
+        "formal_receipts_count": len(receipts),
+        "proof_receipts": receipts,
+    }
 
 
 def build_paper2skill_bundle(
@@ -249,7 +423,28 @@ def build_paper2skill_bundle(
     artifacts = [a for a in (compile_artifacts or []) if isinstance(a, dict)]
 
     # Merge explicit sources with deduplicated evidence_spans from claims.
-    citations = [_citation(s) for s in data.get("sources", []) if isinstance(s, dict)]
+    raw_citations = [_citation(s) for s in data.get("sources", []) if isinstance(s, dict)]
+    titles_with_details = {
+        c.get("title", "")
+        for c in raw_citations
+        if c.get("url") or c.get("section") or c.get("equation")
+    }
+    citations: list[dict[str, str]] = []
+    seen_source_keys: set[tuple[str, str, str, str]] = set()
+    seen_empty_titles: set[str] = set()
+    for c in raw_citations:
+        has_detail = bool(c.get("url") or c.get("section") or c.get("equation"))
+        c_title = c.get("title", "")
+        if not has_detail:
+            if c_title and (c_title in titles_with_details or c_title in seen_empty_titles):
+                continue
+            if c_title:
+                seen_empty_titles.add(c_title)
+        key = (c_title, c.get("section", ""), c.get("equation", ""), c.get("url", ""))
+        if key not in seen_source_keys:
+            seen_source_keys.add(key)
+            citations.append(c)
+
     seen_cite_keys = {
         (c.get("id", ""), c.get("section", ""), c.get("equation", "")) for c in citations
     }
@@ -257,8 +452,8 @@ def build_paper2skill_bundle(
         for span in claim.get("evidence_spans") or []:
             if not isinstance(span, dict):
                 continue
-            sid = _safe_text(span.get("source_id") or span.get("id"))
-            section = _safe_text(span.get("section"))
+            sid = _safe_source_id(span.get("source_id") or span.get("id"))
+            section = _safe_label(span.get("section"), 120)
             page = span.get("page")
             page_label = f"p.{page}" if isinstance(page, int) else ""
             key = (sid, section, page_label)
@@ -280,8 +475,16 @@ def build_paper2skill_bundle(
 
     extra_files: dict[str, str] = {}
     artifact_summaries: list[dict[str, object]] = []
+    used_stems: set[str] = set()
     for art in artifacts:
         art_id = _safe_id(art.get("artifact_id"), "operator")
+        base_stem = _safe_module_stem(art_id, "operator")
+        mod_stem = base_stem
+        suffix = 2
+        while mod_stem in used_stems:
+            mod_stem = f"{base_stem}_{suffix}"
+            suffix += 1
+        used_stems.add(mod_stem)
         state = _safe_text(art.get("state")) or "unknown"
         bundle_sha = _safe_text(art.get("bundle_sha256"))
         receipt_id = _safe_text(art.get("verification_receipt_id"))
@@ -289,31 +492,47 @@ def build_paper2skill_bundle(
         test_file = None
         script_text = _safe_code(art.get("script_text"))
         if script_text.strip():
-            ref_file = f"references/{art_id}.py"
+            ref_file = f"references/{mod_stem}.py"
             header = _build_artifact_header(art_id, state, bundle_sha, receipt_id)
             extra_files[ref_file] = header + script_text.rstrip() + "\n"
         test_text = _safe_code(art.get("test_text"))
         if test_text.strip():
-            test_file = f"references/test_{art_id}.py"
-            extra_files[test_file] = test_text.rstrip() + "\n"
-        artifact_summaries.append(
-            {
-                "artifact_id": art_id,
-                "state": state,
-                "bundle_sha256": bundle_sha,
-                "verification_receipt_id": receipt_id,
-                "reference_file": ref_file,
-                "test_file": test_file,
+            test_file = f"references/test_{mod_stem}.py"
+            extra_files[test_file] = _prepare_exported_test_text(
+                test_text, mod_stem, script_text
+            )
+        receipt_meta: dict[str, object] | None = None
+        rec = art.get("receipt")
+        if isinstance(rec, dict):
+            rec_checks = rec.get("checks") if isinstance(rec.get("checks"), list) else []
+            passed_cnt = sum(
+                1 for c in rec_checks if isinstance(c, dict) and c.get("status") == "passed"
+            )
+            receipt_meta = {
+                "verdict": _safe_text(rec.get("verdict")) or "unknown",
+                "checks_passed": passed_cnt,
+                "checks_total": len(rec_checks),
             }
-        )
+        entry: dict[str, object] = {
+            "artifact_id": art_id,
+            "state": state,
+            "bundle_sha256": bundle_sha,
+            "verification_receipt_id": receipt_id,
+            "reference_file": ref_file,
+            "test_file": test_file,
+        }
+        if receipt_meta is not None:
+            entry["receipt"] = receipt_meta
+        artifact_summaries.append(entry)
 
     source_pin = data.get("source_pin") if isinstance(data.get("source_pin"), dict) else {}
+    desc_title = _safe_prose(title, 90)
     description = (
-        f"Actionable research skill distilled from {title} ({profile}). "
+        f"Actionable research skill distilled from {desc_title} ({profile}). "
         "Includes mathematical principles, hyperparameters, discrepancies, architectural decisions, "
         "and verified reference operators."
     )
-    description = _safe_prose(description, 240)
+    description = _safe_prose(description, 280)
 
     lines = [
         "---",
@@ -363,7 +582,7 @@ def build_paper2skill_bundle(
                 for eid in anchor.get("evidence_ids") or []:
                     span = span_map.get(eid)
                     if span:
-                        sec = _safe_text(span.get("section"))
+                        sec = _safe_label(span.get("section"), 120)
                         pg = f"p.{span['page']}" if isinstance(span.get("page"), int) else ""
                         label = ", ".join(p for p in (sec, pg) if p)
                         if label:
@@ -436,13 +655,16 @@ def build_paper2skill_bundle(
         )
         for dec in decisions:
             did = _safe_prose(dec.get("label") or dec.get("id"), 120)
-            default_choice = _safe_text(dec.get("default_choice"))
-            choices = ", ".join(
-                f"`{_safe_text(c)}`" for c in (dec.get("choices") or []) if _safe_text(c)
-            )
+            default_raw = _safe_choice(dec.get("default_choice"))
+            default_cell = f"`{_md_cell(default_raw)}`" if default_raw else "—"
+            choice_vals = [
+                _safe_choice(c) for c in (dec.get("choices") or [])
+            ]
+            choice_items = [f"`{_md_cell(v)}`" for v in choice_vals if v]
+            choices = ", ".join(choice_items) if choice_items else "—"
             rationale = _safe_prose(dec.get("rationale"), 240)
             lines.append(
-                f"| {_md_cell(did)} | `{_md_cell(default_choice)}` | {choices} | {_md_cell(rationale)} |"
+                f"| {_md_cell(did)} | {default_cell} | {choices} | {_md_cell(rationale)} |"
             )
 
     if artifacts:
@@ -452,13 +674,20 @@ def build_paper2skill_bundle(
             state = summary["state"]
             lines.extend(["", f"### `{art_id}` (`{state}`)"])
             plan = art.get("plan") if isinstance(art.get("plan"), dict) else {}
-            plan_summary = _safe_prose(plan.get("summary"), 400)
+            plan_summary = _safe_prose(plan.get("summary") or plan.get("goal"), 400)
             if plan_summary:
                 lines.append(f"- **Summary:** {plan_summary}")
             if summary["bundle_sha256"]:
                 lines.append(f"- **Bundle SHA-256:** `{summary['bundle_sha256']}`")
             if summary["verification_receipt_id"]:
-                lines.append(f"- **Verification Receipt:** `{summary['verification_receipt_id']}`")
+                receipt_line = f"- **Verification Receipt:** `{summary['verification_receipt_id']}`"
+                rec_info = summary.get("receipt")
+                if isinstance(rec_info, dict):
+                    receipt_line += (
+                        f" (`{rec_info['verdict']}`, "
+                        f"{rec_info['checks_passed']}/{rec_info['checks_total']} checks passed)"
+                    )
+                lines.append(receipt_line)
             if summary["reference_file"]:
                 lines.append(f"- **Reference implementation:** `{summary['reference_file']}`")
             if summary["test_file"]:
@@ -518,9 +747,9 @@ def build_paper2skill_bundle(
             "",
             "## Agent Application Playbook",
             "1. Review the **Architectural Decision Units** table and select the configuration matching the target task.",
-            "2. Implement or import the operators from `references/<artifact_id>.py`, checking every **Symbol → Function** mapping against the equations above.",
+            "2. Implement or import the operators from `references/<module>.py`, checking every **Symbol → Function** mapping against the equations above.",
             "3. Honor all **Assumptions** and **Flagged Discrepancies / Errata** before running on new data (never silently assume `inferred_default` values are paper-specified).",
-            "4. Run the contract invariants and unit tests (`references/test_<artifact_id>.py`) in an isolated environment and record a fresh verification receipt before reporting results.",
+            "4. Run the contract invariants and unit tests (`references/test_<module>.py`) in an isolated environment and record a fresh verification receipt before reporting results.",
             "",
             "## MCP configuration reference",
             "Equivalent command: `dforge mcp --profile paper2exec`",
@@ -574,7 +803,7 @@ def _checked(path):
     return path
 
 
-def export_paper2skill(workspace_root, project_id, out_dir: Path) -> dict:
+def export_paper2skill(workspace_root, project_id, out_dir: Path, *, overwrite: bool = False) -> dict:
     store = ResearchMapStore(_checked(workspace_root))
     # A full v2 load verifies receipts with local keys. Export needs no key access.
     snapshot = store._read_snapshot(project_id)
@@ -617,10 +846,13 @@ def export_paper2skill(workspace_root, project_id, out_dir: Path) -> dict:
     directory = _checked(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     paths = {name: _checked(directory / name) for name in bundle}
-    if any(path.exists() for path in paths.values()):
+    if not overwrite and any(path.exists() for path in paths.values()):
         raise ValueError("Skill files already exist")
     for name, path in paths.items():
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(bundle[name])
+        if overwrite:
+            atomic_write_text(path, bundle[name])
+        else:
+            with path.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(bundle[name])
     return {"files": {name: str(path) for name, path in paths.items()}}

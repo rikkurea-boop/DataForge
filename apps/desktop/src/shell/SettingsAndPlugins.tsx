@@ -1,408 +1,13 @@
-import { useAppUpdater } from "./useAppUpdater";
-import { type Theme } from "./ShellShared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   DesktopIpcError,
   desktopIpc,
-  type CliInstallStatus,
-  type LiveIpcStatus,
-  type ModelStoreConfig,
   type PluginInspection,
   type PluginManagerResult,
   type PluginView,
-  type StudioHfStatus,
 } from "../desktopIpc";
-import { CLI_REDACTED, redactSensitiveText } from "../cliRedaction";
-import { appendOutput, pushToast } from "../workbenchBus";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n";
-
-export function HfTokenSettingsCard({ ready }: { ready: boolean }) {
-  const { t } = useI18n();
-  const mounted = useRef(false);
-  const requestGeneration = useRef(0);
-  const [status, setStatus] = useState<StudioHfStatus | null>(null);
-  const [tokenInput, setTokenInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  useEffect(() => {
-    const request = ++requestGeneration.current;
-    if (!ready) {
-      setTokenInput("");
-      setStatus(null);
-      setBusy(false);
-      setErrorMsg(null);
-      return;
-    }
-    void (async () => {
-      try {
-        const next = await desktopIpc.studioHfStatus(false);
-        if (!mounted.current || requestGeneration.current !== request) return;
-        setStatus(next);
-      } catch (error) {
-        if (!mounted.current || requestGeneration.current !== request) return;
-        if (error instanceof Error) setErrorMsg(redactSensitiveText(error.message));
-      }
-    })();
-  }, [ready]);
-
-  async function updateToken(action: "set" | "verify" | "clear", token?: string) {
-    const request = ++requestGeneration.current;
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      const next = await (action === "set"
-        ? desktopIpc.studioHfAuth(action, token)
-        : desktopIpc.studioHfAuth(action));
-      if (!mounted.current || requestGeneration.current !== request) return;
-      setStatus(next);
-      switch (action) {
-        case "set":
-          pushToast({ kind: "success", title: t("studio.hf.tokenSaved") });
-          break;
-        case "verify":
-          pushToast({ kind: "success", title: t("studio.hf.tokenVerified", { username: next.username || "user" }) });
-          break;
-        case "clear":
-          setTokenInput("");
-          pushToast({ kind: "info", title: t("studio.hf.tokenCleared") });
-          break;
-      }
-    } catch (error) {
-      if (!mounted.current || requestGeneration.current !== request) return;
-      const detail = (error instanceof Error && error.message) || t("common.error.action");
-      setErrorMsg(token && detail.includes(token) ? CLI_REDACTED : redactSensitiveText(detail));
-    } finally {
-      if (mounted.current && requestGeneration.current === request) setBusy(false);
-    }
-  }
-
-  async function handleSaveToken() {
-    const cleaned = tokenInput.trim();
-    if (!cleaned) return;
-    setTokenInput("");
-    await updateToken("set", cleaned);
-  }
-
-  return (
-    <article className="settings-card settings-hf-card" data-testid="settings-hf-token-card" aria-labelledby="hf-token-title">
-      <div className="settings-section-heading">
-        <div>
-          <div className="eyebrow">{t("settings.hfTokenSection")}</div>
-          <h2 id="hf-token-title">{t("settings.hfTokenTitle")}</h2>
-        </div>
-        <span className="d5-badge">
-          {status?.authenticated
-            ? t("studio.hf.authConnected", { target: status.username || status.token_masked || "Keychain" })
-            : t("studio.hf.authDisconnected")}
-        </span>
-      </div>
-      <p className="settings-intro">{t("settings.hfTokenHelp")}</p>
-      <label className="studio-field">
-        <span>{t("studio.hf.tokenLabel")}</span>
-        <input
-          type="password"
-          value={tokenInput}
-          placeholder={status?.token_masked ? `${status.token_masked} (${status.token_backend})` : "hf_..."}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy || !ready}
-          onChange={(event) => setTokenInput(event.currentTarget.value)}
-        />
-      </label>
-      <div className="d5-actions">
-        <button type="button" className="primary-action" disabled={!ready || busy || !tokenInput.trim()} onClick={() => void handleSaveToken()}>
-          {t("studio.hf.saveToken")}
-        </button>
-        <button type="button" className="secondary-action" disabled={!ready || busy || !status?.authenticated} onClick={() => void updateToken("verify")}>
-          {t("studio.hf.verifyToken")}
-        </button>
-        <button type="button" className="secondary-action" disabled={!ready || busy || !status?.authenticated} onClick={() => void updateToken("clear")}>
-          {t("studio.hf.clearToken")}
-        </button>
-      </div>
-      {errorMsg && <p className="d5-error" role="alert">{errorMsg}</p>}
-    </article>
-  );
-}
-
-export function ModelStorageCard() {
-  const { t } = useI18n();
-  const [config, setConfig] = useState<ModelStoreConfig>();
-  const [path, setPath] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(true);
-  const generation = useRef(0);
-
-  async function update(directory?: string | null) {
-    const request = ++generation.current;
-    setBusy(true);
-    setError("");
-    try {
-      const next = directory === undefined ? await desktopIpc.modelStoreGetConfig()
-        : await desktopIpc.modelStoreSetDir(directory);
-      if (request !== generation.current) return;
-      if (!next?.directory || !next.default_directory) throw new Error(t("ai.storageError"));
-      setConfig(next);
-      setPath(next.configured_directory ?? next.default_directory);
-    } catch (err) {
-      if (request === generation.current) setError(err instanceof DesktopIpcError
-        ? redactSensitiveText(err.diagnostic.summary) : t("ai.storageError"));
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    void update();
-    return () => { generation.current++; };
-  }, []);
-
-  return <article className="settings-card ai-storage" aria-busy={busy}>
-    <div className="settings-section-heading">
-      <h2>{t("ai.storage")}</h2>
-      {config && <span className="d5-badge">{config.source}</span>}
-    </div>
-    {config && <code>{redactSensitiveText(config.directory)}</code>}
-    {config?.source === "env" && <p className="settings-intro">{t("ai.env")}</p>}
-    <form className="d5-actions ai-path" onSubmit={event => {
-      event.preventDefault();
-      if (!busy && path.trim()) void update(path.trim());
-    }}>
-      <input aria-label={t("ai.directory")} value={path} disabled={busy} onChange={e => setPath(e.target.value)} />
-      <button className="primary-action" disabled={busy || !path.trim()}>{t("ai.change")}</button>
-      <button type="button" className="secondary-action" disabled={busy}
-        title={config?.default_directory} onClick={() => void update(null)}>{t("ai.reset")}</button>
-    </form>
-    {error && <p className="action-error" aria-live="polite">{error}</p>}
-  </article>;
-}
-
-export function SettingsPage({
-  updater,
-  pluginInstallation,
-  ready,
-  workspaceKey,
-  theme,
-  setTheme,
-  tuiBorder,
-  setTuiBorder,
-  language,
-  setLanguage,
-  liveIpcInfo,
-  agentAutoFollow,
-  onToggleAutoFollow,
-}: {
-  updater?: ReturnType<typeof useAppUpdater>;
-  pluginInstallation: ReturnType<typeof usePluginInstallation>;
-  ready: boolean;
-  workspaceKey: string;
-  theme: Theme;
-  setTheme: (value: Theme) => void;
-  tuiBorder?: "tui" | "hairline";
-  setTuiBorder?: (next: "tui" | "hairline") => void;
-  language: "en" | "vi";
-  setLanguage: (value: "en" | "vi") => void;
-  liveIpcInfo: LiveIpcStatus | null;
-  agentAutoFollow: boolean;
-  onToggleAutoFollow: (next: boolean) => void;
-}) {
-  const { t } = useI18n();
-  const localUpdater = useAppUpdater({ pushToast, t });
-  const { updatePhase, updateInfo, installedVersion, downloaded, handleUpdateAction } = updater ?? localUpdater;
-  const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
-  const [cliBusy, setCliBusy] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
-    let active = true;
-    void desktopIpc.cliInstallStatus()
-      .then((res) => { if (active) setCliStatus(res); })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, []);
-
-  async function handleInstallCli() {
-    if (cliBusy) return;
-    setCliBusy(true);
-    try {
-      const res = await desktopIpc.cliInstallLink();
-      setCliStatus(res);
-      const msg = t("settings.cliInstallSuccess", { dir: res.installDir });
-      pushToast({ kind: "success", title: msg });
-      appendOutput({ level: "success", source: "cli", message: msg });
-    } catch (error) {
-      const detail = error instanceof DesktopIpcError ? error.diagnostic.summary : undefined;
-      pushToast({ kind: "error", title: t("common.error.action"), detail });
-    } finally {
-      setCliBusy(false);
-    }
-  }
-
-  async function handleCopyQuickstart() {
-    const cmd = "dforge schema --compact && dforge watch";
-    try {
-      if (!navigator.clipboard?.writeText) return;
-      await navigator.clipboard.writeText(cmd);
-      pushToast({ kind: "success", title: t("settings.cliQuickstartCopied") });
-    } catch { /* Clipboard access can be denied by the webview. */ }
-  }
-  const choices: { id: Theme; label: string; detail: string }[] = [
-    { id: "system", label: t("settings.system"), detail: t("settings.followSystem") },
-    { id: "light", label: t("settings.light"), detail: t("settings.bright") },
-    { id: "dark", label: t("settings.dark"), detail: t("settings.lowLight") },
-    { id: "amber", label: "Warm Forge", detail: language === "vi" ? "Hổ phách ấm (Dark)" : "Warm amber dark" },
-  ];
-
-  const updateButtonLabel =
-    updatePhase === "checking"
-      ? t("settings.updateChecking")
-      : updatePhase === "installing"
-        ? t("settings.updateInstalling")
-        : updatePhase === "available" && updateInfo?.latestVersion && updateInfo.canInstallInApp
-          ? t("settings.updateNow", { version: updateInfo.latestVersion })
-          : updatePhase === "installed"
-            ? t("settings.updateRestart")
-            : t("settings.updateCheck");
-
-  const updateStatusText =
-    updatePhase === "up_to_date" && updateInfo
-      ? t("settings.updateUpToDate", { version: updateInfo.currentVersion })
-      : updatePhase === "available" && updateInfo?.latestVersion
-        ? t("settings.updateAvailable", { version: updateInfo.latestVersion })
-        : updatePhase === "installed" && installedVersion
-          ? t("settings.updateInstalled", { version: installedVersion })
-          : downloaded
-            ? t("settings.updateDownloaded")
-            : updatePhase === "error"
-              ? t("settings.updateError")
-              : null;
-
-  return (
-    <section className="settings-surface" aria-label={t("settings.title")}>
-      <article className="settings-card" aria-labelledby="appearance-title">
-        <div className="settings-section-heading"><div><div className="eyebrow">{t("settings.display")}</div><h2 id="appearance-title">{t("settings.appearance")}</h2></div><span className="settings-ui-only">{t("settings.thisDevice")}</span></div>
-        <p className="settings-intro">{t("settings.appearanceHelp")}</p>
-        <div className="theme-options" role="group" aria-label={t("settings.appearanceTheme")}>
-          {choices.map((choice) => (
-            <button key={choice.id} className={`theme-choice${theme === choice.id ? " selected" : ""}`} type="button" aria-pressed={theme === choice.id} onClick={() => setTheme(choice.id)}>
-              <span className={`theme-preview ${choice.id}`} aria-hidden="true"><span /><span /><span /></span>
-              <span className="theme-choice-copy"><strong>{choice.label}</strong><span>{choice.detail}</span></span>
-              <span className="theme-check" aria-hidden="true">{theme === choice.id ? "✓" : ""}</span>
-            </button>
-          ))}
-        </div>
-        {setTuiBorder && (
-          <div className="settings-border-row">
-            <span className="settings-border-label">{language === "vi" ? "Kiểu viền khung" : "Frame border style"}</span>
-            <div className="settings-border-toggle" role="group" aria-label={language === "vi" ? "Kiểu viền khung" : "Frame border style"}>
-              <button
-                type="button"
-                className={`df-subtab${tuiBorder !== "hairline" ? " active" : ""}`}
-                aria-pressed={tuiBorder !== "hairline"}
-                onClick={() => setTuiBorder("tui")}
-              >
-                TUI Legend [ ... ]
-              </button>
-              <button
-                type="button"
-                className={`df-subtab${tuiBorder === "hairline" ? " active" : ""}`}
-                aria-pressed={tuiBorder === "hairline"}
-                onClick={() => setTuiBorder("hairline")}
-              >
-                Hairline Grid
-              </button>
-            </div>
-          </div>
-        )}
-      </article>
-      <ModelStorageCard />
-      <article className="settings-card settings-language-card" aria-labelledby="language-title">
-        <div className="settings-section-heading"><div><div className="eyebrow">{t("settings.language")}</div><h2 id="language-title">{t("settings.applicationLanguage")}</h2></div><span className="settings-ui-only">{t("settings.thisDevice")}</span></div>
-        <p className="settings-intro">{t("settings.languageHelp")}</p>
-        <div className="language-options" role="group" aria-label={t("settings.applicationLanguage")}>
-          {(["en", "vi"] as const).map((choice) => (
-            <button key={choice} className={`language-choice${language === choice ? " selected" : ""}`} type="button" aria-pressed={language === choice} onClick={() => setLanguage(choice)}>
-              <strong>{choice === "en" ? "English" : "Tiếng Việt"}</strong>
-              <span>{t(choice === "en" ? "language.english" : "language.vietnamese")}</span>
-              <span className="theme-check" aria-hidden="true">{language === choice ? "✓" : ""}</span>
-            </button>
-          ))}
-        </div>
-      </article>
-      <PluginManagerSection installation={pluginInstallation} />
-      <HfTokenSettingsCard key={workspaceKey} ready={ready} />
-      <article className="settings-card settings-cli-card" aria-labelledby="cli-sync-title">
-        <div className="settings-section-heading">
-          <div>
-            <div className="eyebrow">{t("settings.cliSection")}</div>
-            <h2 id="cli-sync-title">{t("settings.cliTitle")}</h2>
-          </div>
-          <span className="settings-ui-only">dataforge.live.v1</span>
-        </div>
-        <p className="settings-intro">{t("settings.cliHelp")}</p>
-        <div className="settings-cli-meta">
-          <span className="settings-cli-endpoint">
-            {liveIpcInfo?.active
-              ? t("settings.cliEndpointActive", { port: liveIpcInfo.port, route: liveIpcInfo.activeRoute })
-              : t("settings.cliEndpointInactive")}
-          </span>
-          <button
-            type="button"
-            className={`agent-follow-btn${agentAutoFollow ? " on" : ""}`}
-            aria-pressed={agentAutoFollow}
-            onClick={() => onToggleAutoFollow(!agentAutoFollow)}
-          >
-            {t("settings.cliAutoFollowLabel")}: {agentAutoFollow ? t("live.autoFollowOn") : t("live.autoFollowOff")}
-          </button>
-        </div>
-        <div className="settings-cli-actions">
-          <button
-            type="button"
-            className="primary-action"
-            disabled={cliBusy}
-            onClick={() => void handleInstallCli()}
-          >
-            {cliBusy
-              ? t("settings.cliInstalling")
-              : cliStatus?.dataforgeInstalled && cliStatus?.dforgeInstalled
-                ? t("settings.cliReinstallBtn")
-                : t("settings.cliInstallBtn")}
-          </button>
-          <button type="button" className="secondary-action" onClick={handleCopyQuickstart}>
-            {t("settings.cliCopyQuickstart")}
-          </button>
-        </div>
-        {cliStatus && !cliStatus.inPath && (
-          <div className="settings-cli-hint">
-            {t("settings.cliPathHint", { dir: cliStatus.installDir })}
-          </div>
-        )}
-      </article>
-      <div className="settings-footer-row">
-        <div className="settings-note"><span className="settings-note-mark">i</span><span>{t("settings.themeSaved")}</span></div>
-        <div className="settings-update-control">
-          {updateStatusText && <span className="settings-update-status" aria-live="polite">{updateStatusText}</span>}
-          <button
-            type="button"
-            className="secondary-action settings-update-btn"
-            disabled={updatePhase === "checking" || updatePhase === "installing"}
-            onClick={() => void handleUpdateAction()}
-          >
-            {updateButtonLabel}
-          </button>
-          <a className="secondary-action" href="#/diagnostics">{t("settings.openDiagnostics")}</a>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 export function usePluginInstallation() {
   const [busy, setBusy] = useState(false);
@@ -438,7 +43,7 @@ export function usePluginInstallation() {
   return { busy, setBusy, installOperationId, setInstallOperationId, installState, setInstallState, completed, failed };
 }
 
-function PluginManagerSection({ installation }: { installation: ReturnType<typeof usePluginInstallation> }) {
+export function PluginManagerSection({ installation }: { installation: ReturnType<typeof usePluginInstallation> }) {
   const { t } = useI18n();
   const [manager, setManager] = useState<PluginManagerResult | null>(null);
   const [repositoryUrl, setRepositoryUrl] = useState("");
@@ -531,6 +136,8 @@ function PluginManagerSection({ installation }: { installation: ReturnType<typeo
     }
   };
 
+  const recentCapabilityFailure = manager?.recent_capability_failure;
+  const recentPluginFailure = manager?.recent_plugin_failure;
   const plugins = manager?.plugins ?? [];
   const e4Fixture = manager?.developer_mode
     ? plugins.find((plugin) => plugin.id === "dataforge-e4-fixture"
@@ -553,6 +160,18 @@ function PluginManagerSection({ installation }: { installation: ReturnType<typeo
         <button className="secondary-action" type="button" onClick={() => void refresh()} disabled={busy || Boolean(installOperationId)}>{t("plugins.refresh")}</button>
       </div>
       <p className="settings-intro">{t("plugins.intro")}</p>
+      {recentCapabilityFailure && <section className="d5-capability-install-failure" role="status">
+        <strong>{t("diagnostics.recentCapabilityFailure")}</strong>
+        <p>{t(recentCapabilityFailure.capability === "documents" ? "plugins.documents" : "plugins.asr")} — {t("plugins.installFailed", { code: recentCapabilityFailure.error_code || "DF910" })}</p>
+        {recentCapabilityFailure.technical_detail && <details>
+          <summary>{t("diagnostics.technicalDetails")}</summary>
+          <pre>{recentCapabilityFailure.technical_detail}</pre>
+        </details>}
+      </section>}
+      {recentPluginFailure && <section className="d5-capability-install-failure" role="status">
+        <strong>{t("diagnostics.recentPluginFailure")}</strong>
+        <p><code>{recentPluginFailure.diagnostic_code}</code> · {recentPluginFailure.phase}</p>
+      </section>}
       {message && <p className="plugin-message" role="status">{message}</p>}
       {technicalDetail && <details className="plugin-technical-details">
         <summary>{t("plugins.technicalDetails")}</summary>

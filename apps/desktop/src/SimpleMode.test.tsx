@@ -141,31 +141,26 @@ describe("Dual-Mode UI (Simple Mode default <-> Pro Mode) & All-in-One AutoForge
     installHandlers();
     render(<App />);
 
-    const simpleBtn = await screen.findByTestId("ui-mode-simple");
+    const simpleBtn = await screen.findByRole("button", { name: "Simple" });
     expect(simpleBtn).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("ui-mode-pro")).toHaveAttribute("aria-pressed", "false");
-    expect(document.querySelector(".statusbar [data-testid='ui-mode-toggle']")).not.toBeNull();
-    expect(document.querySelector(".topbar-right [data-testid='ui-mode-toggle']")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pro" })).toHaveAttribute("aria-pressed", "false");
+    expect(simpleBtn.closest(".df3-topbar-right")).not.toBeNull();
 
-    // Sidebar exposes 6 Simple Mode links and hides Pro-only Data Hub, Eval Lab, and Forge Impact
+
+    // Sidebar exposes 6 Simple Mode links and hides Pro-only Data Hub, Pro Labs, and Forge Impact
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     const navLinks = within(nav).getAllByRole("link");
     expect(navLinks).toHaveLength(6);
     expect(navLinks.map((a) => a.getAttribute("href"))).toEqual([
-      "#/home",
-      "#/studio",
-      "#/research",
-      "#/local-ai",
-      "#/diagnostics",
-      "#/settings",
+      "#/home", "#/studio", "#/models", "#/eval", "#/research", "#/local-ai",
     ]);
+    expect(within(nav).getByRole("link", { name: /Eval/i })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: /Data/i })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole("link", { name: /Eval/i })).not.toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: /Impact/i })).not.toBeInTheDocument();
 
-    // Home displays ONLY Project Library (no KPI grid or "Choose where to begin")
+    // Home displays ONLY Project Library (no KPI grid or "Choose where to start")
     expect(await screen.findByTestId("simple-home")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Choose where to begin" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Choose where to start" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Workspace metrics")).not.toBeInTheDocument();
 
     // Opening a project routes directly to AutoForge (#/studio)
@@ -226,12 +221,12 @@ describe("Dual-Mode UI (Simple Mode default <-> Pro Mode) & All-in-One AutoForge
     render(<App />);
 
     await screen.findByTestId("simple-home");
-    fireEvent.click(screen.getByTestId("ui-mode-pro"));
+    fireEvent.click(screen.getByRole("button", { name: "Pro" }));
 
     await waitFor(() => expect(window.localStorage.getItem("dataforge.desktop.uiMode")).toBe("pro"));
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     expect(within(nav).getAllByRole("link")).toHaveLength(9);
-    expect(screen.getByRole("region", { name: "Choose where to begin" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Choose where to start" })).toBeInTheDocument();
   });
 
   it("allows navigating directly to Paper2Exec, Local AI, Setup, and Settings in Simple Mode", async () => {
@@ -245,11 +240,14 @@ describe("Dual-Mode UI (Simple Mode default <-> Pro Mode) & All-in-One AutoForge
     fireEvent.click(within(nav).getByRole("link", { name: /Local AI/i }));
     await waitFor(() => expect(window.location.hash).toBe("#/local-ai"));
 
-    fireEvent.click(within(nav).getByRole("link", { name: /Setup/i }));
-    await waitFor(() => expect(window.location.hash).toBe("#/diagnostics"));
-
-    fireEvent.click(within(nav).getByRole("link", { name: /Settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(window.location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("tab", { name: /Kiểm tra môi trường/ }));
+    expect(screen.getByRole("tab", { name: /Kiểm tra môi trường/ })).toHaveAttribute("aria-selected", "true");
+
+
+
+
   });
 
   it("redirects Pro-only routes to AutoForge on Pro -> Simple while preserving shared routes", async () => {
@@ -258,21 +256,21 @@ describe("Dual-Mode UI (Simple Mode default <-> Pro Mode) & All-in-One AutoForge
     window.location.hash = "#/data";
     render(<App />);
 
-    await screen.findByTestId("ui-mode-simple");
-    fireEvent.click(screen.getByTestId("ui-mode-simple"));
+    await screen.findByRole("button", { name: "Simple" });
+    fireEvent.click(screen.getByRole("button", { name: "Simple" }));
 
     await waitFor(() => expect(window.location.hash).toBe("#/studio"));
     expect(await screen.findByTestId("simple-autoforge-page")).toBeInTheDocument();
 
     // Switch back to Pro, open Paper2Exec (shared route), switch to Simple -> preserved
-    fireEvent.click(screen.getByTestId("ui-mode-pro"));
-    await waitFor(() => expect(screen.getByTestId("ui-mode-pro")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("button", { name: "Pro" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pro" })).toHaveAttribute("aria-pressed", "true"));
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     fireEvent.click(within(nav).getByRole("link", { name: /Paper2Exec/i }));
     await waitFor(() => expect(window.location.hash).toBe("#/research"));
 
-    fireEvent.click(screen.getByTestId("ui-mode-simple"));
-    await waitFor(() => expect(screen.getByTestId("ui-mode-simple")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("button", { name: "Simple" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Simple" })).toHaveAttribute("aria-pressed", "true"));
     expect(window.location.hash).toBe("#/research");
   });
 });

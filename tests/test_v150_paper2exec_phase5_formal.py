@@ -72,7 +72,10 @@ def test_01_unavailable_offline_detection_and_opt_in_default(tmp_path) -> None:
     r_z3, _ = verify_z3_obligation(tmp_path, "p", claim_id="c1", invariant_id="i1", assumptions_smt2="", claim_smt2="", evidence_ids=["e1"], opt_in=True)
     if not runtimes["z3"]["available"]:
         assert r_z3["proof_status"] == "unavailable"
-    r_lean, _ = verify_lean4_obligation(tmp_path, "p", **{**_valid_lean_kwargs(tmp_path), "build_runner": None, "kernel_runner": None})
+    kwargs = _valid_lean_kwargs(tmp_path)
+    kwargs.update(build_runner=None, kernel_runner=None, lean_executable=tmp_path / "missing-lean")
+    r_lean, _ = verify_lean4_obligation(tmp_path, "p", **kwargs)
+    assert r_lean["reason_code"] == "runtime_unavailable"
     assert r_lean["proof_status"] == "unavailable"
 
 

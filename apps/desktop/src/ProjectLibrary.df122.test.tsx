@@ -191,7 +191,7 @@ describe("DF-122 ProjectLibraryPanel", () => {
     expect(screen.getByTestId("project-open-existing-btn")).toHaveTextContent("Mở dự án có sẵn");
     expect(screen.getByText("Cần kết nối lại")).toBeInTheDocument();
     expect(screen.getByText("Kết nối lại thư mục")).toBeInTheDocument();
-    expect(screen.getAllByText("Bỏ khỏi thư viện")).toHaveLength(4);
+    expect(screen.getAllByText("Xóa khỏi thư viện")).toHaveLength(4);
 
     const alert = screen.getByTestId("project-index-degraded-alert");
     fireEvent.click(within(alert).getByTestId("project-manual-open-btn"));

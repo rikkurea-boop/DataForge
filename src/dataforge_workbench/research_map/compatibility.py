@@ -514,14 +514,22 @@ def _evaluate_subset_core(
     unit_by_method = {m.method_id: _safe_identifier(m.method_id) for m in subset}
     selection = {uid: True for uid in unit_by_method.values()}
 
+    sig_by_id = {m.method_id: _method_signature(m) for m in subset}
     for left, right in itertools.combinations(subset, 2):
+        # Functionally duplicate pairs are reported in step 3 as duplicate_method.
+        if sig_by_id[left.method_id] == sig_by_id[right.method_id]:
+            continue
         for rl in left.weight_regions:
             for rr in right.weight_regions:
                 if _norm_token(rl.region) != _norm_token(rr.region):
                     continue
                 al = _effective_access(rl.access)
                 ar = _effective_access(rr.access)
-                if not ((al == "freeze" and ar == "write") or (al == "write" and ar == "freeze")):
+                is_freeze_write = (al == "freeze" and ar == "write") or (
+                    al == "write" and ar == "freeze"
+                )
+                is_write_write = al == "write" and ar == "write"
+                if not (is_freeze_write or is_write_write):
                     continue
                 step_l = _norm_token(rl.step or left.training_step)
                 step_r = _norm_token(rr.step or right.training_step)
@@ -544,6 +552,20 @@ def _evaluate_subset_core(
                     continue
 
                 if step_l == step_r:
+                    if is_write_write and not (rl.timing_mandatory and rr.timing_mandatory):
+                        uncertain_notes.append(
+                            {
+                                "kind": "concurrent_write_reorderable",
+                                "members": sorted([left.method_id, right.method_id]),
+                                "region": rl.region,
+                                "step": step_l,
+                                "message": (
+                                    f"'{left.method_id}' and '{right.method_id}' both write '{rl.region}' "
+                                    f"at '{step_l}', but timing is not mandatory on both; kept uncertain."
+                                ),
+                            }
+                        )
+                        continue
                     expr = f"not ({unit_by_method[left.method_id]} and {unit_by_method[right.method_id]})"
                     if both_evidenced:
                         generated_rules.append(

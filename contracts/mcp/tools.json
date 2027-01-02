@@ -1,6 +1,6 @@
 {
   "schema_version": "dataforge.contracts.mcp_tools.v1",
-  "tool_count": 15,
+  "tool_count": 17,
   "tools": [
     {
       "name": "dataforge_status"
@@ -40,6 +40,12 @@
     },
     {
       "name": "dataforge_hub"
+    },
+    {
+      "name": "dataforge_labs"
+    },
+    {
+      "name": "dataforge_pro"
     },
     {
       "name": "dataforge_schema"

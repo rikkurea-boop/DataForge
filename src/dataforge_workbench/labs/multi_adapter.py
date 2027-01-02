@@ -42,7 +42,7 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _validate_adapters(adapters: list[AdapterSpec]) -> None:
+def validate_adapters(adapters: list[AdapterSpec]) -> None:
     if not adapters:
         raise ValueError("At least one adapter is required")
     base = adapters[0].base_model.strip()
@@ -97,7 +97,7 @@ def compose_adapters(
       Emits a dense F32 LoRA delta file (NOT a full merged base model) and
       reports ``mode="lora_delta_merge"`` and ``weights_merged=True``.
     """
-    _validate_adapters(adapters)
+    validate_adapters(adapters)
     src = Path(source_artifact)
     if not src.is_file():
         raise FileNotFoundError(f"Source artifact not found: {src}")

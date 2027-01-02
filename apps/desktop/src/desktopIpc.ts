@@ -2834,6 +2834,7 @@ type CommandPayloads = {
   studio_kaggle_probe: undefined;
   studio_kaggle_poll_run: { runId: string };
   studio_kaggle_reattach_run: { runId: string };
+  sidecar_labs_pro_rpc: { method: string; payload?: Record<string, unknown> };
   secrets_status: { slot?: string };
   secrets_set: { slot: string; value: string };
   secrets_delete: { slot: string };
@@ -2980,6 +2981,7 @@ export const desktopIpc = {
             : R extends { action: "batch_get" | "batch_ingest" | "batch_retry" | "batch_attach" } ? ResearchBatch
             : R extends { action: "research_tool" | "research_review" } ? unknown
             : R extends { action: "compat_get" | "compat_analyze" | "compat_constraints" } ? ResearchCompatPlan
+            : R extends { action: "autonomy_get" | "autonomy_set" } ? ResearchAutonomyPolicy
             : ResearchProject
     >("research_map", { project, request }),
   behaviorList: (payload?: CommandPayloads["behavior_list"]) =>
@@ -3329,6 +3331,30 @@ export const desktopIpc = {
     call<"studio_kaggle_poll_run", StudioKagglePollResult>("studio_kaggle_poll_run", { runId }),
   studioKaggleReattachRun: (runId: string) =>
     call<"studio_kaggle_reattach_run", Record<string, unknown>>("studio_kaggle_reattach_run", { runId }),
+  labsList: () =>
+    call<"sidecar_labs_pro_rpc", { count: number; modules: Array<{ id: string; name: string; name_vi: string; category: string; description: string; description_vi: string; param_hint: string; actions: string[]; mcp_tool: string; mcp_action: string; available: boolean }> }>("sidecar_labs_pro_rpc", { method: "labs.list" }),
+  labsInvoke: (module: string, action = "inspect", params: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "labs.invoke", payload: { module, action, params } }),
+  proMultiworkerStatus: (workerId?: string) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "pro.multiworker.status", payload: workerId ? { worker_id: workerId } : {} }),
+  proSandboxPolicyGet: () =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "pro.sandbox.policy_get" }),
+  proSandboxAuditList: (limit = 20) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "pro.sandbox.audit_list", payload: { limit } }),
+  proSandboxExec: (command: string, allowExec = false) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "pro.sandbox.exec", payload: { command, dry_run: !allowExec } }),
+  benchmarkSettingsFinder: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.settings_finder", payload }),
+  benchmarkQuantPlan: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.quant_plan", payload }),
+  benchmarkMlxEval: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.mlx_eval", payload }),
+  benchmarkMoeCacheEval: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.moe_cache_eval", payload }),
+  benchmarkParetoEval: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.pareto_eval", payload }),
+  benchmarkLoraMerge: (payload: Record<string, unknown> = {}) =>
+    call<"sidecar_labs_pro_rpc", Record<string, unknown>>("sidecar_labs_pro_rpc", { method: "benchmark.lora_merge", payload }),
   secretsStatus: (slot?: string) =>
     call<"secrets_status", SecretsStatusResult>("secrets_status", slot ? { slot } : {}),
   secretsSet: (slot: string, value: string) =>
@@ -3590,6 +3616,20 @@ export type ResearchCompatPlan = {
   not_evaluated_groups: { methods: string[]; reason: string }[];
   summary: Record<string, number>;
 };
+export type ResearchAutonomyPolicy = {
+  schema?: string;
+  policy_id?: string | null;
+  mode: "manual" | "sandbox_auto";
+  granted_by?: string | null;
+  granted_at?: string | null;
+  allow_network?: boolean;
+  max_timeout_s?: number;
+  max_output_bytes?: number;
+  allowed_project_ids?: string[] | null;
+  active?: boolean;
+  signature_valid?: boolean;
+  reason_code?: string;
+};
 export type ResearchRequest =
   | { action: "batch_list" }
   | { action: "batch_get" }
@@ -3603,7 +3643,9 @@ export type ResearchRequest =
   | { action: "sessions" }
   | { action: "session_heartbeat"; session_id: string; status?: string; current_action?: string }
   | { action: "revision_propose"; expected_revision: number; payload: { target: string; note: string } }
-  | { action: "skill_export"; out_dir: string }
+  | { action: "skill_export"; out_dir: string; overwrite?: boolean }
+  | { action: "autonomy_get" }
+  | { action: "autonomy_set"; mode: "manual" | "sandbox_auto"; actor: string; max_timeout_s?: number }
   | { action: "simulate"; algorithm_id?: string; params?: Record<string, SimulationValue> }
   | { action: "oracle_verify"; suite?: string }
   | { action: "fidelity_get"; claim_id?: string }

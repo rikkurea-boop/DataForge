@@ -102,7 +102,7 @@ describe("DF-116 MergeStackPanel wired into EvalLabPage", () => {
     fireEvent.click(screen.getByTestId("merge-stack-preview-btn"));
     const noticeEn = screen.getByTestId("merge-stack-ipc-notice");
     expect(noticeEn).toHaveTextContent("dforge surgery merge-stack-preview");
-    expect(noticeEn).toHaveTextContent("pending backend adapter selection");
+    expect(noticeEn).toHaveTextContent("Supply matrices");
 
     // Switch language to VI and verify panel + notice update cleanly
     fireEvent.click(screen.getByTestId("toggle-lang"));
@@ -110,7 +110,7 @@ describe("DF-116 MergeStackPanel wired into EvalLabPage", () => {
     const exportBtnVi = screen.getByTestId("merge-stack-export-gguf");
     expect(exportBtnVi).toHaveTextContent("Xuất GGUF");
     expect(exportBtnVi).toBeDisabled();
-    expect(screen.getByTestId("merge-stack-ipc-notice")).toHaveTextContent("đang chờ chọn adapter backend");
+    expect(screen.getByTestId("merge-stack-ipc-notice")).toHaveTextContent("Nhập ma trận");
     expect(screen.getByTestId("merge-stack-ipc-notice")).toHaveTextContent("dforge surgery merge-stack-preview");
   });
 

@@ -451,6 +451,15 @@ class DesktopAdapter:
             return self._plugin_request(request.method, request.payload)
         if request.method.startswith(("studio.", "secrets.")):
             return self._studio_request(request.method, request.payload)
+        if request.method.startswith(("labs.", "pro.", "benchmark.")):
+            from dataforge_workbench.desktop.labs_pro_handlers import dispatch_labs_pro_benchmark
+
+            return dispatch_labs_pro_benchmark(
+                request.method,
+                request.payload,
+                resolve_workspace=self._path,
+                require_workspace=self._require_workspace,
+            )
         if request.method == "job.submit":
             return self._submit_job(
                 self._path(request.payload["workspace"]),

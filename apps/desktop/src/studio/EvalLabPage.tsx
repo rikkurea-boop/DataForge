@@ -54,7 +54,7 @@ type MergeStackNoticeAction = "preview" | "export" | "undo";
 const MERGE_STACK_IPC_PENDING_COPY: Record<"en" | "vi", Record<MergeStackNoticeAction, string>> = {
   en: {
     preview:
-      "Live Tauri IPC execution for merge-stack preview is pending backend adapter selection. Use CLI parity: dforge surgery merge-stack-preview.",
+      "Supply matrices for a numerical preview. Without matrices only the plan is validated. Use CLI parity: dforge surgery merge-stack-preview.",
     export:
       "Live Tauri IPC execution for GGUF export gating is pending backend adapter selection. Use CLI parity: dforge surgery merge-stack-gate.",
     undo:
@@ -62,7 +62,7 @@ const MERGE_STACK_IPC_PENDING_COPY: Record<"en" | "vi", Record<MergeStackNoticeA
   },
   vi: {
     preview:
-      "Thực thi Tauri IPC trực tiếp cho xem trước merge-stack đang chờ chọn adapter backend. Dùng CLI tương đương: dforge surgery merge-stack-preview.",
+      "Nhập ma trận để xem trước. Thiếu ma trận thì chỉ kiểm tra kế hoạch. Dùng CLI tương đương: dforge surgery merge-stack-preview.",
     export:
       "Thực thi Tauri IPC trực tiếp cho cổng xuất GGUF đang chờ chọn adapter backend. Dùng CLI tương đương: dforge surgery merge-stack-gate.",
     undo:
@@ -160,9 +160,42 @@ function EvalLabContent({
   const [streamingBusy, setStreamingBusy] = useState(false);
   const [mergeStackSteps, setMergeStackSteps] = useState<MergeStackStepModel[]>([]);
   const [mergeStackNoticeAction, setMergeStackNoticeAction] = useState<MergeStackNoticeAction | null>(null);
+  const [modelName, setModelName] = useState("");
+  const [sizeB, setSizeB] = useState("");
+  const [vram, setVram] = useState("");
+  const [benchInput, setBenchInput] = useState("");
+  const [benchBusy, setBenchBusy] = useState<string>("");
+  const [benchResult, setBenchResult] = useState<Record<string, unknown> | null>(null);
+  const runBenchmarkTool = useCallback(async (kind: "settings_finder" | "quant_plan" | "mlx_eval" | "moe_cache_eval" | "pareto_eval" | "lora_merge") => {
+    setBenchBusy(kind);
+    try {
+      setBenchResult(null);
+      const sizing = { model_params_b: Number(sizeB), available_vram_gb: Number(vram) };
+      if ((kind === "settings_finder" || kind === "quant_plan") && !(sizing.model_params_b > 0 && sizing.available_vram_gb > 0)) {
+        throw new Error(language === "vi" ? "Nhập số tham số và VRAM." : "Enter model size and VRAM.");
+      }
+      const input = () => {
+        const value = JSON.parse(benchInput.trim() || "{}");
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected JSON object");
+        return value;
+      };
+      const res = kind === "settings_finder" ? await desktopIpc.benchmarkSettingsFinder(sizing)
+        : kind === "quant_plan" ? await desktopIpc.benchmarkQuantPlan({ ...sizing, base_model: modelName })
+        : kind === "mlx_eval" ? await desktopIpc.benchmarkMlxEval({ model: modelName })
+        : kind === "moe_cache_eval" ? await desktopIpc.benchmarkMoeCacheEval(input())
+        : kind === "pareto_eval" ? await desktopIpc.benchmarkParetoEval(input())
+        : await desktopIpc.benchmarkLoraMerge(mergeStackSteps.length ? { ...input(), steps: mergeStackSteps } : input());
+      setBenchResult(res);
+    } catch (err) {
+      setBenchResult({ ok: false, tool: kind, error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBenchBusy("");
+    }
+  }, [mergeStackSteps, modelName, sizeB, vram, benchInput, language]);
   const handleMergeStackPreview = useCallback(() => {
     setMergeStackNoticeAction("preview");
-  }, []);
+    void runBenchmarkTool("lora_merge");
+  }, [runBenchmarkTool]);
   const handleMergeStackExport = useCallback(() => {
     setMergeStackNoticeAction("export");
   }, []);
@@ -894,6 +927,47 @@ function EvalLabContent({
                   {MERGE_STACK_IPC_PENDING_COPY[language][mergeStackNoticeAction]}
                 </p>
               )}
+              <div className="ft-surface-box" style={{ marginTop: 12, padding: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "0.85rem" }}>
+                    {language === "vi" ? "Benchmark & Tối ưu (App + MCP dataforge_eval)" : "Benchmark & Optimization (App + MCP dataforge_eval)"}
+                  </strong>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <label>Model <input value={modelName} onChange={e => setModelName(e.target.value)} /></label>
+                    <label>{language === "vi" ? "Tham số (tỷ)" : "Parameters (B)"} <input type="number" min="0" step="any" value={sizeB} onChange={e => setSizeB(e.target.value)} /></label>
+                    <label>VRAM (GB) <input type="number" min="0" step="any" value={vram} onChange={e => setVram(e.target.value)} /></label>
+                  </div>
+                  <label>Pareto / MoE / LoRA · JSON
+                    <textarea rows={3} style={{ width: "100%" }} value={benchInput} onChange={e => setBenchInput(e.target.value)}
+                      placeholder={'{"candidates":[{"name":"A","score":85,"latency_ms":30}]}'} />
+                  </label>
+                  <small>MoE · trace_expert_ids, expert_size_bytes, fast_tier_slots · LoRA · matrices, task_deltas</small>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {(["settings_finder", "quant_plan", "mlx_eval", "moe_cache_eval", "pareto_eval", "lora_merge"] as const).map((tool) => (
+                      <button
+                        key={tool}
+                        type="button"
+                        className="secondary-action"
+                        disabled={benchBusy !== ""}
+                        onClick={() => void runBenchmarkTool(tool)}
+                      >
+                        {benchBusy === tool ? "…" : ({
+                          settings_finder: language === "vi" ? "Ước tính cấu hình" : "Estimate settings",
+                          quant_plan: language === "vi" ? "Ước tính GGUF" : "Estimate GGUF",
+                          mlx_eval: language === "vi" ? "Kiểm tra MLX" : "Probe MLX",
+                          moe_cache_eval: language === "vi" ? "Mô phỏng MoE" : "Simulate MoE",
+                          pareto_eval: "Pareto", lora_merge: language === "vi" ? "Xem trước LoRA" : "Preview LoRA",
+                        })[tool]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {benchResult && (
+                  <pre style={{ marginTop: 8, maxHeight: 200, overflow: "auto", fontSize: 11 }}>
+                    {JSON.stringify(benchResult, null, 2)}
+                  </pre>
+                )}
+              </div>
             </div>
           )}
         </>

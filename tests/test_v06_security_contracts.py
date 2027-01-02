@@ -75,12 +75,16 @@ NEW_RPC = frozenset({
     "studio.kaggle.configure", "studio.kaggle.probe",
     "studio.kaggle.poll_run", "studio.kaggle.reattach_run",
     "studio.colab.download_file",
+    "benchmark.lora_merge", "benchmark.mlx_eval", "benchmark.moe_cache_eval",
+    "benchmark.pareto_eval", "benchmark.quant_plan", "benchmark.settings_finder",
+    "labs.invoke", "labs.list", "pro.multiworker.status", "pro.sandbox.audit_list",
+    "pro.sandbox.exec", "pro.sandbox.policy_get",
 })
 MCP_TOOLS = [
     "dataforge_status", "dataforge_workspace", "dataforge_ui", "dataforge_source", "dataforge_job",
     "dataforge_dataset", "dataforge_review", "dataforge_search", "dataforge_export",
     "dataforge_diagnostics", "dataforge_studio", "dataforge_eval", "dataforge_hub",
-    "dataforge_schema", "dataforge_rpc",
+    "dataforge_labs", "dataforge_pro", "dataforge_schema", "dataforge_rpc",
 ]
 
 
@@ -110,6 +114,7 @@ LEGACY_WORKER_IMPORTS = {
 
 # The sidecar can use NumPy for weight streaming when the optional runtime has it.
 OPTIONAL_LAZY_IMPORTS = {
+    "desktop/labs_pro_handlers.py": {("_module_exports", "<dynamic>", None)},
     "studio/weights_streaming.py": {("_try_import_numpy", "numpy", None)},
     "converter/backends/dense_to_moe.py": {
         ("_execute_ffn_split", "safetensors.torch", "load_file"),
@@ -232,25 +237,25 @@ def _rust_catalog(filename, name, entry_pattern):
     return re.findall(entry_pattern, catalog[1], re.MULTILINE)
 
 
-def test_live_ipc_preserves_all_legacy_methods_and_adds_exactly_four():
+def test_live_ipc_preserves_all_legacy_methods_and_adds_studio_labs_pro_and_benchmarks():
     live = _rust_catalog("live_ipc.rs", "RPC_METHODS", r'^\s*spec\(\s*"([^"]+)"')
     assert len(LEGACY_RPC) == 87
-    assert len(NEW_RPC) == 9
+    assert len(NEW_RPC) == 21
     assert set(live) == LEGACY_RPC | NEW_RPC
-    assert len(live) == 96
+    assert len(live) == 108
 
 
 def test_python_protocol_adds_only_shutdown_to_live_ipc():
     expected = LEGACY_RPC | NEW_RPC | {"shutdown"}
     assert protocol._REQUEST_METHODS == expected
-    assert len(protocol._REQUEST_METHODS) == 97
+    assert len(protocol._REQUEST_METHODS) == 109
 
 
-def test_default_mcp_tool_names_locked_to_exact_fifteen():
+def test_default_mcp_tool_names_locked_to_exact_seventeen():
     contract = json.loads((ROOT / "contracts/mcp/tools.json").read_text(encoding="utf-8"))
     names = [tool["name"] for tool in contract["tools"]]
     rust = _rust_catalog("mcp.rs", "TOOLS", r'^\s*ToolSpec\s*\{\s*name:\s*"([^"]+)"')
-    assert contract["tool_count"] == len(MCP_TOOLS) == 15
+    assert contract["tool_count"] == len(MCP_TOOLS) == 17
     assert "dataforge_research" not in names
     assert "dataforge_research" not in rust
     assert names == rust == MCP_TOOLS
@@ -259,7 +264,7 @@ def test_default_mcp_tool_names_locked_to_exact_fifteen():
 def test_compact_mcp_exposes_exact_tool_catalog():
     names = _rust_catalog("mcp.rs", "TOOLS", r'^\s*ToolSpec\s*\{\s*name:\s*"([^"]+)"')
     assert set(names) == set(MCP_TOOLS)
-    assert len(names) == 15
+    assert len(names) == 17
 
 
 PRESET = {"schema_version": "dataforge.training_preset.v1", "pro_config": {}}

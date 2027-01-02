@@ -346,8 +346,8 @@ def build_contracts() -> dict[Path, dict[str, Any]]:
     }
 
     mcp_names = _parse_mcp_tools()
-    if len(mcp_names) != 15:
-        raise ValueError(f"Expected 15 MCP tools in mcp.rs, found {len(mcp_names)}: {mcp_names}")
+    if len(mcp_names) != 17:
+        raise ValueError(f"Expected 17 MCP tools in mcp.rs, found {len(mcp_names)}: {mcp_names}")
     mcp_doc = {
         "schema_version": "dataforge.contracts.mcp_tools.v1",
         "tool_count": len(mcp_names),

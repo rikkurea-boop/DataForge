@@ -753,7 +753,7 @@ export function RunComparePanel({ runs }: { runs: StudioRun[] }) {
     <div className="run-compare-section">
       <button
         type="button"
-        className="secondary-action"
+        className="secondary-action run-compare-trigger"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
       >

@@ -3,7 +3,7 @@ import { DesktopIpcError } from "../desktopIpc";
 import type { TranslationKey } from "../i18n";
 
 export function ColabCell({
-  index,
+  index: _index,
   status = "idle",
   ariaLabelledBy,
   className,
@@ -39,49 +39,31 @@ export function ColabCell({
   durationBadge?: string;
   children: ReactNode;
 }) {
-  const effectiveStatus = running ? "active" : status;
   const playAction = running && onStop ? onStop : onRun;
-  const interactive = Boolean(playAction);
   return (
     <section
-      className={`colab-cell${collapsed ? " is-collapsed" : ""}${className ? ` ${className}` : ""}`}
-      data-tui-cell="true" style={{ display: "block", border: 0, borderRadius: 0 }}
+      className={`colab-cell card${collapsed ? " is-collapsed" : ""}${className ? ` ${className}` : ""}`}
       aria-labelledby={ariaLabelledBy}
     >
-      <div className="colab-cell-strip" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <code className="colab-index">[{index}]</code>
-        <strong>{!collapsed && "· "}{collapsedTitle}</strong>
-        <span className="d5-badge">{effectiveStatus}</span>
-        {durationBadge && <span className="d5-badge">{durationBadge}</span>}
-        {interactive ? (
-          <button
-            type="button"
-            className={`colab-play colab-play-btn colab-play-${effectiveStatus}`}
-            disabled={!running && runDisabled}
-            aria-label={running && onStop ? (stopLabel ?? "Stop cell") : (runLabel ?? `Run cell ${index}`)}
-            title={running && onStop ? (stopLabel ?? "Stop cell") : (runLabel ?? `Run cell ${index}`)}
-            onClick={() => playAction?.()}
-          >
-            {running ? "■" : status === "done" ? "✓" : "▶"}
-          </button>
-        ) : (
-          <span className={`colab-play colab-play-${effectiveStatus}`} aria-hidden="true">
-            {status === "done" ? "✓" : "▶"}
-          </span>
-        )}
-        {onToggleCollapse && (
-          <button
-            type="button"
-            className="colab-collapse-btn"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? (expandLabel ?? "Expand cell") : (collapseLabel ?? "Collapse cell")}
-            title={collapsed ? (expandLabel ?? "Expand cell") : (collapseLabel ?? "Collapse cell")}
-            onClick={onToggleCollapse}
-          >
-            {collapsed ? "▸" : "▾"}
-          </button>
-        )}
-      </div>
+      {(playAction || onToggleCollapse || durationBadge) && (
+        <div className="colab-cell-strip">
+          {collapsed && <strong className="colab-cell-title">{collapsedTitle}</strong>}
+          {durationBadge && <span className="d5-badge">{durationBadge}</span>}
+          {playAction && (
+            <button type="button" className="colab-play-btn" onClick={playAction}
+              disabled={running ? !onStop : runDisabled}
+              aria-label={running && onStop ? stopLabel : runLabel}>
+              {running ? "■" : status === "done" ? "✓" : "▶"}
+            </button>
+          )}
+          {onToggleCollapse && (
+            <button type="button" className="colab-collapse-btn" aria-expanded={!collapsed}
+              aria-label={collapsed ? expandLabel : collapseLabel} onClick={onToggleCollapse}>
+              {collapsed ? "▸" : "▾"}
+            </button>
+          )}
+        </div>
+      )}
       <div className="colab-cell-body">
         <div className="colab-cell-content" hidden={collapsed}>
           {children}
@@ -125,23 +107,22 @@ export function NotebookToolbar<T extends string>({
   colabSetupActive?: boolean;
 }) {
   return (
-    <div className="studio-notebook-bar notebook-tui">
-      <div className="notebook-tabs" role="tablist" aria-label={ariaLabel}>
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            id={tab.labelId}
-            type="button"
-            role="tab"
-            style={{ border: 0, borderRadius: 0, background: "transparent", borderBottom: active === tab.id ? "2px solid currentColor" : "2px solid transparent" }}
-            aria-selected={active === tab.id}
-            className={`notebook-tab${active === tab.id ? " active" : ""}`}
-            onClick={() => onSelect(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+    <>
+    <div className="studio-notebook-bar pill-tabs" role="tablist" aria-label={ariaLabel}>
+      {tabs.map((tab) => (
+        <button
+          key={tab.id}
+          id={tab.labelId}
+          type="button"
+          role="tab"
+          aria-selected={active === tab.id}
+          className={`notebook-tab pill-tab${active === tab.id ? " active" : ""}`}
+          onClick={() => onSelect(tab.id)}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
       <div className="studio-notebook-actions">
         {onToggleCollapseAll && (
           <button
@@ -189,7 +170,7 @@ export function NotebookToolbar<T extends string>({
           </button>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

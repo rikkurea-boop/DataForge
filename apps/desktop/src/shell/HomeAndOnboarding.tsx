@@ -1,6 +1,7 @@
 import { Icon, routeKeys, workspaceStateLabel, type Route, type OnboardingStep, type RouteId, type UiMode } from "./ShellShared";
-import { Suspense, lazy, memo } from "react";
+import { Suspense, lazy, memo, useEffect, useState } from "react";
 import {
+  desktopIpc,
   type BackendStatus,
   type JobDetail,
   type ProjectLibraryItem,
@@ -52,19 +53,73 @@ export function HomePage({
   onRenameProject?: (id: string, displayName: string) => void;
   onRemoveProject?: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const [mcpToolsCount, setMcpToolsCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (backend.state !== "connected") {
+      setMcpToolsCount(null);
+      return;
+    }
+    let active = true;
+    void desktopIpc.diagnosticsPreflight()
+      .then((res) => {
+        if (!active) return;
+        setMcpToolsCount(typeof res?.mcp_tools_count === "number" && res.mcp_tools_count > 0 ? res.mcp_tools_count : null);
+      })
+      .catch(() => {
+        if (active) setMcpToolsCount(null);
+      });
+    return () => { active = false; };
+  }, [backend.state]);
   const connectionMessage = backend.state === "starting"
     ? t("home.checkingService")
     : t("home.serviceUnavailable");
-  const runningCount = jobs.filter((job) => job.state === "running" || job.state === "queued").length;
-  const doneCount = jobs.filter((job) => job.state === "completed").length;
+  const runningCount = jobs.filter((job) => {
+    const st = String(job.state || "").toUpperCase();
+    return st === "RUNNING" || st === "QUEUED";
+  }).length;
+  const doneCount = jobs.filter((job) => {
+    const st = String(job.state || "").toUpperCase();
+    return st === "COMPLETE" || st === "COMPLETED" || st === "SUCCEEDED";
+  }).length;
 
   if (uiMode === "simple") {
     return (
       <div className="home-content home-content-simple" data-testid="simple-home">
+        <section className="ux-quick-launch" aria-label={language === "vi" ? "Khởi động nhanh" : "Quick actions"}>
+          <div className="ux-quick-launch-head">
+            <h2 className="ux-page-title">{language === "vi" ? "Bắt đầu nhanh với DataForge" : "Start quickly with DataForge"}</h2>
+          </div>
+          <div className="ux-action-row">
+            <a className="ux-action-tile" href={go("studio")}>
+              <span className="ux-action-icon"><Icon name="spark" size={16} /></span>
+              <span className="ux-action-copy">
+                <strong>{t("uiMode.navAutoForge")}</strong>
+                <span>{language === "vi" ? "Huấn luyện & tùy biến model" : "Train or fine-tune a model"}</span>
+              </span>
+              <span className="ux-action-arrow" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+            </a>
+            <a className="ux-action-tile" href={go("local-ai")}>
+              <span className="ux-action-icon"><Icon name="chat" size={16} /></span>
+              <span className="ux-action-copy">
+                <strong>{t("nav.localAi")}</strong>
+                <span>{language === "vi" ? "Trò chuyện & chạy model cục bộ" : "Chat with local models"}</span>
+              </span>
+              <span className="ux-action-arrow" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+            </a>
+            <a className="ux-action-tile" href={go("research")}>
+              <span className="ux-action-icon"><Icon name="research" size={16} /></span>
+              <span className="ux-action-copy">
+                <strong>{t("nav.research")}</strong>
+                <span>{language === "vi" ? "Chuyển bài báo thành code chạy được" : "Turn papers into executable code"}</span>
+              </span>
+              <span className="ux-action-arrow" aria-hidden="true"><Icon name="chevron" size={14} /></span>
+            </a>
+          </div>
+        </section>
+
         {onCreateProject && onOpenLibraryProject && onReconnectProject && onRenameProject && onRemoveProject && (
-          <section className="df-tui-box section-block" aria-label={t("projects.libraryTitle")}>
-            <div className="df-tui-legend">{t("projects.libraryTitle")}</div>
+          <section className="ux-section-surface" aria-label={t("projects.libraryTitle")}>
             <ProjectLibraryPanel
               projects={projectLibrary}
               indexDegraded={indexDegraded}
@@ -96,12 +151,9 @@ export function HomePage({
     <div className="home-content">
       <section className="home-hero-bar" aria-labelledby="welcome-title">
         <div>
-          <div className="home-kicker">
-            <span className="welcome-kicker-dot" /> {t("home.localWorkspace")}
-          </div>
           <h2 id="welcome-title">{t("home.heroTitle")} <em>{t("home.heroEmphasis")}</em></h2>
           <p className="home-hero-sub">
-            {workspaceStateLabel(workspace.state, t)}{workspace.displayName ? ` · ${workspace.displayName}` : ""} · <code>fail-closed</code>
+            {workspaceStateLabel(workspace.state, t)}{workspace.displayName ? ` · ${workspace.displayName}` : ""}
           </p>
         </div>
         <div className="welcome-actions-row">
@@ -116,34 +168,42 @@ export function HomePage({
       </section>
 
       <div className="home-kpi-grid" aria-label="Workspace metrics">
-        <section className="df-tui-box">
-          <div className="df-tui-legend">01 · WORKSPACE</div>
-          <div className="home-kpi-value" data-tone={workspace.state === "valid" ? "ok" : "warn"}>
-            {workspace.state === "valid" ? "READY" : workspace.state.toUpperCase()}
+        <section className="ux-metric-cell">
+          <div className="ux-metric-label">{language === "vi" ? "Không gian làm việc" : "Workspace"}</div>
+          <div className="home-kpi-value" data-tone={workspace.state === "valid" ? "ok" : "muted"}>
+            {workspace.state === "valid" ? (language === "vi" ? "Sẵn sàng" : "Ready") : (language === "vi" ? "Chưa chọn" : "Unselected")}
           </div>
-          <div className="home-kpi-sub">{workspace.displayName || t("home.localWorkspace")}</div>
+          <div className="home-kpi-sub">{workspace.displayName || (language === "vi" ? "Chọn thư mục dự án" : "Select a project folder")}</div>
         </section>
-        <section className="df-tui-box">
-          <div className="df-tui-legend">02 · JOBS</div>
-          <div className="home-kpi-value">{jobs.length}</div>
-          <div className="home-kpi-sub">{runningCount} running · {doneCount} completed</div>
+        <section className="ux-metric-cell">
+          <div className="ux-metric-label">{language === "vi" ? "Tác vụ" : "Jobs"}</div>
+          <div className="home-kpi-value tabular-nums">{jobs.length}</div>
+          <div className="home-kpi-sub tabular-nums">
+            {runningCount} {language === "vi" ? "đang chờ hoặc đang chạy" : "queued or running"} · {doneCount} {language === "vi" ? "hoàn tất" : "done"}
+          </div>
         </section>
-        <section className="df-tui-box">
-          <div className="df-tui-legend">03 · PAPER2EXEC</div>
-          <div className="home-kpi-value" data-tone="info">v2.0</div>
-          <div className="home-kpi-sub">exact_oracle: 0 drift</div>
-        </section>
-        <section className="df-tui-box">
-          <div className="df-tui-legend">04 · SANDBOX &amp; MATH</div>
+        <a className="ux-metric-cell" href={go("research")} style={{ textDecoration: "none", color: "inherit" }}>
+          <div className="ux-metric-label">Paper2Exec</div>
+          <div className="home-kpi-value" data-tone="info">
+            {language === "vi" ? "Kiểm chứng" : "Verification"}
+          </div>
+          <div className="home-kpi-sub">{language === "vi" ? "Mở công cụ kiểm chứng" : "Open verification tools"}</div>
+        </a>
+        <section className="ux-metric-cell">
+          <div className="ux-metric-label">{language === "vi" ? "Dịch vụ trên máy" : "Local service"}</div>
           <div className="home-kpi-value" data-tone={backend.state === "connected" ? "ok" : "warn"}>
-            {serviceStateLabel(backend.state, t)}
+            {backend.state === "connected" ? (language === "vi" ? "Đã kết nối" : "Connected") : (language === "vi" ? "Chưa kết nối" : "Disconnected")}
           </div>
-          <div className="home-kpi-sub">15 MCP tools · Lean 4 background</div>
+          <div className="home-kpi-sub tabular-nums">
+            {language === "vi"
+              ? `Số công cụ MCP mặc định · ${mcpToolsCount ?? "—"}`
+              : `Default MCP tools · ${mcpToolsCount ?? "—"}`}
+          </div>
         </section>
       </div>
 
-      <section className="df-tui-box section-block" aria-labelledby="start-heading">
-        <div className="df-tui-legend" id="start-heading">{t("home.chooseWhereToBegin")}</div>
+      <section className="ux-section-surface section-block" aria-labelledby="start-heading">
+        <div className="ux-section-label" id="start-heading">{t("home.chooseWhereToBegin")}</div>
         <div className="workflow-grid">
           <WorkflowCard number="01" title={t("nav.import")} icon="source" href="#/data?tab=import" />
           <WorkflowCard number="02" title={t("nav.datasets")} icon="datasets" href="#/data?tab=datasets" />
@@ -153,8 +213,7 @@ export function HomePage({
       </section>
 
       {onCreateProject && onOpenLibraryProject && onReconnectProject && onRenameProject && onRemoveProject && (
-        <section className="df-tui-box section-block" aria-label={t("projects.libraryTitle")}>
-          <div className="df-tui-legend">{t("projects.libraryTitle")}</div>
+        <section className="ux-section-surface section-block" aria-label={t("projects.libraryTitle")}>
           <ProjectLibraryPanel
             projects={projectLibrary}
             indexDegraded={indexDegraded}
@@ -173,10 +232,9 @@ export function HomePage({
       )}
 
       {workspace.state === "valid" && (
-        <section className="df-tui-box recent-jobs" aria-labelledby="recent-jobs-title">
-          <div className="df-tui-legend" id="recent-jobs-title" role="heading" aria-level={2}>{t("home.recentJobs")}</div>
+        <section className="ux-section-surface recent-jobs" aria-labelledby="recent-jobs-title">
           <div className="section-title-row">
-            <span className="eyebrow">{t("home.processingActivity")}</span>
+            <h2 className="ux-section-heading" id="recent-jobs-title">{t("home.recentJobs")}</h2>
             <a className="banner-link" href="#/data?tab=import">{t("home.openList")} <Icon name="chevron" size={14} /></a>
           </div>
           {jobs.length === 0 ? <p className="muted-copy">{t("home.noJobs")}</p> : jobs.slice(0, 3).map((job) => <JobRow key={job.jobId} job={job} />)}

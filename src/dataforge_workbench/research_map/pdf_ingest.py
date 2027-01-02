@@ -12,6 +12,15 @@ _ESCAPES = {ord(k): ord(v) for k, v in zip("nrtbf", "\n\r\t\b\f", strict=True)}
 _TOKEN = re.compile(
     rb"%[^\r\n]*|\(|<[a-fA-F0-9\s]*>|\[|\]|\b(?:BT|ET|Tj|TJ)\b|[^\s()[\]<>%]+|[<>]"
 )
+_NON_TEXT_STREAM_HEADER = re.compile(
+    rb"/Subtype\s*/(?:Image|Type1C|CIDFontType0C|OpenType|XML)\b"
+    rb"|/Type\s*/(?:XRef|ObjStm|Metadata|EmbeddedFile|FontDescriptor)\b"
+    rb"|/Length[123]\b"
+)
+_BT_OP = re.compile(rb"\bBT\b")
+_BINARY_FONT_PREFIXES = (b"%!PS-AdobeFont", b"OTTO", b"\x00\x01\x00\x00")
+_CTRL_RUN = re.compile(r"[^\S\r\n]*[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]+[^\S\r\n]*")
+_INLINE_SPACES = re.compile(r"[^\S\r\n]{2,}")
 
 
 def _literal(data, pos):
@@ -90,6 +99,17 @@ def _text(data):
                 continue
             elif token in (b"Tj", b"TJ") and operand:
                 block.append(operand)
+            elif array is not None:
+                try:
+                    if (
+                        float(token) <= -120.0
+                        and array
+                        and not array[-1].endswith((" ", "\t", "\n"))
+                    ):
+                        array.append(" ")
+                except ValueError:
+                    pass
+                continue
         operand = None
 
 
@@ -105,7 +125,7 @@ def _streams(raw, remaining):
             b"endobj", 1
         )[-1]
         start = end + 9
-        if re.search(rb"/Subtype\s*/Image\b", header):
+        if _NON_TEXT_STREAM_HEADER.search(header):
             continue
         chunk = raw[match.end() : end]
         if remaining <= 0:
@@ -120,6 +140,8 @@ def _streams(raw, remaining):
         remaining -= len(chunk)
         if remaining < 0:
             raise ValueError("PDF stream budget exceeded")
+        if chunk.startswith(_BINARY_FONT_PREFIXES) or not _BT_OP.search(chunk):
+            continue
         yield from _text(chunk)
 
 
@@ -129,6 +151,19 @@ def _readable(text):
         and any(c.isalnum() for c in text)
         and all(c.isprintable() or c.isspace() for c in text)
     )
+
+
+def _clean_stdlib_text(text: str) -> str:
+    if not text or "\ufffd" in text or not any(c.isalnum() for c in text):
+        return ""
+    non_printable = sum(1 for c in text if not (c.isprintable() or c.isspace()))
+    if non_printable == 0:
+        return text
+    if non_printable / len(text) > 0.05:
+        return ""
+    cleaned = _CTRL_RUN.sub(" ", text)
+    cleaned = "\n".join(_INLINE_SPACES.sub(" ", line).strip() for line in cleaned.splitlines()).strip()
+    return cleaned if _readable(cleaned) else ""
 
 
 def _document_pack(path):
@@ -204,8 +239,9 @@ def extract_pdf_offline(
         else:
             try:
                 candidate = "\n".join(_streams(raw, max_decompressed_bytes)).strip()
-                if _readable(candidate):
-                    text = candidate
+                cleaned = _clean_stdlib_text(candidate)
+                if cleaned and _readable(cleaned):
+                    text = cleaned
             except (ValueError, zlib.error):
                 unreadable_reason = "corrupt_pdf_stream"
         if not text and unreadable_reason is None:

@@ -1,25 +1,19 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App, { HfTokenSettingsCard } from "./App";
+import App from "./App";
 import { ConfirmActionButton } from "./ConfirmActionButton";
 import { CLI_REDACTED, redactSensitiveText } from "./cliRedaction";
 import { ColabScratchpadPanel, RunLiveTelemetryPanel } from "./ColabLiveView";
-import { DiagnosticsPage } from "./D5Pages";
 import { sanitizeErrorText } from "./ErrorBoundary";
 import { HuggingFaceHubPushPanel } from "./HuggingFaceHubPanel";
 import { ModelStudioPage, EvalLabPage } from "./StudioPages";
 import { desktopIpc, type PluginView, type StudioColabExecCellResult, type StudioRun } from "./desktopIpc";
 import { clearStudioDrafts } from "./studioDrafts";
-import { appendCliFeed, appendOutput, dispatchAgentSync, getCliFeed, getOutputEntries, getToasts,
+import { appendCliFeed, appendOutput, getCliFeed, getOutputEntries, getToasts,
   pushToast, resetWorkbenchBus, subscribeOutput, subscribeToasts } from "./workbenchBus";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
-function deferred() {
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<never>((_, no) => { reject = no; });
-  return { promise, reject };
-}
 const run = (id = "run-a") => ({ run_id: id, kind: "finetune", status: "completed", base_model: "Qwen/Qwen2.5-0.5B-Instruct",
   execution_mode: "local", runtime_spec: "gpu_t4", config_summary: {}, artifacts: {}, events: [], error: null,
   created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:00:00Z" }) as StudioRun;
@@ -27,8 +21,6 @@ const overview = () => ({ pillars: {}, frozen_modules: [], base_models: [], data
   counts: { datasets: 0, pairs: 0, vectors: 0, runs: 0 },
   colab: { connected: false, execution_mode: "notebook_fallback", default_spec: "gpu_t4", client_id: "",
     has_refresh_token: false, expires_at: null, scopes: [] } });
-const report = { command: "doctor", ok: true, data: {}, findings: [], findingsTruncated: false,
-  summary: { highestSeverity: 0, info: 0, warning: 0, error: 0, critical: 0 } };
 beforeEach(() => {
   resetWorkbenchBus(); clearStudioDrafts(); window.sessionStorage.clear();
   const store = new Map<string, string>();
@@ -80,18 +72,6 @@ describe("secret recording boundaries", () => {
     expect(JSON.stringify([outputListener.mock.calls, toastListener.mock.calls])).not.toContain(text);
     expect(sanitizeErrorText(`${text}\n/Users/alice/project/file.ts:10`)).toBe("[REDACTED]");
     offOutput(); offToast();
-  });
-  it("clears a submitted HF token before completion, including a failed save", async () => {
-    const auth = deferred(); const original = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((command: string) => command === "studio_hf_auth" ? auth.promise : original(command));
-    render(<HfTokenSettingsCard ready />);
-    const input = screen.getByLabelText("Hugging Face Token (Keychain only)");
-    fireEvent.change(input, { target: { value: "hf-private-sentinel" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Token" }));
-    expect(input).toHaveValue(""); expect(input).toBeDisabled();
-    expect(invokeMock).toHaveBeenCalledWith("studio_hf_auth", { action: "set", token: "hf-private-sentinel" });
-    await act(async () => auth.reject(new Error("hf-private-sentinel")));
-    expect(input).toHaveValue(""); expect(document.body).not.toHaveTextContent("hf-private-sentinel");
   });
   it.each(["success", "error"])("redacts scratchpad %s output before displaying it", async (outcome) => {
     const text = "Authorization: Bearer incident-sentinel";
@@ -168,7 +148,7 @@ describe("destructive action target binding", () => {
       pairs: [{ pair_id: "pair-a", trait: "concise", prompt: "hello", positive_response: "yes", negative_response: "no" }], traits: [], total: 1,
     }) : original(command));
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "Steering" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Model steering" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     expect(invokeMock.mock.calls.some(([c]) => c === "studio_pairs_delete")).toBe(false);
     expect(screen.getByRole("alertdialog")).toHaveTextContent("pair-a"); fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -185,11 +165,11 @@ describe("destructive action target binding", () => {
     } : { execution_mode: "ssh_remote", ssh: { configured: true, host_id: "default", target: "root@example.org", has_key: true, host_key_policy: "strict" } }) };
     invokeMock.mockImplementation((command: string) => command === "studio_overview" ? Promise.resolve({ ...ov, colab }) : original(command));
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-tuning" }));
     const settings = kind === "runtime" ? "Edit Colab runtime" : "Configure SSH GPU";
     fireEvent.click(await screen.findByRole("button", { name: settings }));
     const setup = within(screen.getByTestId(kind === "runtime" ? "colab-setup-surface" : "ssh-remote-panel"));
-    const label = kind === "runtime" ? "Disconnect Runtime" : "Delete Key";
+    const label = kind === "runtime" ? "Disconnect runtime" : "Delete Key";
     const command = kind === "runtime" ? "studio_colab_disconnect" : "secrets_delete";
     fireEvent.click(setup.getByRole("button", { name: label }));
     expect(setup.getByRole("alertdialog")).toHaveTextContent(kind === "runtime" ? "gpu_t4" : "default");
@@ -202,9 +182,9 @@ describe("destructive action target binding", () => {
   it("requires fresh checkpoint surgery consent after a source change", async () => {
     render(<EvalLabPage ready />); fireEvent.click(await screen.findByRole("tab", { name: "Weight Surgery" }));
     fireEvent.change(screen.getByLabelText("Local HF checkpoint folder or .safetensors path"), { target: { value: "/tmp/source-a" } });
-    fireEvent.change(screen.getByLabelText("Surgery mode"), { target: { value: "layer_scale" } });
+    fireEvent.change(screen.getByLabelText("Weight editing mode"), { target: { value: "layer_scale" } });
     const consent = screen.getByLabelText("I approve writing the modified checkpoint with the source and settings shown above.");
-    const execute = screen.getByRole("button", { name: "Run Streaming Surgery" }); expect(execute).toBeDisabled();
+    const execute = screen.getByRole("button", { name: "Edit weights one shard at a time" }); expect(execute).toBeDisabled();
     fireEvent.click(consent); expect(execute).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Local HF checkpoint folder or .safetensors path"), { target: { value: "/tmp/source-b" } });
     expect(consent).not.toBeChecked(); expect(execute).toBeDisabled();
@@ -224,6 +204,9 @@ describe("destructive action target binding", () => {
       manifest_sha256: "manifest", tree_sha256: "tree", dependency_lock_sha256: "lock", installed_at: "2026-12-04",
     } as PluginView] }) : original(command));
     render(<App />);
+    await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("workspace"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Plugin &/ }));
+
     const startLabel = action === "trust" ? "Review & Trust" : "Remove plugin files";
     const consentLabel = action === "trust" ? "I trust this exact repository and revision." : "I confirm removal of this plugin runtime.";
     fireEvent.click(await screen.findByRole("button", { name: startLabel })); fireEvent.click(screen.getByLabelText(consentLabel));
@@ -236,19 +219,6 @@ describe("destructive action target binding", () => {
     fireEvent.click(within(group).getByRole("button", { name: action === "trust" ? "Trust this revision" : "Remove plugin files" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith(action === "trust" ? "plugin_trust_revision" : "plugin_remove", action === "trust"
       ? { pluginId: "community", repositoryUrl: "https://github.com/example/plugin", revision: "revision-b" } : { pluginId: "community" }));
-  });
-  it("invalidates cleanup consent when an event refreshes the candidate set", async () => {
-    let count = 1; const original = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((command: string) => command === "diagnostics_status" ? Promise.resolve(report)
-      : command === "diagnostics_doctor" ? Promise.resolve({ reports: [report], safeFixAvailable: true, safeFixCandidateCount: count, safeFixLimit: 10 }) : original(command));
-    render(<DiagnosticsPage backend={{ state: "connected", diagnostic: null }} workspace={{ state: "valid" }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Review bounded cleanup" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /I understand/ })); count = 2;
-    act(() => dispatchAgentSync({ opId: "refresh", phase: "completed", actor: "test", method: "diagnostics.doctor", summary: "", refreshScopes: ["diagnostics"], timestamp: "now" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm and revalidate" })).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Review bounded cleanup" }));
-    expect(screen.getByRole("button", { name: "Confirm and revalidate" })).toBeDisabled();
-    expect(invokeMock.mock.calls.some(([c]) => c === "diagnostics_fix_safe")).toBe(false);
   });
 });
 it("does not interpret HTML-looking telemetry as markup", () => {

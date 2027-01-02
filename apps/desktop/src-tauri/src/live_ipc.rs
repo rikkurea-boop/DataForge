@@ -60,6 +60,8 @@ const VALID_ROUTES: &[&str] = &[
     "eval",
     "impact",
     "local-ai",
+    "research",
+    "pro-labs",
     "diagnostics",
     "settings",
 ];
@@ -723,6 +725,49 @@ const P_SECRETS_SET: &[ParamSpec] = &[
 const P_SECRETS_DELETE: &[ParamSpec] = &[
     p_req("slot", "string", "Secret slot identifier to delete"),
 ];
+const P_LABS_INVOKE: &[ParamSpec] = &[
+    p_req("module", "string", "Lab module ID (auto_repair|budget_optimizer|experiment_editor|forge_hub|intelligence_lab|mergekit_preview|model_git|multi_adapter|node_graph|notebook_sync|self_improvement|studio_bridge)"),
+    p_opt("action", "string", Some("inspect"), "Operation name inside the lab module"),
+    p_opt("params", "object", Some("{}"), "JSON parameters object for the lab module"),
+];
+const P_SANDBOX_AUDIT: &[ParamSpec] = &[
+    p_opt("limit", "integer", Some("50"), "Maximum audit log entries to return"),
+];
+const P_SANDBOX_EXEC: &[ParamSpec] = &[
+    p_req("command", "string", "Command to execute in the agent sandbox"),
+];
+const P_BENCH_SETTINGS_FINDER: &[ParamSpec] = &[
+    p_opt("model_params_b", "number", Some("7.0"), "Model parameter count in billions"),
+    p_opt("available_vram_gb", "number", Some("16.0"), "Available GPU VRAM in GiB"),
+    p_opt("objective", "string", None, "objective"),
+];
+const P_BENCH_QUANT_PLAN: &[ParamSpec] = &[
+    p_opt("base_model", "string", Some(""), "Model ID or local path"),
+    p_opt("available_vram_gb", "number", Some("16.0"), "Target VRAM budget in GiB"),
+    p_opt("target_format", "string", Some("gguf"), "Target quantization format"),
+    p_opt("model_params_b", "number", None, "model params b"),
+];
+const P_BENCH_MLX_EVAL: &[ParamSpec] = &[
+    p_opt("model", "string", Some(""), "MLX model ID or local path"),
+];
+const P_BENCH_MOE_CACHE: &[ParamSpec] = &[
+    p_opt("model", "string", None, "Model ID or local path"),
+    p_opt("trace_expert_ids", "array", None, "trace expert ids"),
+    p_opt("expert_size_bytes", "integer", None, "expert size bytes"),
+    p_opt("fast_tier_slots", "integer", None, "fast tier slots"),
+    p_opt("ram_tier_slots", "integer", None, "ram tier slots"),
+];
+const P_BENCH_PARETO: &[ParamSpec] = &[
+    p_opt("candidates", "array", Some("[]"), "Candidate configs [{name, quality, latency_ms, vram_gb}]"),
+];
+const P_BENCH_LORA_MERGE: &[ParamSpec] = &[
+    p_opt("adapters", "array", Some("[]"), "List of adapter paths or IDs to merge"),
+    p_opt("method", "string", Some("linear"), "Merge strategy (linear|ties|dare_ties|slerp)"),
+    p_opt("weights", "array", Some("[]"), "Optional merge weights"),
+    p_opt("steps", "array", None, "steps"),
+    p_opt("matrices", "object", None, "matrices"),
+    p_opt("task_deltas", "object", None, "task deltas"),
+];
 
 pub const RPC_METHODS: &[MethodSpec] = &[
     spec("health.ping", false, "home", &[], false, false, false, "Check sidecar health and version", NO_PARAMS, r#"dforge rpc health.ping"#),
@@ -821,6 +866,18 @@ pub const RPC_METHODS: &[MethodSpec] = &[
     spec("secrets.status", true, "studio", &["studio"], false, false, false, "Check workspace secret presence across OS Keychain slots without reading plaintext", P_SECRETS_STATUS, r#"dforge secrets status"#),
     spec("secrets.set", true, "studio", &["studio"], false, true, false, "Store a workspace secret or SSH private key in OS Keychain without echoing value", P_SECRETS_SET, r#"dforge secrets set ssh_key:default --value-file ~/.ssh/id_ed25519"#),
     spec("secrets.delete", true, "studio", &["studio"], false, true, false, "Remove a workspace secret slot from OS Keychain", P_SECRETS_DELETE, r#"dforge secrets delete ssh_key:default"#),
+    spec("labs.list", true, "pro-labs", &["pro-labs"], false, false, false, "List all 12 DataForge Labs modules with App+MCP metadata", NO_PARAMS, r#"dforge rpc labs.list '{}'"#),
+    spec("labs.invoke", true, "pro-labs", &["pro-labs", "studio"], true, true, false, "Invoke an operation on one of the 12 DataForge Labs modules", P_LABS_INVOKE, r#"dforge rpc labs.invoke '{"module":"auto_repair","action":"diagnose","params":{}}'"#),
+    spec("pro.multiworker.status", true, "pro-labs", &["pro-labs"], false, false, false, "Inspect Multi-Worker leases, heartbeats, and active worker pool status", NO_PARAMS, r#"dforge rpc pro.multiworker.status '{}'"#),
+    spec("pro.sandbox.policy_get", true, "pro-labs", &["pro-labs"], false, false, false, "Read Agent Sandbox security policy, allowed commands, and workspace guardrails", NO_PARAMS, r#"dforge rpc pro.sandbox.policy_get '{}'"#),
+    spec("pro.sandbox.audit_list", true, "pro-labs", &["pro-labs"], false, false, false, "List recent Agent Sandbox execution audit entries", P_SANDBOX_AUDIT, r#"dforge rpc pro.sandbox.audit_list '{"limit":50}'"#),
+    spec("pro.sandbox.exec", true, "pro-labs", &["pro-labs"], true, true, true, "Execute a policy-checked command inside the Agent Sandbox", P_SANDBOX_EXEC, r#"dforge --yes rpc pro.sandbox.exec '{"command":"python3 --version"}'"#),
+    spec("benchmark.settings_finder", true, "eval", &["eval", "studio"], false, false, false, "Recommend optimal LoRA/QLoRA training settings for hardware and dataset size", P_BENCH_SETTINGS_FINDER, r#"dforge rpc benchmark.settings_finder '{"model_params_b":7,"available_vram_gb":16}'"#),
+    spec("benchmark.quant_plan", true, "eval", &["eval", "studio"], false, false, false, "Generate quantization format and memory plan for a target model and VRAM budget", P_BENCH_QUANT_PLAN, r#"dforge rpc benchmark.quant_plan '{"base_model":"Qwen/Qwen2.5-7B-Instruct","model_params_b":7,"available_vram_gb":8}'"#),
+    spec("benchmark.mlx_eval", true, "eval", &["eval"], true, false, false, "Probe MLX runtime availability (no inference)", P_BENCH_MLX_EVAL, r#"dforge rpc benchmark.mlx_eval '{"model":"Qwen/Qwen2.5-3B-Instruct"}'"#),
+    spec("benchmark.moe_cache_eval", true, "eval", &["eval"], true, false, false, "Evaluate MoE expert cache hit rate and memory residency profile", P_BENCH_MOE_CACHE, r#"dforge rpc benchmark.moe_cache_eval '{"trace_expert_ids":[1,2,1],"expert_size_bytes":1024,"fast_tier_slots":2}'"#),
+    spec("benchmark.pareto_eval", true, "eval", &["eval"], false, false, false, "Compute Pareto frontier across quality, latency, and VRAM candidates", P_BENCH_PARETO, r#"dforge rpc benchmark.pareto_eval '{"candidates":[{"quality":1,"latency_ms":2}]}'"#),
+    spec("benchmark.lora_merge", true, "eval", &["eval", "studio"], true, true, false, "Plan adapter merge or preview supplied matrices", P_BENCH_LORA_MERGE, r#"dforge rpc benchmark.lora_merge '{"adapters":["a","b"],"method":"ties"}'"#),
 ];
 
 pub fn find_method_spec(method: &str) -> Option<&'static MethodSpec> {
@@ -1765,6 +1822,8 @@ fn dispatch_live_op_internal(
                 | "live.ui.gpu"
                 | "live.ui.toast"
                 | "live.ui.follow"
+                | "live.ui.theme"
+                | "live.ui.mode"
                 | "live.workspace.open"
                 | "live.notify"
         )
@@ -1828,6 +1887,8 @@ fn dispatch_live_op_internal(
         "live.ui.gpu" => handle_ui_gpu(id, &payload, live, target),
         "live.ui.toast" => handle_ui_toast(id, &payload, live, target),
         "live.ui.follow" => handle_ui_follow(id, &payload, live, target),
+        "live.ui.theme" => handle_ui_theme(id, &payload, live, target),
+        "live.ui.mode" => handle_ui_mode(id, &payload, live, target),
         "live.workspace.open" => handle_workspace_open(id, &payload, live, target),
         "live.notify" => handle_live_notify(id, &payload, live, target),
         "live.rpc" => handle_live_rpc(id, &payload, live, target),
@@ -2046,6 +2107,63 @@ fn handle_ui_follow(id: Value, payload: &Value, live: &LiveState, target: &RpcTa
     };
     live.record_and_broadcast(target.app_handle(), event);
     ok_reply(id, serde_json::json!({ "autoFollow": status.auto_follow }))
+}
+
+fn handle_ui_theme(id: Value, payload: &Value, live: &LiveState, target: &RpcTarget<'_>) -> Value {
+    let theme = payload
+        .get("theme")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !matches!(theme, "dark" | "light" | "amber" | "system") {
+        return err_reply(id, "theme must be dark | light | amber | system");
+    }
+    let event = AgentSyncEvent {
+        op_id: Uuid::new_v4().to_string(),
+        phase: "ui".to_owned(),
+        actor: actor_from(payload),
+        method: "live.ui.theme".to_owned(),
+        summary: format!("Theme: {theme}"),
+        target_route: None,
+        target_query: Some(theme.to_owned()),
+        split_route: None,
+        refresh_scopes: Vec::new(),
+        gpu_action: None,
+        timestamp: iso_timestamp_now(),
+        duration_ms: Some(0),
+        error: None,
+    };
+    live.record_and_broadcast(target.app_handle(), event.clone());
+    ok_reply(id, serde_json::json!({ "synced": true, "theme": theme, "event": event }))
+}
+
+fn handle_ui_mode(id: Value, payload: &Value, live: &LiveState, target: &RpcTarget<'_>) -> Value {
+    let mode = payload
+        .get("mode")
+        .or_else(|| payload.get("ui_mode"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !matches!(mode, "simple" | "pro") {
+        return err_reply(id, "ui_mode must be simple | pro");
+    }
+    let event = AgentSyncEvent {
+        op_id: Uuid::new_v4().to_string(),
+        phase: "ui".to_owned(),
+        actor: actor_from(payload),
+        method: "live.ui.mode".to_owned(),
+        summary: format!("UI Mode: {mode}"),
+        target_route: None,
+        target_query: Some(mode.to_owned()),
+        split_route: None,
+        refresh_scopes: Vec::new(),
+        gpu_action: None,
+        timestamp: iso_timestamp_now(),
+        duration_ms: Some(0),
+        error: None,
+    };
+    live.record_and_broadcast(target.app_handle(), event.clone());
+    ok_reply(id, serde_json::json!({ "synced": true, "uiMode": mode, "event": event }))
 }
 
 fn handle_workspace_open(id: Value, payload: &Value, live: &LiveState, target: &RpcTarget<'_>) -> Value {
@@ -2811,6 +2929,8 @@ fn handle_live_batch(id: Value, payload: &Value, live: &LiveState, target: &RpcT
             | "live.ui.gpu"
             | "live.ui.toast"
             | "live.ui.follow"
+            | "live.ui.theme"
+            | "live.ui.mode"
             | "live.workspace.open"
             | "live.notify" => {
                 dispatch_live_op_internal(sub_id.clone(), sub_op, &resolved_payload, live, target)
@@ -3138,6 +3258,16 @@ pub fn normalize_rpc_payload(
         _ => return Err("DF618: rpc payload must be a JSON object".to_owned()),
     };
 
+    if spec.canonical == "pro.sandbox.exec" {
+        map.entry("dry_run").or_insert(Value::Bool(false));
+    }
+    if spec.canonical == "labs.invoke" {
+        if let Some(op) = map.remove("op") {
+            if map.insert("action".to_owned(), op).is_some() {
+                return Err("DF618: provide only one lab operation".to_owned());
+            }
+        }
+    }
     if spec.params.iter().any(|param| param.name == "pro_config")
         && map.get("pro_config").is_some_and(Value::is_null)
     {
@@ -3348,7 +3478,9 @@ pub fn normalize_rpc_payload(
     // expected by `dataforge.desktop.v1`, keeping `plugin.invoke.payload` as a JSON object and
     // `workspace.check.workspace == null` as null.
     for (key, val) in &mut map {
-        if spec.canonical == "plugin.invoke" && key == "payload" {
+        if (spec.canonical == "plugin.invoke" && key == "payload")
+            || (spec.canonical == "labs.invoke" && key == "params")
+        {
             continue;
         }
         if spec.canonical == "workspace.check" && key == "workspace" && val.is_null() {
@@ -3568,6 +3700,8 @@ pub fn schema_document_filtered(
             "live.ui.gpu",
             "live.ui.toast",
             "live.ui.follow",
+            "live.ui.theme",
+            "live.ui.mode",
             "live.workspace.open",
             "live.notify",
             "live.rpc",

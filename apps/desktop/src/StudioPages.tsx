@@ -1936,7 +1936,6 @@ function ModelStudioContent({
 
   return (
     <div className={`studio-stack ${activeCell === "models" ? "is-model-hub" : ""}`.trim()}>
-      {forkWorkspace}
       <NotebookToolbar
         tabs={studioTabs}
         active={activeCell}
@@ -2118,7 +2117,7 @@ function ModelStudioContent({
         {autoForgeWizardNode}
         <div className="ft-layout">
           <section className="ft-tui-section">
-            <h3 className="ft-tui-legend">[ 01 · {language === "vi" ? "MÔ HÌNH NỀN & DATASET" : "BASE MODEL & DATASET"} ]</h3>
+            <h3 className="ft-tui-legend">01 · {language === "vi" ? "Mô hình nền & Dataset" : "Base Model & Dataset"}</h3>
             <div className="ft-grid-2" role="group" aria-label={t("studio.pro.basic")}>
               {!usesPreferencePairs && (
                 <div className="studio-stack">
@@ -2251,7 +2250,7 @@ function ModelStudioContent({
           </section>
           <div className="ft-tui-2col">
             <section className="ft-tui-section">
-              <h3 className="ft-tui-legend">[ 02 · {language === "vi" ? "SIÊU THAM SỐ LORA / QLORA" : "LORA / QLORA HYPERPARAMETERS"} ]</h3>
+              <h3 className="ft-tui-legend">02 · {language === "vi" ? "Siêu tham số LoRA / QLoRA" : "LoRA / QLoRA Hyperparameters"}</h3>
               <div className="ft-tui-presets">
                 {([
                   ["Fast QLoRA 4-bit", "8", "0.0002", "1", "1024"],
@@ -2402,7 +2401,7 @@ function ModelStudioContent({
             />
             </section>
             <section className="ft-tui-section">
-              <h3 className="ft-tui-legend">[ 03 · {language === "vi" ? "HẠ TẦNG CHẠY & CLOUD GPU" : "RUNTIME & CLOUD GPU"} ]</h3>
+              <h3 className="ft-tui-legend">03 · {language === "vi" ? "Hạ tầng chạy & Cloud GPU" : "Runtime & Cloud GPU"}</h3>
               <FineTuneComputeTabs
                 executionMode={executionMode}
                 onChangeExecutionMode={changeExecutionMode}
@@ -2513,10 +2512,21 @@ function ModelStudioContent({
       )}
 
       {showHistory && (activeCell === "all" || activeCell === "runs") && (
-        <RunHistoryCell key={workspace?.projectId ?? workspace?.workspaceId} projectName={workspace?.displayName ?? workspace?.projectId} {...{
-          hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
-          cancelActiveRun, hideTelemetryOutputs,
-        }} />
+        <RunHistoryCell
+          key={workspace?.projectId ?? workspace?.workspaceId}
+          projectName={workspace?.displayName ?? workspace?.projectId}
+          {...{
+            hasActiveRun, manualRefresh, busy, collapsedCells, toggleStudioCell, overview, cancellingRunId,
+            cancelActiveRun, hideTelemetryOutputs,
+          }}
+          onSetup={(stage) => {
+            if (stage === "dataset_audit") window.location.hash = "/data";
+            else {
+              setActiveCell("finetune");
+              setCollapsedCells((prev) => prev.filter((id) => id !== "finetune"));
+            }
+          }}
+        />
       )}
     </div>
   );

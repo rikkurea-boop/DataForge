@@ -228,3 +228,52 @@ def test_cli_batch_roundtrip(tmp_path: Path):
     fetched = _cli(ws, "batch-get", "cli-b")
     assert fetched.returncode == 0, fetched.stderr
     assert json.loads(fetched.stdout)["project_id"] == "cli-b"
+
+
+def test_batch_ingest_and_retry_local_repo_directory(tmp_path: Path):
+    ws = tmp_path / "repo_ws"
+    ws.mkdir()
+    repo = tmp_path / "hf_model_repo"
+    repo.mkdir()
+    (repo / "README.md").write_text(
+        "# Demo Model Card\n\nLooped model with 24 shared layers.\n",
+        encoding="utf-8",
+    )
+    (repo / "config.json").write_text('{"model_type": "dory2"}\n', encoding="utf-8")
+
+    # 1. Direct batch_ingest on a local directory (local_repo) must succeed
+    ingested = ingest_batch_sources(
+        ws,
+        "repo-study",
+        [{"kind": "path", "source": str(repo), "title": "HF Model Card Dir"}],
+    )
+    assert ingested["summary"]["total"] == 1
+    assert ingested["summary"]["ingested"] == 1, ingested["items"]
+    assert ingested["summary"]["failed"] == 0
+    item = ingested["items"][0]
+    assert item["source_kind"] == "local_repo"
+    assert item["status"] == "ingested"
+    assert item["text_extracted"] is True
+    assert item["content_sha256"]
+
+    # 2. batch_retry upgrading a pending_fetch URL to a local directory must succeed
+    pending = ingest_batch_sources(
+        ws,
+        "repo-retry",
+        ["https://huggingface.co/example/demo-repo"],
+    )
+    pending_id = pending["items"][0]["item_id"]
+    retried = retry_batch_item(
+        ws,
+        "repo-retry",
+        pending_id,
+        source=str(repo),
+        expected_revision=pending["revision"],
+    )
+    assert retried["summary"]["ingested"] == 1, retried["items"]
+    assert retried["summary"]["failed"] == 0
+    recovered = next(i for i in retried["items"] if i["item_id"] == pending_id)
+    assert recovered["source_kind"] == "local_repo"
+    assert recovered["status"] == "ingested"
+    assert recovered["text_extracted"] is True
+    assert recovered["content_sha256"] == item["content_sha256"]

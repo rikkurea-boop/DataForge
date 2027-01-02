@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -177,17 +178,20 @@ def test_output_mismatch_and_strict_type_regression_rejected(tmp_path: Path) -> 
     assert any("candidate_mutated_input" in err for err in prop_mut.measurement.regression_errors)
 
 
-def test_no_measured_gain_rejected_with_tolerance(tmp_path: Path) -> None:
+def test_no_measured_gain_rejected_with_tolerance(tmp_path: Path, monkeypatch) -> None:
     ws, project_id = _make_project(tmp_path, "proj-nogain", "NoGain")
     src = _make_source_tree(tmp_path)
     sandbox = SelfImprovementSandbox(
         ws, expected_project_id=project_id, campaign_id="camp-nogain"
     )
 
+    # Give identical work identical elapsed time even when CI is under load.
+    clock = Mock()
+    clock.perf_counter.side_effect = iter(range(12))  # 3 repeats × 2 functions × start/end
+    monkeypatch.setattr("dataforge_workbench.labs.self_improvement.time", clock)
+
     def steady_work(rows: list[int]) -> list[int]:
-        acc = [x * 2 for x in rows]
-        time.sleep(0.015)
-        return acc
+        return [x * 2 for x in rows]
 
     prop = sandbox.evaluate_candidate(
         source_dir=src,
@@ -203,6 +207,7 @@ def test_no_measured_gain_rejected_with_tolerance(tmp_path: Path) -> None:
         latency_tolerance_ratio=0.25,
         ram_tolerance_ratio=0.10,
     )
+    assert prop.measurement.elapsed_ms_baseline == prop.measurement.elapsed_ms_candidate == 1000
     assert prop.decision is Decision.REJECTED_NO_MEASURED_GAIN
     assert prop.measurement.output_exact_match is True
     assert prop.measurement.has_measured_gain is False

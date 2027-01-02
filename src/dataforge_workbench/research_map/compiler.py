@@ -11,6 +11,8 @@ from typing import Any
 
 from ..state.locks import LocalFileLock
 from ..studio.models import atomic_write_text
+from .autonomy import is_valid_human_actor as _is_valid_human_actor
+from .autonomy import verify_sandbox_auto_policy
 from .receipt_broker import sign_broker_receipt, verify_broker_receipt
 from .schema import workspace_path
 from .schema_v2 import canonical_bytes, check_id, compute_function_ast_hash
@@ -25,7 +27,8 @@ COMPILE_STATES = (
     "stale_or_failed",
 )
 
-_DISALLOWED_ACTORS = frozenset({"mcp", "agent", "bot", "system", "auto"})
+_APPROVAL_SCHEMA_HUMAN = "dataforge.paper2exec.human_approval.v1"
+_APPROVAL_SCHEMA_POLICY = "dataforge.paper2exec.policy_approval.v1"
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -166,18 +169,6 @@ def _cross_check_symbol_bindings(
             }
         )
     return verified
-
-
-def _is_valid_human_actor(human_actor: str) -> bool:
-    if not isinstance(human_actor, str):
-        return False
-    cleaned = human_actor.strip()
-    if not cleaned:
-        return False
-    lowered = cleaned.lower()
-    if lowered in _DISALLOWED_ACTORS:
-        return False
-    return not lowered.startswith(("mcp:", "agent:", "bot:", "system:", "auto:"))
 
 
 def _invalidate_if_approval_stale(artifact: dict[str, Any]) -> None:
@@ -333,7 +324,7 @@ def record_human_approval(
         approval_payload = sign_broker_receipt(
             workspace_root,
             {
-                "schema": "dataforge.paper2exec.human_approval.v1",
+                "schema": _APPROVAL_SCHEMA_HUMAN,
                 "project_id": project_id,
                 "artifact_id": artifact_id,
                 "bundle_sha256": actual_digest,
@@ -345,6 +336,46 @@ def record_human_approval(
         artifact["approval"] = approval_payload
         artifact["state"] = "approved"
         artifact["reason_code"] = "human_approved"
+        artifact["revision"] = int(artifact.get("revision", 0)) + 1
+        _write_artifact(workspace_root, artifact)
+        return artifact
+
+
+def record_policy_approval(
+    workspace_root: Path | str,
+    project_id: str,
+    artifact_id: str,
+    *,
+    policy: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Sign a bundle approval backed by an active human-granted sandbox_auto policy."""
+    ok, reason, active_policy = verify_sandbox_auto_policy(workspace_root, project_id)
+    if not ok or active_policy is None:
+        raise PermissionError(f"Sandbox auto-approval blocked: {reason}")
+    if isinstance(policy, dict) and policy.get("policy_id") != active_policy.get("policy_id"):
+        raise PermissionError("Sandbox auto-approval policy mismatch")
+    with _artifact_lock(workspace_root, project_id, artifact_id):
+        artifact = load_compile_artifact(workspace_root, project_id, artifact_id)
+        if not artifact.get("script_text"):
+            raise ValueError("Cannot approve artifact without generated script_text")
+        actual_digest = _current_bundle_digest(artifact)
+        approval_payload = sign_broker_receipt(
+            workspace_root,
+            {
+                "schema": _APPROVAL_SCHEMA_POLICY,
+                "approval_mode": "workspace_sandbox_auto",
+                "policy_id": active_policy["policy_id"],
+                "project_id": project_id,
+                "artifact_id": artifact_id,
+                "bundle_sha256": actual_digest,
+                "human_actor": str(active_policy["granted_by"]).strip(),
+                "artifact_revision": artifact["revision"],
+            },
+        )
+        artifact["bundle_sha256"] = actual_digest
+        artifact["approval"] = approval_payload
+        artifact["state"] = "approved"
+        artifact["reason_code"] = "policy_auto_approved"
         artifact["revision"] = int(artifact.get("revision", 0)) + 1
         _write_artifact(workspace_root, artifact)
         return artifact
@@ -364,6 +395,12 @@ def verify_approval_active(workspace_root: Path | str, artifact: dict[str, Any])
         return False, "stale_bundle_digest"
     if approval.get("project_id") != artifact.get("project_id") or approval.get("artifact_id") != artifact.get("artifact_id"):
         return False, "mismatched_approval_target"
+    if approval.get("schema") == _APPROVAL_SCHEMA_POLICY:
+        policy_ok, _policy_reason, _policy = verify_sandbox_auto_policy(
+            workspace_root, str(artifact.get("project_id") or "")
+        )
+        if not policy_ok:
+            return False, "policy_revoked"
     return True, "ok"
 
 

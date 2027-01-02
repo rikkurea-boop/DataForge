@@ -1432,10 +1432,21 @@ type CompileArtifactSummary = {
 
 type VerifyRunResponse = {
   verified?: boolean;
+  approval_mode?: string;
   reason_code?: string;
   stdout_sha256?: string;
   receipt?: { id?: string; verdict?: string; stdout_sha256?: string; checks?: Array<{ kind?: string; status?: string }> } | null;
   parsed_output?: { checks?: Record<string, string>; metrics?: Record<string, unknown> } | null;
+  test_summary?: { tests_run?: number; passed?: number; failures?: number; errors?: number } | null;
+  promoted_claims?: string[];
+};
+
+type AutonomyPolicyState = {
+  mode: "manual" | "sandbox_auto";
+  active: boolean;
+  max_timeout_s?: number;
+  granted_by?: string | null;
+  reason_code?: string;
 };
 
 function explainVerifyReason(reasonCode: string | undefined, vi: boolean): string {
@@ -1500,6 +1511,8 @@ function VerificationAndEvalPanels({
   const [approvalStatus, setApprovalStatus] = useState("");
   const [verifyDetail, setVerifyDetail] = useState<VerifyRunResponse | null>(null);
   const [workingArtifact, setWorkingArtifact] = useState<string | null>(null);
+  const [autonomy, setAutonomy] = useState<AutonomyPolicyState>({ mode: "manual", active: false });
+  const [autonomyBusy, setAutonomyBusy] = useState(false);
 
   async function refreshArtifacts(isLive = () => true) {
     if (!native) return;
@@ -1533,6 +1546,53 @@ function VerificationAndEvalPanels({
       .catch(() => undefined);
     return () => { live = false; };
   }, [native, p4Open, project.id, project.map]);
+
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    desktopIpc.researchMap(project.id, { action: "autonomy_get" })
+      .then((res) => {
+        if (!live) return;
+        const mode = res?.mode === "sandbox_auto" ? "sandbox_auto" : "manual";
+        setAutonomy({
+          mode,
+          active: res?.active === true && mode === "sandbox_auto",
+          max_timeout_s: res?.max_timeout_s,
+          granted_by: res?.granted_by ?? null,
+          reason_code: res?.reason_code,
+        });
+      })
+      .catch(() => {
+        if (live) setAutonomy({ mode: "manual", active: false });
+      });
+    return () => { live = false; };
+  }, [native, project.id]);
+
+  async function toggleAutonomy(next: boolean) {
+    if (!native || autonomyBusy) return;
+    setAutonomyBusy(true);
+    try {
+      const res = await desktopIpc.researchMap(project.id, {
+        action: "autonomy_set",
+        mode: next ? "sandbox_auto" : "manual",
+        actor: "desktop-user",
+      });
+      const mode = res?.mode === "sandbox_auto" ? "sandbox_auto" : "manual";
+      setAutonomy({
+        mode,
+        active: mode === "sandbox_auto" && res?.active !== false,
+        max_timeout_s: res?.max_timeout_s,
+        granted_by: res?.granted_by ?? null,
+        reason_code: res?.reason_code,
+      });
+    } catch {
+      setApprovalStatus(
+        vi ? "Không thể cập nhật chính sách tự động duyệt" : "Could not update autonomy policy",
+      );
+    } finally {
+      setAutonomyBusy(false);
+    }
+  }
 
   async function runVerify(artifactId: string) {
     const res = await desktopIpc.researchMap(project.id, {
@@ -1612,6 +1672,33 @@ function VerificationAndEvalPanels({
         </section>
         <details className="paper2exec-card" open={p3Open} onToggle={(e) => setP3Open(e.currentTarget.open)}>
           <summary>{vi ? "Phê duyệt nguyên tử & OS Sandbox (Phase 3)" : "Atomic Approval & Sandbox (Phase 3)"}</summary>
+          {native && (
+            <div className="paper2exec-project-meta">
+              <label className="paper2exec-checkbox">
+                <input
+                  type="checkbox"
+                  checked={Boolean(autonomy.active && autonomy.mode === "sandbox_auto")}
+                  disabled={autonomyBusy}
+                  onChange={(e) => void toggleAutonomy(e.target.checked)}
+                />
+                <span>
+                  {vi
+                    ? "Tự động duyệt & chạy Sandbox cho Agent (Offline)"
+                    : "Agent auto-approve & Sandbox verify (Offline)"}
+                </span>
+              </label>
+              <span
+                className="paper2exec-status-pill"
+                data-live={Boolean(autonomy.active && autonomy.mode === "sandbox_auto")}
+              >
+                {autonomy.active && autonomy.mode === "sandbox_auto"
+                  ? "Sandbox Auto · Offline"
+                  : vi
+                    ? "Duyệt thủ công"
+                    : "Manual approval"}
+              </span>
+            </div>
+          )}
           <p className="paper2exec-sub">
             {vi
               ? "Mã nguồn do Agent biên dịch phải được bạn ký duyệt 1 lần trước khi chạy offline trong Sandbox cô lập (không có mạng)."
@@ -1681,6 +1768,20 @@ function VerificationAndEvalPanels({
                       {chk.kind}: {chk.status}
                     </span>
                   ))}
+                </div>
+              )}
+              {verifyDetail?.test_summary && (verifyDetail.test_summary.tests_run ?? 0) > 0 && (
+                <div className="paper2exec-project-meta">
+                  <span
+                    className={
+                      (verifyDetail.test_summary.failures ?? 0) === 0
+                      && (verifyDetail.test_summary.errors ?? 0) === 0
+                        ? "paper2exec-badge-good"
+                        : "paper2exec-badge-warn"
+                    }
+                  >
+                    tests: {verifyDetail.test_summary.passed ?? 0}/{verifyDetail.test_summary.tests_run} passed
+                  </span>
                 </div>
               )}
               {verifyDetail?.stdout_sha256 && (

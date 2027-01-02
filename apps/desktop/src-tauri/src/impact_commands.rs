@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use tauri::State;
 
 const MAX_STDOUT: usize = 1_048_576;
+const MAX_STDERR_BYTES: usize = 16_384;
+const MAX_CLI_ERROR_BYTES: usize = 512;
 const MAX_ARGUMENT_BYTES: usize = 4096;
 const WORKBENCH_CLI_TIMEOUT: Duration = Duration::from_secs(120);
 const RUNTIME_ENV: &[&str] = &[
@@ -124,6 +126,18 @@ fn workbench_cli_runner(sidecar_exe: Option<&Path>) -> Result<Command, DesktopDi
         return Ok(sidecar_cli_runner(sidecar));
     }
 
+    #[cfg(debug_assertions)]
+    {
+        let candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("sidecar")
+            .join("dist")
+            .join(super::SIDE_CAR_DIR)
+            .join(super::SIDE_CAR_EXECUTABLE);
+        if candidate.is_file() {
+            return Ok(sidecar_cli_runner(&candidate));
+        }
+    }
+
     let current = env::current_exe().ok();
     let path = env::var_os("PATH").unwrap_or_default();
     let path_dirs: Vec<_> = env::split_paths(&path)
@@ -182,8 +196,33 @@ fn sidecar_cli_runner(sidecar: &Path) -> Command {
 
 fn python_runner(path: &Path) -> Command {
     let mut command = runner_command(path);
-    command.args(["-P", "-m", "dataforge_workbench.cli"]);
+    command.args(["-m", "dataforge_workbench.cli"]);
+    command.env("PYTHONSAFEPATH", "1");
     command
+}
+
+fn sanitize_cli_error(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.to_ascii_lowercase().contains(".secrets") {
+        return "Restricted path in CLI error".to_owned();
+    }
+    if trimmed.len() <= MAX_CLI_ERROR_BYTES {
+        return trimmed.to_owned();
+    }
+    let mut end = MAX_CLI_ERROR_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].to_owned()
+}
+
+fn read_bounded_stderr(stderr: impl Read) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = stderr
+        .take(MAX_STDERR_BYTES as u64)
+        .read_to_end(&mut bytes);
+    bytes
 }
 
 pub(super) fn read_bounded_stdout(stdout: impl Read) -> Result<Vec<u8>, DesktopDiagnostic> {
@@ -213,6 +252,22 @@ fn parse_output(
         }
         return Err(DesktopDiagnostic::new("DF624"));
     }
+    if exit_code != Some(0) && subcommand == "research-map" {
+        if let Ok(value) = serde_json::from_slice::<Value>(stdout) {
+            if let Some(err_msg) = value
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Err(DesktopDiagnostic::with_summary(
+                    "DF600",
+                    sanitize_cli_error(err_msg),
+                ));
+            }
+        }
+        return Err(DesktopDiagnostic::new("DF624"));
+    }
     if exit_code != Some(0) && !(subcommand == "gate" && matches!(exit_code, Some(1 | 2))) {
         return Err(DesktopDiagnostic::new("DF624"));
     }
@@ -230,6 +285,8 @@ pub(super) fn run_workbench_cli(
         || args.starts_with(&["behavior".into(), "handoff".into()])
     {
         "behavior"
+    } else if args.first().map(String::as_str) == Some("research-map") {
+        "research-map"
     } else {
         ""
     };
@@ -260,7 +317,7 @@ pub(super) fn run_workbench_cli_with_timeout(
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|_| DesktopDiagnostic::new("DF621"))?;
@@ -268,9 +325,17 @@ pub(super) fn run_workbench_cli_with_timeout(
         .stdout
         .take()
         .ok_or_else(|| DesktopDiagnostic::new("DF627"))?;
+    let stderr_pipe = child.stderr.take();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let _ = tx.send(read_bounded_stdout(stdout_pipe));
+    });
+    let stderr_rx = stderr_pipe.map(|pipe| {
+        let (err_tx, err_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = err_tx.send(read_bounded_stderr(pipe));
+        });
+        err_rx
     });
 
     let deadline = Instant::now() + timeout;
@@ -310,7 +375,28 @@ pub(super) fn run_workbench_cli_with_timeout(
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| DesktopDiagnostic::new("DF626"))??,
     };
-    parse_output(output_mode, status.code(), &stdout)
+    let result = parse_output(output_mode, status.code(), &stdout);
+    match result {
+        Err(err) if err.code == "DF624" && output_mode == "research-map" => {
+            if let Some(err_rx) = stderr_rx {
+                if let Ok(stderr_bytes) = err_rx.recv_timeout(Duration::from_secs(1)) {
+                    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
+                    if let Some(line) = stderr_text
+                        .lines()
+                        .map(str::trim)
+                        .rfind(|l| !l.is_empty())
+                    {
+                        return Err(DesktopDiagnostic::with_summary(
+                            "DF624",
+                            sanitize_cli_error(line),
+                        ));
+                    }
+                }
+            }
+            Err(err)
+        }
+        other => other,
+    }
 }
 
 async fn impact_request<const N: usize, const M: usize>(
@@ -728,6 +814,64 @@ mod tests {
             read_bounded_stdout(bytes.as_slice()).unwrap_err().code,
             "DF627"
         );
+    }
+
+    #[test]
+    fn python_runner_uses_safe_path_env_instead_of_py311_flag() {
+        let cmd = python_runner(Path::new("python3"));
+        let argv: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!argv.iter().any(|a| a == "-P"));
+        assert_eq!(argv, vec!["-m", "dataforge_workbench.cli"]);
+        let safe_path = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "PYTHONSAFEPATH")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str());
+        assert_eq!(safe_path, Some("1"));
+    }
+
+    #[test]
+    fn parse_output_surfaces_research_map_cli_error_and_redacts_secrets() {
+        let err = parse_output(
+            "research-map",
+            Some(2),
+            br#"{"error":"Upgrade project to v2 first"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "DF600");
+        assert_eq!(err.summary, "Upgrade project to v2 first");
+
+        let redacted = parse_output(
+            "research-map",
+            Some(2),
+            br#"{"error":"bad path .secrets/key"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(redacted.code, "DF600");
+        assert_eq!(redacted.summary, "Restricted path in CLI error");
+
+        let fallback = parse_output("research-map", Some(1), b"not json").unwrap_err();
+        assert_eq!(fallback.code, "DF624");
+    }
+
+    #[test]
+    fn research_map_non_json_failure_attaches_stderr_line() {
+        #[cfg(unix)]
+        let command = {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "echo 'usage: error detail' >&2; exit 2"]);
+            cmd
+        };
+        #[cfg(windows)]
+        let command = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "echo usage: error detail 1>&2 & exit /b 2"]);
+            cmd
+        };
+        let err = run_workbench_cli_with_timeout(command, "research-map", Duration::from_secs(2))
+            .unwrap_err();
+        assert_eq!(err.code, "DF624");
+        assert!(err.summary.contains("usage: error detail"), "{}", err.summary);
     }
 
     #[test]

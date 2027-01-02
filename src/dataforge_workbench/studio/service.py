@@ -280,11 +280,17 @@ _AUTH_HEADER_RE = re.compile(r"(?i)(bearer\s+|client_secret\s*[:=]\s*)\S+")
 _USER_HOME_RE = re.compile(r"/(Users|home)/[^/\s'\"]+")
 
 
+_TRACEBACK_NOISE_RE = re.compile(
+    r'(?:Traceback \(most recent call last\):\s*)?(?:(?:[^\s:]*\.?py",\s*line\s+\d+(?:,\s*in\s+\S+)?|File\s+"[^"]+",\s*line\s+\d+(?:,\s*in\s+\S+)?)\s+.*?)(?=[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception):\s)'
+)
+
+
 def _sanitize_studio_error(message: str) -> str:
-    """Strip local user paths and any OAuth/proxy/HF token patterns from run errors."""
+    """Strip traceback noise, local user paths, and any OAuth/proxy/HF token patterns from run errors."""
     cleaned = " ".join(str(message or "Studio execution failed").split())
     cleaned = redact_secret_text(cleaned)
     cleaned = _USER_HOME_RE.sub(r"/\1/[USER]", cleaned)
+    cleaned = _TRACEBACK_NOISE_RE.sub("", cleaned).strip()
     if len(cleaned) > 320:
         return cleaned[:317] + "..."
     return cleaned

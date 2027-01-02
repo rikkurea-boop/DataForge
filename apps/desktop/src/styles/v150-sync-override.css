@@ -1,0 +1,1590 @@
+/* ============================================================================
+   DataForge v1.5.0 — 1:1 HTML Sync CSS Override Layer
+   Target: apps/desktop/src/styles/v150-sync-override.css
+   Import LAST in apps/desktop/src/main.tsx (after unified-settings.css).
+
+   Matches `dataforge_v1_5_0_giao_di_n_chu_n_ng_b_1_1_codebase.html` tokens,
+   surfaces, radii, pill-tabs, 1-level cards, run-history table, and chat
+   bubbles across both Dark (default) and Light themes — without breaking
+   existing React JSX structure, i18n keys, or unit tests.
+   ============================================================================ */
+
+/* ==========================================================================
+   1. EXACT DESIGN TOKENS (1:1 HTML) + FULL LEGACY ALIAS BRIDGE
+   ========================================================================== */
+:root,
+:root[data-theme="light"],
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Core HTML Tokens — Light */
+  --bg-main: #f5f5fb;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eef0f8;
+  --bg-hover: #e7eaf6;
+  --bg-sidebar: #ffffff;
+  --border: #dfe3f0;
+  --border-soft: #eaedf7;
+  --border-strong: #c8cfe3;
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.10);
+  --accent-border: rgba(79, 70, 229, 0.30);
+  --accent-text: #4338ca;
+  --success-bg: rgba(16, 185, 129, 0.12);
+  --success-text: #047857;
+  --success-border: rgba(16, 185, 129, 0.28);
+  --warning-bg: rgba(245, 158, 11, 0.13);
+  --warning-text: #b45309;
+  --warning-border: rgba(245, 158, 11, 0.30);
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-text: #b91c1c;
+  --danger-border: rgba(239, 68, 68, 0.28);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Bridge legacy --df-* tokens (design-system-v3.css) */
+  --df-bg-sidebar: var(--bg-sidebar);
+  --df-bg-main: var(--bg-main);
+  --df-bg-subtle: var(--bg-subtle);
+  --df-bg-recessed: var(--bg-subtle);
+  --df-bg-hover: var(--bg-hover);
+  --df-border: var(--border);
+  --df-border-strong: var(--border-strong);
+  --df-text: var(--text);
+  --df-text-secondary: var(--text-secondary);
+  --df-text-muted: var(--text-muted);
+  --df-text-faint: var(--text-faint);
+  --df-accent: var(--accent);
+  --df-accent-hover: var(--accent-hover);
+  --df-accent-soft: var(--accent-soft);
+  --df-accent-soft-alt: var(--accent-soft);
+  --df-accent-border: var(--accent-border);
+  --df-ok: var(--success-text);
+  --df-ok-bg: var(--success-bg);
+  --df-warn: var(--warning-text);
+  --df-warn-bg: var(--warning-bg);
+  --df-err: var(--danger-text);
+  --df-err-bg: var(--danger-bg);
+
+  /* Bridge legacy theme.css / styles.css / ResearchLabPage.css tokens */
+  --canvas: var(--bg-main);
+  --sidebar: var(--bg-sidebar);
+  --topbar: var(--bg-surface);
+  --tabbar: var(--bg-surface);
+  --surface: var(--bg-surface);
+  --surface-subtle: var(--bg-subtle);
+  --surface-elevated: var(--bg-surface);
+  --surface-recessed: var(--bg-subtle);
+  --surface-hover: var(--bg-hover);
+  --line: var(--border);
+  --line-soft: var(--border-soft);
+  --line-strong: var(--border-strong);
+  --card-shadow: var(--shadow-sm);
+  --shadow-soft: var(--shadow-md);
+  --text-primary: var(--text);
+  --text-tertiary: var(--text-muted);
+  --icon-muted: var(--text-muted);
+  --accent-strong: var(--accent-hover);
+  --primary-bg: var(--accent);
+  --primary-fg: #ffffff;
+  --focus-ring: var(--accent);
+  --success-strong: var(--success-text);
+  --success-soft: var(--success-bg);
+  --warning-strong: var(--warning-text);
+  --warning-soft: var(--warning-bg);
+  --danger-strong: var(--danger-text);
+  --danger-soft: var(--danger-bg);
+  --statusbar: var(--bg-sidebar);
+  --statusbar-fg: var(--text-muted);
+  --statusbar-badge-bg: var(--accent-soft);
+  --statusbar-badge-fg: var(--accent-text);
+  --fork-grid-bg: var(--bg-subtle);
+  --fork-grid-dot: var(--border-strong);
+  --fork-edge: var(--text-faint);
+}
+
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Core HTML Tokens — Dark (Indigo-Obsidian) */
+  --bg-main: #0c0e17;
+  --bg-surface: #151826;
+  --bg-subtle: #1c2033;
+  --bg-hover: #232840;
+  --bg-sidebar: #111420;
+  --border: #262b42;
+  --border-soft: #1f2438;
+  --border-strong: #343b59;
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --accent-border: rgba(99, 102, 241, 0.40);
+  --accent-text: #a5b4fc;
+  --success-bg: rgba(16, 185, 129, 0.15);
+  --success-text: #34d399;
+  --success-border: rgba(16, 185, 129, 0.32);
+  --warning-bg: rgba(245, 158, 11, 0.15);
+  --warning-text: #fbbf24;
+  --warning-border: rgba(245, 158, 11, 0.32);
+  --danger-bg: rgba(239, 68, 68, 0.15);
+  --danger-text: #f87171;
+  --danger-border: rgba(239, 68, 68, 0.32);
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Bridge legacy --df-* tokens */
+  --df-bg-sidebar: var(--bg-sidebar);
+  --df-bg-main: var(--bg-main);
+  --df-bg-subtle: var(--bg-subtle);
+  --df-bg-recessed: var(--bg-subtle);
+  --df-bg-hover: var(--bg-hover);
+  --df-border: var(--border);
+  --df-border-strong: var(--border-strong);
+  --df-text: var(--text);
+  --df-text-secondary: var(--text-secondary);
+  --df-text-muted: var(--text-muted);
+  --df-text-faint: var(--text-faint);
+  --df-accent: var(--accent);
+  --df-accent-hover: var(--accent-hover);
+  --df-accent-soft: var(--accent-soft);
+  --df-accent-soft-alt: var(--accent-soft);
+  --df-accent-border: var(--accent-border);
+  --df-ok: var(--success-text);
+  --df-ok-bg: var(--success-bg);
+  --df-warn: var(--warning-text);
+  --df-warn-bg: var(--warning-bg);
+  --df-err: var(--danger-text);
+  --df-err-bg: var(--danger-bg);
+
+  /* Bridge legacy theme.css / styles.css / ResearchLabPage.css tokens */
+  --canvas: var(--bg-main);
+  --sidebar: var(--bg-sidebar);
+  --topbar: var(--bg-surface);
+  --tabbar: var(--bg-surface);
+  --surface: var(--bg-surface);
+  --surface-subtle: var(--bg-subtle);
+  --surface-elevated: var(--bg-subtle);
+  --surface-recessed: var(--bg-main);
+  --surface-hover: var(--bg-hover);
+  --line: var(--border);
+  --line-soft: var(--border-soft);
+  --line-strong: var(--border-strong);
+  --card-shadow: var(--shadow-sm);
+  --shadow-soft: var(--shadow-md);
+  --text-primary: var(--text);
+  --text-tertiary: var(--text-muted);
+  --icon-muted: var(--text-muted);
+  --accent-strong: var(--accent-hover);
+  --primary-bg: var(--accent);
+  --primary-fg: #ffffff;
+  --focus-ring: var(--accent-hover);
+  --success-strong: var(--success-text);
+  --success-soft: var(--success-bg);
+  --warning-strong: var(--warning-text);
+  --warning-soft: var(--warning-bg);
+  --danger-strong: var(--danger-text);
+  --danger-soft: var(--danger-bg);
+  --statusbar: var(--bg-sidebar);
+  --statusbar-fg: var(--text-muted);
+  --statusbar-badge-bg: var(--accent-soft);
+  --statusbar-badge-fg: var(--accent-text);
+  --fork-grid-bg: #0b0d14;
+  --fork-grid-dot: #262c42;
+  --fork-edge: #4c5578;
+}
+
+html,
+body,
+#root {
+  background: var(--bg-main);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Restore subtitles per HTML spec (reverses design-system-v3.css hiding) */
+.page-subtitle {
+  display: block !important;
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* ==========================================================================
+   2. APP SHELL — SIDEBAR, TOPBAR, SEGMENTED CONTROLS (1:1 HTML)
+   ========================================================================== */
+.df3-shell {
+  background: var(--bg-main);
+  color: var(--text);
+}
+
+.df3-sidebar {
+  width: 244px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  transition: width 0.18s ease;
+}
+
+.df3-sidebar.is-collapsed {
+  width: 62px;
+}
+
+.df3-brand-wrap {
+  padding: 15px 16px 12px;
+  gap: 10px;
+}
+
+.df3-anvil {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 0;
+  background: linear-gradient(135deg, var(--accent), #8b5cf6);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.35);
+}
+
+.df3-wordmark {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+.df3-search-wrap {
+  padding: 0 12px 10px;
+}
+
+.df3-search-btn {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.df3-search-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+
+.df3-search-btn kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.df3-nav {
+  padding: 4px 10px 12px;
+  gap: 3px;
+}
+
+.df3-nav-group-toggle {
+  padding: 7px 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.df3-nav-group-label svg {
+  display: none;
+}
+
+.df3-nav-group-toggle:hover {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.df3-nav-group-items {
+  padding-left: 10px;
+  gap: 2px;
+}
+
+.df3-nav-item {
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+}
+
+.df3-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.df3-nav-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+
+.df3-projects-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.df3-projects-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.df3-project-item {
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.df3-project-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.df3-sidebar-footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.df3-engine-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.df3-engine-dot.is-ok {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.df3-engine-dot.is-warn {
+  background: #f59e0b;
+}
+
+.df3-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.df3-icon-btn:hover,
+.df3-icon-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
+
+/* Topbar (54px, Surface background) */
+.df3-main {
+  background: var(--bg-main);
+}
+
+.df3-topbar {
+  height: 54px;
+  padding: 0 22px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.df3-topbar-left {
+  gap: 12px;
+}
+
+.df3-topbar-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+/* Segmented Controls (HTML `.seg` / `.seg-btn` — crisp elevated surface, NOT loud purple fill) */
+.df3-seg-group,
+.df-seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.df3-seg-btn,
+.df-seg-btn,
+.us-seg-btn {
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.df3-seg-btn:hover,
+.df-seg-btn:hover {
+  color: var(--text);
+}
+
+.df3-seg-btn.is-active,
+.df-seg-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--text);
+  border-color: var(--border-soft);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .df3-seg-btn.is-active,
+[data-theme="dark"] .df-seg-btn.is-active {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.df3-term-btn {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.df3-term-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.df3-term-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.df3-term-btn kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Workspace Container */
+.df3-workspace {
+  background: var(--bg-main);
+}
+
+.df3-workspace .page-scroll,
+.df3-workspace > .studio-stack,
+.df3-workspace > .data-hub-shell,
+.df3-workspace > .home-content,
+.df3-workspace > .home-content-simple,
+.df3-workspace > .impact-route-wrap,
+.df3-workspace .prolabs-page,
+.df3-workspace .us-page,
+.df3-workspace .research-lab {
+  width: min(100%, 1168px);
+  max-width: 1168px;
+  margin: 0 auto;
+  padding: 24px 28px 44px;
+}
+
+/* ==========================================================================
+   3. SHARED PRIMITIVES — BUTTONS, INPUTS, CARDS, TILES, PILLS, TABLES
+   ========================================================================== */
+.df3-workspace .primary-action,
+.df3-workspace .af3-btn-primary,
+.df3-workspace .colab-connect-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.df3-workspace .primary-action:hover:not(:disabled),
+.df3-workspace .af3-btn-primary:hover:not(:disabled),
+.df3-workspace .colab-connect-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: transparent;
+  filter: none;
+  opacity: 1;
+}
+
+.df3-workspace .secondary-action,
+.df3-workspace .af3-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.df3-workspace .secondary-action:hover:not(:disabled),
+.df3-workspace .af3-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.df3-workspace :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select,
+  textarea
+) {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.df3-workspace :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select,
+  textarea
+):focus {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Primary 1-Level Cards (16px radius, 20px 22px padding, HTML `.card`) */
+.df3-workspace :is(
+  .colab-cell,
+  .af3-wizard-root,
+  .af3-card,
+  .us-card,
+  .ux-section-surface,
+  .prolabs-card,
+  .data-tui-main,
+  .data-tui-config,
+  .data-toolbar,
+  .data-list,
+  .data-detail,
+  .research-lab .paper2exec-card,
+  .impact-page .impact-step,
+  .impact-page .d5-panel,
+  .welcome-panel,
+  .onboarding-surface,
+  .empty-surface,
+  .workspace-recovery-card
+) {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Standardize Pills / Badges */
+.df3-workspace .d5-badge,
+.df3-workspace .af3-pill,
+.df3-workspace .prolabs-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.df3-workspace .af3-pill.is-ok,
+.df3-workspace .d5-badge.is-ok {
+  background: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.df3-workspace .af3-pill.is-accent,
+.df3-workspace .prolabs-badge {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
+
+.df3-workspace .af3-pill.is-warn {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border-color: var(--warning-border);
+}
+
+/* ==========================================================================
+   4. MODEL STUDIO & EVAL LAB — HTML `.pill-tabs` + CLEAN CARDS (NO COLAB CHROME)
+   ========================================================================== */
+.studio-notebook-bar,
+.studio-notebook-bar.notebook-tui,
+.eval-lab > .studio-notebook-bar {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 5px;
+  margin-bottom: 16px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  box-shadow: none;
+  overflow-x: auto;
+}
+
+.studio-notebook-bar .notebook-tabs,
+.prolabs-page .notebook-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+}
+
+.prolabs-page .notebook-tabs {
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.studio-notebook-bar .notebook-tab,
+.prolabs-page .notebook-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.studio-notebook-bar .notebook-tab:hover,
+.prolabs-page .notebook-tab:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.studio-notebook-bar .notebook-tab.active,
+.studio-notebook-bar .notebook-tab[aria-selected="true"],
+.prolabs-page .notebook-tab.is-active,
+.prolabs-page .notebook-tab[aria-selected="true"] {
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+/* Hide legacy Colab toolbar actions (Thu gọn tất cả / Xóa kết quả / COLAB / ⚙) per HTML */
+.studio-notebook-bar .studio-notebook-actions {
+  display: none !important;
+}
+
+/* ColabCell -> Clean 1-Level HTML Card (hide `#index / idle / ▶` strip when expanded) */
+.colab-cell {
+  display: flex !important;
+  flex-direction: column;
+  padding: 0;
+  overflow: visible;
+}
+
+.colab-cell:not(.is-collapsed) > .colab-cell-strip {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 16px 0;
+}
+
+.colab-cell.is-collapsed > .colab-cell-strip {
+  display: flex;
+  padding: 12px 20px;
+  background: var(--bg-surface);
+  border-bottom: 0;
+  border-radius: 16px;
+}
+
+.colab-cell > .colab-cell-body {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.colab-cell.is-collapsed > .colab-cell-body {
+  padding: 0;
+}
+
+/* Strip nested double boxes inside ColabCell */
+.colab-cell .colab-cell-body :is(
+  .d5-panel,
+  .ft-card,
+  .ft-compute-wrap,
+  .ft-multimodal-card,
+  .eval-card,
+  .studio-empty-guide,
+  .hf-explorer-shell,
+  .colab-setup-surface,
+  .wvi-surgery,
+  section.ft-tui-section,
+  .eval-tui-section,
+  .af3-wizard-root
+) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin-top: 0 !important;
+  padding: 0 !important;
+}
+
+.colab-cell .colab-cell-body :is(.ft-tui-legend, .eval-tui-legend) {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text);
+}
+
+/* ==========================================================================
+   5. RUN HISTORY TABLE — CRISP 4-COLUMN LAYOUT (FIXES SCREENSHOT DRIFT)
+   ========================================================================== */
+.rh-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.rh-run-id {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rh-kind-pill,
+.rh-status-pill,
+.rh-meta-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.rh-status-pill.is-ok {
+  background: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.rh-status-pill.is-err {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border-color: var(--danger-border);
+}
+
+.rh-status-pill.is-run {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
+
+.rh-btn {
+  min-height: 30px !important;
+  padding: 5px 11px !important;
+  border-radius: 9px !important;
+  font-size: 12px !important;
+}
+
+.rh-error-banner {
+  padding: 8px 12px !important;
+  margin: 0 !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--danger-border) !important;
+  background: var(--danger-bg) !important;
+  color: var(--danger-text) !important;
+}
+
+/* Prevent full-width stretch on "Xem thêm" and "So sánh các lượt chạy" */
+.rh-more-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.run-compare-section {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.run-compare-section > button,
+.run-compare-trigger {
+  width: auto !important;
+  align-self: flex-start !important;
+}
+
+/* ==========================================================================
+   6. AUTOFORGE SIMPLE MODE — HTML STEPPER & PICK-CARDS
+   ========================================================================== */
+.autoforge-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.af3-stage-btn,
+.autoforge-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text);
+  transition: all 0.14s ease;
+}
+
+.af3-stage-btn:hover,
+.autoforge-stage-card:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.af3-stage-btn.is-active,
+.autoforge-stage-card.is-active {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.af3-picker-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  transition: all 0.14s ease;
+}
+
+.af3-picker-card:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.af3-picker-card.is-open {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.af3-plan-summary {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.af3-drawer {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* ==========================================================================
+   7. INNER PAGES HARMONIZATION (HOME, MODEL HUB, DATA HUB, PAPER2EXEC,
+      PRO LABS, FORGE IMPACT, LOCAL AI, UNIFIED SETTINGS)
+   ========================================================================== */
+
+/* Home Page KPIs & Quick Launch */
+.ux-metric-cell,
+.prolabs-live-tile {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: none;
+}
+
+.ux-action-tile,
+.workflow-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: none;
+  transition: all 0.14s ease;
+}
+
+.ux-action-tile:hover,
+.workflow-card:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+/* Model Hub (`ModelsHubPage` & `HuggingFaceHubPanel`) */
+.mh3-page {
+  background: var(--bg-main);
+}
+
+.mh3-toolbar {
+  padding: 16px 28px 0;
+  border-bottom: 0;
+  background: transparent;
+  max-width: 1168px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.mh3-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+}
+
+.mh3-tab {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mh3-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.mh3-tab.is-active {
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.mh3-body {
+  max-width: 1168px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 28px 36px;
+}
+
+.mh3-fork-surface {
+  border-radius: 16px;
+  border: 1px solid var(--border);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg rect[fill="#ffffff"] {
+  fill: var(--bg-surface);
+  stroke: var(--border-strong);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg rect[fill="#ebe9fe"] {
+  fill: var(--accent-soft);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg rect[fill="#ecfdf3"] {
+  fill: var(--success-bg);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg text[fill="#111322"],
+[data-theme="dark"] .mh3-fork-surface svg text[fill="#2b2f45"] {
+  fill: var(--text);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg text[fill="#5a5f7a"] {
+  fill: var(--text-muted);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg text[fill="#4338ca"] {
+  fill: var(--accent-text);
+}
+
+[data-theme="dark"] .mh3-fork-surface svg text[fill="#15803d"] {
+  fill: var(--success-text);
+}
+
+/* Data Hub Pill Tabs */
+.data-hub-tabs,
+.datasets-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.data-hub-tab,
+.datasets-mode-pill {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.data-hub-tab.is-active,
+.datasets-mode-pill.is-active {
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Local AI Chat Bubbles — Exact HTML `.msg-user` / `.msg-ai` */
+.ai-page.ai-tui-layout {
+  background: var(--bg-main);
+}
+
+.ai-tui-rail {
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.ai-tui-main {
+  background: var(--bg-main);
+}
+
+.ai-user {
+  border-radius: 14px !important;
+  padding: 11px 14px !important;
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  border: 0 !important;
+}
+
+.ai-reply {
+  border-radius: 14px !important;
+  padding: 11px 14px !important;
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-soft) !important;
+  color: var(--text) !important;
+}
+
+.ai-tui-main .ai-composer {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Modals (Command Palette & Update Modal) -> HTML `.modal` */
+.palette-backdrop,
+.update-modal-backdrop {
+  background: rgba(12, 14, 23, 0.55);
+}
+
+.palette-modal,
+.update-modal {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+}
+
+/* Bottom Drawer (Terminal / Output / Agent CLI) -> HTML `.drawer` */
+.bottom-panel {
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+}
+
+.bottom-panel-header {
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* ==========================================================================
+   8. BOTTOM STATUSBAR — KEPT FUNCTIONAL & POLISHED IN DARK/LIGHT
+   ========================================================================== */
+.df3-statusbar.statusbar {
+  height: 30px;
+  flex: 0 0 30px;
+  padding: 0 12px;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.df3-statusbar .statusbar-left,
+.df3-statusbar .statusbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.df3-statusbar .statusbar-left {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.df3-statusbar .statusbar-right {
+  flex-shrink: 0;
+}
+
+.df3-statusbar .statusbar-workspace {
+  height: 21px;
+  max-width: 210px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.df3-statusbar .statusbar-workspace.is-valid {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.df3-statusbar .statusbar-workspace:hover:not(:disabled) {
+  background: var(--bg-hover);
+  filter: none;
+}
+
+.df3-statusbar .statusbar-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.df3-statusbar .statusbar-engine-connected .statusbar-dot {
+  width: 7px;
+  height: 7px;
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
+}
+
+.df3-statusbar .statusbar-item,
+.df3-statusbar .statusbar-panel-toggle,
+.df3-statusbar .statusbar-version-btn {
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  transition: background 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+}
+
+.df3-statusbar .statusbar-item:hover,
+.df3-statusbar .statusbar-panel-toggle:hover,
+.df3-statusbar .statusbar-version-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.df3-statusbar .statusbar-panel-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.df3-statusbar .statusbar-job-badge {
+  margin-left: 3px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.df3-statusbar .statusbar-update-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* ============================================================================
+   v150-sync: RunHistory 5-column HTML Table & Toolbar polish
+   ============================================================================ */
+.rh-header-bar {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.rh-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rh-toolbar-right .rh-search-input {
+  width: 210px;
+  min-width: 150px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
+.rh-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+table.df-table.rh-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  table-layout: fixed;
+}
+
+table.df-table.rh-table thead th {
+  text-align: left;
+  padding: 9px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+table.df-table.rh-table thead th:nth-child(1) { width: 18%; }
+table.df-table.rh-table thead th:nth-child(2) { width: 22%; }
+table.df-table.rh-table thead th:nth-child(3) { width: 28%; }
+table.df-table.rh-table thead th:nth-child(4) { width: 10%; }
+table.df-table.rh-table thead th.rh-th-actions { width: 22%; text-align: right; }
+
+table.df-table.rh-table tbody tr.studio-run-item.rh-tr {
+  display: table-row !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+table.df-table.rh-table tbody tr.rh-tr td {
+  padding: 11px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: middle;
+  overflow: hidden;
+  color: var(--text);
+}
+
+table.df-table.rh-table tbody tr.rh-tr:last-child td {
+  border-bottom: none;
+}
+
+table.df-table.rh-table tbody tr.rh-tr:hover td {
+  background: var(--bg-hover);
+}
+
+table.df-table.rh-table tbody tr.rh-detail-row td {
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.rh-td-id .rh-run-id {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.rh-kind-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.rh-td-model .rh-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.rh-td-model .rh-run-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rh-td-loss {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.rh-loss-empty {
+  color: var(--text-muted);
+}
+
+.rh-td-actions .rh-col-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+}
+
+.rh-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rh-footer-actions > button,
+.rh-footer-actions .rh-footer-btn,
+.rh-footer-actions .colab-compare-toggle {
+  width: auto !important;
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center;
+}
+
+.rh-footer-actions .colab-compare-panel,
+.rh-footer-actions .run-compare-panel {
+  width: 100%;
+}
+
+/* ============================================================================
+   P2 Fix: Prevent Home card text clipping at narrow widths and zoom levels
+   ============================================================================ */
+.home-kpi-grid .ux-metric-cell,
+.home-kpi-value,
+.home-kpi-sub,
+.ux-action-tile,
+.ux-action-copy,
+.ux-action-copy strong,
+.ux-action-copy span,
+.workflow-card,
+.workflow-card strong,
+.workflow-card .workflow-body {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ============================================================================
+   UI Polish Pass: Single-line sidebar items, Local AI rail & header chip
+   ============================================================================ */
+.df3-nav-item {
+  min-width: 0;
+}
+
+.df3-nav-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-tui-side-body .ai-tui-status {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.ai-tui-side-body .ai-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+}
+
+.ai-tui-side-body .ai-modes > button {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.ai-tui-side-body .ai-modes > .d5-actions:empty {
+  display: none;
+}
+
+.ai-tui-sessions {
+  border-top: 1px solid var(--border-soft);
+}
+
+.ai-tui-sessions button {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 8px 10px;
+}
+
+.ai-tui-sessions [aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+  box-shadow: none;
+}
+
+.ai-tui-main .ai-bar > button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ai-tui-main .ai-bar > button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}

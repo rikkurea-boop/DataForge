@@ -630,6 +630,38 @@ def _collect_local_cache_dirs() -> tuple[Path, ...]:
     return tuple(candidates)
 
 
+_PY_EXCEPTION_LINE_RE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning):\s*.+"
+)
+_PY_TRACEBACK_FRAME_RE = re.compile(
+    r'^(?:Traceback \(most recent call last\):|File ".+", line \d+(?:, in .+)?|\^+~*|~+\^*)$'
+)
+
+
+def _extract_script_error_detail(tail_buf: str, *, max_chars: int = 360) -> str:
+    """Extract the root exception or meaningful error lines from script output without traceback frames."""
+    lines = [line.strip() for line in tail_buf.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    for idx in range(len(lines) - 1, -1, -1):
+        if _PY_EXCEPTION_LINE_RE.match(lines[idx]):
+            collected = [lines[idx]]
+            for cont in lines[idx + 1:]:
+                if _PY_TRACEBACK_FRAME_RE.match(cont):
+                    break
+                collected.append(cont)
+            msg = " ".join(collected).strip()
+            return (msg[: max_chars - 3] + "...") if len(msg) > max_chars else msg
+    meaningful = [
+        line for line in lines
+        if not _PY_TRACEBACK_FRAME_RE.match(line)
+        and not line.startswith("raise ")
+    ]
+    chosen = meaningful[-3:] if meaningful else lines[-3:]
+    msg = " ".join(chosen).strip()
+    return (msg[: max_chars - 3] + "...") if len(msg) > max_chars else msg
+
+
 def run_local_script(
     *,
     script: str,
@@ -839,7 +871,7 @@ def run_local_script(
         if timed_out.is_set():
             raise StudioError("DF626", f"Local compute run timed out after {int(timeout_s)}s")
         if returncode != 0:
-            err_tail = " ".join(tail_buf.splitlines()[-6:]).strip()[-400:]
+            err_tail = _extract_script_error_detail(tail_buf)
             detail = f": {err_tail}" if err_tail else ""
             raise StudioError("DF099", f"Local compute script exited with code {returncode}{detail}")
 

@@ -344,7 +344,7 @@ def _evaluate_source(project_id: str, entry: dict[str, Any]) -> dict[str, Any]:
             base["source_kind"] = "local_repo"
             digest = _sha256_directory(path)
             rmap = ingest_paper_source(
-                title or path.name,
+                path,
                 project_id=f"{project_id}-check",
                 repo_dir=path,
                 title=title,

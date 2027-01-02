@@ -35,6 +35,15 @@ fn detect_python_sidecar_module(src_dir: Option<&Path>) -> &'static str {
     "dataforge_workbench.desktop"
 }
 
+fn manifest_sidecar_binary(manifest_dir: &Path) -> Option<PathBuf> {
+    let candidate = manifest_dir
+        .join("sidecar")
+        .join("dist")
+        .join(SIDE_CAR_DIR)
+        .join(SIDE_CAR_EXECUTABLE);
+    candidate.is_file().then_some(candidate)
+}
+
 pub(crate) fn resolve_sidecar_target() -> Option<SidecarCliTarget> {
     if let Some(override_bin) = env::var_os("DATAFORGE_SIDECAR_BIN") {
         let p = PathBuf::from(override_bin);
@@ -101,16 +110,22 @@ pub(crate) fn resolve_sidecar_target() -> Option<SidecarCliTarget> {
     }
 
     #[cfg(debug_assertions)]
-    if let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().ok() {
-        let python = venv_python_path(&repo_root);
-        let src_dir = repo_root.join("src");
-        if python.is_file() && src_dir.is_dir() {
-            let module = detect_python_sidecar_module(Some(&src_dir));
-            return Some(SidecarCliTarget::Python {
-                executable: python,
-                pythonpath: Some(src_dir),
-                module,
-            });
+    {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        if let Some(repo_root) = manifest_dir.join("../../..").canonicalize().ok() {
+            let python = venv_python_path(&repo_root);
+            let src_dir = repo_root.join("src");
+            if python.is_file() && src_dir.is_dir() {
+                let module = detect_python_sidecar_module(Some(&src_dir));
+                return Some(SidecarCliTarget::Python {
+                    executable: python,
+                    pythonpath: Some(src_dir),
+                    module,
+                });
+            }
+        }
+        if let Some(bin) = manifest_sidecar_binary(manifest_dir) {
+            return Some(SidecarCliTarget::Binary(bin));
         }
     }
 
@@ -181,11 +196,13 @@ pub(crate) fn build_sidecar_cli_command(target: &SidecarCliTarget, args: &[Strin
             module,
         } => {
             let mut cmd = Command::new(executable);
-            cmd.args(["-P", "-m", module, "--cli"]);
+            cmd.args(["-m", module, "--cli"]);
             if let Some(src_dir) = pythonpath {
                 cmd.env("PYTHONPATH", src_dir);
             }
-            cmd.env("PYTHONUTF8", "1").env("PYTHONNOUSERSITE", "1");
+            cmd.env("PYTHONSAFEPATH", "1")
+                .env("PYTHONUTF8", "1")
+                .env("PYTHONNOUSERSITE", "1");
             cmd
         }
     };
@@ -275,5 +292,48 @@ pub(crate) fn execute_sidecar_cli_captured(
             output: format!("DF621: failed launching dataforge-sidecar CLI: {err}"),
             data: Value::Null,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_sidecar_binary_finds_dist_executable() {
+        let root = env::temp_dir().join(format!(
+            "dataforge-manifest-sidecar-test-{}",
+            std::process::id()
+        ));
+        let bin_dir = root.join("sidecar").join("dist").join(SIDE_CAR_DIR);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&bin_dir).unwrap();
+        let exe = bin_dir.join(SIDE_CAR_EXECUTABLE);
+        fs::write(&exe, b"bin").unwrap();
+        assert_eq!(manifest_sidecar_binary(&root), Some(exe));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(manifest_sidecar_binary(&root), None);
+    }
+
+    #[test]
+    fn python_sidecar_cli_uses_safe_path_env_instead_of_py311_flag() {
+        let target = SidecarCliTarget::Python {
+            executable: PathBuf::from("python3"),
+            pythonpath: Some(PathBuf::from("src")),
+            module: "dataforge_workbench.desktop_sidecar",
+        };
+        let cmd = build_sidecar_cli_command(&target, &["research-map".into(), "list-projects".into()]);
+        let argv: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(!argv.iter().any(|a| a == "-P"));
+        assert_eq!(
+            argv,
+            vec!["-m", "dataforge_workbench.desktop_sidecar", "--cli", "research-map", "list-projects"]
+        );
+        let safe_path = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "PYTHONSAFEPATH")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str());
+        assert_eq!(safe_path, Some("1"));
     }
 }

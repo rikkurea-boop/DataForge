@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RunLiveTelemetryPanel } from "./ColabLiveView";
 import { DatasetsPage } from "./DatasetReviewPages";
-import { SearchPage } from "./D5Pages";
 import { BottomPanel } from "./WorkbenchOverlays";
 import { WeightInspectorSection } from "./WeightVectorInspector";
 import { LanguageProvider, useI18n } from "./i18n";
@@ -108,18 +107,6 @@ it("reuses dataset metadata across pages and splits without fetching again on la
   expect(invokeMock.mock.calls.filter(([c]) => c === "dataset_get")).toHaveLength(1);
   expect(invokeMock.mock.calls.filter(([c]) => c === "dataset_page")).toHaveLength(3);
   expect(invokeMock.mock.calls.filter(([c]) => c === "dataset_list")).toHaveLength(1);
-});
-
-it("does not search dataset names before the workspace is ready", async () => {
-  vi.useFakeTimers();
-  window.location.hash = "#/search?q=alpha";
-  invokeMock.mockResolvedValue({ datasets: [], nextCursor: "" });
-  const { rerender } = render(<SearchPage ready={false} />);
-  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(invokeMock).not.toHaveBeenCalled();
-  rerender(<SearchPage ready />);
-  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(invokeMock).toHaveBeenCalledWith("dataset_search_names", expect.objectContaining({ query: "alpha" }));
 });
 
 it("does not render a closed panel for log events and catches up when reopened", () => {

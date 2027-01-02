@@ -184,19 +184,19 @@ Need to go from **raw local files → QA-reviewed dataset → LoRA / steering / 
 
 ## Installation
 
-### Desktop App (`v1.4.2`)
+### Desktop App (`v1.5.1`)
 
-Download the latest published build from [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) or use direct links matching `pyproject.toml` (`1.4.2`):
+Download the latest published build from [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) or use direct links matching `pyproject.toml` (`1.5.1`):
 
-| Platform | Architecture | Installer / Direct Download (`v1.4.2`) | First-Launch Notes |
+| Platform | Architecture | Installer / Direct Download (`v1.5.1`) | First-Launch Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.4.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64-setup.exe) · [`DataForge_1.4.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts, choose **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.deb) · [`DataForge_1.4.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.2_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.5.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_aarch64.dmg) | Ad-hoc signed — right-click `DataForge.app` → **Open** (or `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.5.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_x64-setup.exe) · [`DataForge_1.5.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_x64_en-US.msi) | WebView2 bootstrapper included; if SmartScreen prompts, choose **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.5.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_amd64.deb) · [`DataForge_1.5.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.5.1_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
 
-Verify `v1.4.2` downloads with [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Always check [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) for the newest published Desktop build.
+Verify `v1.5.1` downloads with [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/SHA256SUMS.txt) and [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/SHA256SUMS.txt.minisig) (plus SLSA build provenance). Always check [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) for the newest published Desktop build.
 
-### CLI & Python Package (`dataforge-workbench` `1.4.2`)
+### CLI & Python Package (`dataforge-workbench` `1.5.1`)
 
 Requires **Python 3.11+** (macOS, Linux, Windows):
 
@@ -281,7 +281,13 @@ Run exported GGUF models with Ollama (`ollama create my-model -f ./studio/export
 
 ---
 
-## What's New in `v1.5.0`
+## What's New in `v1.5.1`
+
+- **Paper2Exec Offline Sandbox Autonomy:** Human-granted broker-signed `sandbox_auto` policy (`allow_network=False`) via Desktop toggle or CLI (`autonomy-get` / `autonomy-set`), real offline OS-sandbox `unittest` runner, fail-closed policy revocation, automatic broker receipt signing & `SPEC_LOCKED → VERIFIED` claim promotion, read-only MCP `autonomy_status`, and Paper2Skill `--overwrite` with verified check counts.
+- **Desktop UI v3/v4 Polish & Unified Settings:** 5-tab `UnifiedSettingsPage`, `ModelsHubPage`, 3-tab `ProLabsPage`, aligned 5-column `RunHistory` table and dark `ForkTree` grid, Light/Dark/Warm Forge themes, Simple/Pro mode parity, and 219+ EN/VI copy updates.
+- **Paper2Exec, Paper2Skill & MCP Fixes:** 7 live MCP/ingest/decision/compatibility fixes, `local_repo` directory ingestion fix, Paper2Skill reference test import/scalar cell/title/multi-source citation fixes, and CI stability hardening.
+
+### Previously in `v1.5.0`
 
 - **Simple Mode / Pro Mode (`Chế độ Đơn giản / Chuyên sâu`):** Switch seamlessly between a streamlined guided flow (common presets & safe defaults) and full Pro controls (18 training hyperparameters, advanced quantization, Dense → MoE splitting, and custom format specs).
 - **Universal Model Format Converter & Recipe Learner:** Convert checkpoints across **GGUF** (incl. dynamic `--tensor-type`), **MLX** (incl. mixed-bit `quant_predicate`), **LoRA merge → SafeTensors**, **INT8 / NF4 / FP8**, **ONNX / CoreML**, **Diffusion FP8**, **AWQ / GPTQ / EXL2**, and **Dense → MoE** (`NEEDS_HEALING` guard). Includes a pure-stdlib **Compression Recipe Learner** (inspects GGUF v2/v3 headers, MLX/HF configs, and READMEs) and **DequantizeBridge** with Auto Up-bit double-quantization guard.
@@ -290,7 +296,7 @@ Run exported GGUF models with Ollama (`ollama create my-model -f ./studio/export
   - Lossless `indexed_v1` container with aligned blocks, end-of-file SHA-256 index, and verified SafeTensors streaming restore.
   - Pure-Python SDK + conformance suite + sample `DFX2` external adapter (model files can never auto-register code).
   - Subprocess-isolated adapter worker (`python -I`, SHA-256 digest pinning, timeout/quota/`setrlimit`, workspace path confinement).
-  - Unified CLI (`dataforge convert format-*`), MCP actions under `dataforge_eval` (15-tool lock preserved), Desktop **Format Spec Designer** (Light/Dark/Amber theme parity), and budget-aware **Pareto candidate search**.
+  - Unified CLI (`dataforge convert format-*`), MCP actions under `dataforge_eval` (18 default tools: 17 core + `dataforge_research`), Desktop **Format Spec Designer** (Light/Dark/Amber theme parity), and budget-aware **Pareto candidate search**.
 
 ### Previously in `v1.4.1`
 
@@ -307,7 +313,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for full release notes and [`docs/SUPPORT_MAT
 | Maturity | Scope |
 | --- | --- |
 | **Stable** | Workspace init, text ingest, dataset QA/export, offline Eval Lab rubric scoring |
-| **Beta** | Desktop, MCP (`--cli mcp`, 15 tools over **96 Live IPC RPCs** / 97 methods incl. `shutdown`), Hub, Local Serving (GGUF/HTTP), VRAM estimates, presets, text LoRA (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, GGUF/HF export |
+| **Beta** | Desktop, MCP (`--cli mcp`, 18 default tools [17 core + `dataforge_research`] over **108 Live IPC RPCs** / 109 methods incl. `shutdown`), Hub, Local Serving (GGUF/HTTP), VRAM estimates, presets, text LoRA (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, GGUF/HF export |
 | **Experimental** | VLM, Whisper LoRA (CUDA Preview), steering, weight edits, LoRA scale sweeps, `llm.sft_rslora.v1` |
 
 - **Security & Privacy:** OAuth tokens stay in `<workspace>/.secrets/` (`0600`) and are redacted from logs; direct BYO-account Colab with auto shutdown; generated runners enforce `use_safetensors=True` and `trust_remote_code=False`; Desktop ships pure Python stdlib only.

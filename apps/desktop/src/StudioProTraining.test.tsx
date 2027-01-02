@@ -237,7 +237,7 @@ describe("Studio Pro Training", () => {
       fireEvent.click(button("Estimate VRAM"));
     }
     expect(invokeMock.mock.calls.some(([method]) => method === "studio_estimate_vram")).toBe(false);
-    edit("Preference source", "dataset");
+    edit("Preference data source", "dataset");
     edit("Verified dataset", "manifest-1");
     fireEvent.click(button("Launch Unsloth Fine-Tune"));
     await screen.findByText(/Studio run prepared: ft-text/);
@@ -332,13 +332,13 @@ describe("Studio Pro Training", () => {
   it("launches Whisper LoRA on a verified audio bundle via its dedicated RPC", async () => {
     await renderStudio();
     expect(screen.getByText("CUDA Preview")).toBeVisible();
-    fireEvent.click(button("Whisper LoRA Audio STT"));
-    expect(button("Launch Whisper LoRA")).toBeDisabled();
+    fireEvent.click(button("Speech recognition with Whisper and LoRA"));
+    expect(button("Start Whisper LoRA training")).toBeDisabled();
     edit("Verified audio bundle ID", " audio-1 ");
     edit("Spoken language (optional)", "vi");
     edit("Whisper task", "translate");
     edit("Max clip duration (ms)", "15000");
-    fireEvent.click(button("Launch Whisper LoRA"));
+    fireEvent.click(button("Start Whisper LoRA training"));
 
     await screen.findByText(/Studio run prepared: ft-audio/);
     expect(invokeMock).toHaveBeenCalledWith("studio_whisper_finetune_launch", {
@@ -350,10 +350,10 @@ describe("Studio Pro Training", () => {
   it("warns and blocks Whisper on local MLX", async () => {
     mockStudio("local_mlx");
     await renderStudio();
-    fireEvent.click(button("Whisper LoRA Audio STT"));
+    fireEvent.click(button("Speech recognition with Whisper and LoRA"));
     edit("Verified audio bundle ID", "audio-1");
     expect(screen.getByRole("alert")).toHaveTextContent("Whisper LoRA requires CUDA");
-    expect(button("Launch Whisper LoRA")).toBeDisabled();
+    expect(button("Start Whisper LoRA training")).toBeDisabled();
     expect(invokeMock.mock.calls.some(([command]) => command === "studio_whisper_finetune_launch")).toBe(false);
   });
 });

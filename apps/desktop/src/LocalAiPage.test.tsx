@@ -4,7 +4,6 @@ import { desktopIpc, type LocalModel } from "./desktopIpc";
 import { LanguageProvider } from "./i18n";
 import { LocalAiPage } from "./LocalAiPage";
 import { HuggingFaceHubSearchPullPanel } from "./HuggingFaceHubPanel";
-import { ModelStorageCard } from "./shell/SettingsAndPlugins";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
@@ -85,7 +84,7 @@ it("anchors the composer after the log, auto-loads once, supports follow-ups, cl
   models = [model];
   render(<LocalAiPage />);
   await screen.findByText("tiny · Q4_K_M");
-  const input = screen.getByPlaceholderText("Ask local AI anything...");
+  const input = screen.getByPlaceholderText("Message the local model…");
   expect(screen.getByRole("log").nextElementSibling).toBe(input.closest(".ai-composer"));
   expect(screen.queryByRole("button", { name: "Local AI Settings" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Scan Local Models" })).toBeNull();
@@ -104,7 +103,7 @@ it("anchors the composer after the log, auto-loads once, supports follow-ups, cl
   expect(screen.queryByText("Hello")).toBeNull();
   typeMessage("hold");
   click("Send");
-  click("Stop");
+  click("Stop generating");
   await screen.findByText("Cancelled");
   expect(invoke).toHaveBeenCalledWith("local_serve_chat_cancel", expect.objectContaining({ ownerEpoch: 7 }));
 });
@@ -129,7 +128,7 @@ it("lists only runnable models and unloads before switching to another snapshot"
     .toEqual(["local_serve_load", "local_serve_unload", "local_serve_load"]);
   expect(invoke).toHaveBeenCalledWith("local_serve_load", { snapshotId: second });
   click("Choose a model");
-  click("Unload");
+  click("Unload model");
   await screen.findByText("Unloaded");
 });
 
@@ -141,7 +140,7 @@ it("registers a scan result, then uses the verified owner in settings for HTTP a
   expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("title", "Choose a model");
   click("Choose a model");
   expect(screen.getByText(/No runnable GGUF/)).toBeVisible();
-  expect(screen.getByText("Open Model Hub")).toBeVisible();
+  expect(screen.getByText("Open model hub")).toBeVisible();
   click("Scan Local Models");
   await screen.findByText("Register");
   expect(invoke).toHaveBeenCalledWith("scan_external_models", {});
@@ -155,7 +154,7 @@ it("registers a scan result, then uses the verified owner in settings for HTTP a
   expect(screen.getByRole("button", { name: "Serve locally" })).toBeVisible();
   click("Local AI Settings");
   const settings = within(screen.getByRole("dialog", { name: "Local AI Settings" }));
-  for (const name of ["Scan Local Models", "Add Model Folder / File", "Browse HF Hub (Download GGUF)", "Refresh local models"]) {
+  for (const name of ["Scan Local Models", "Add a model file or folder", "Open the model hub to download a GGUF file.", "Refresh local models"]) {
     expect(settings.getByRole("button", { name })).toBeVisible();
   }
   expect(settings.getByText("TTFT / Decode")).toBeVisible();
@@ -170,7 +169,7 @@ it("registers a scan result, then uses the verified owner in settings for HTTP a
   expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(base + "/chat/completions"));
   expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("DATAFORGE_LOCAL_API_KEY"));
   expect(screen.getByText("API active")).toBeInTheDocument();
-  click("Unload");
+  click("Unload model");
   await screen.findByText("Unloaded");
   expect(screen.queryByText(base)).toBeNull();
 });
@@ -180,10 +179,10 @@ it("supports direct registration and browsing the Hub without automatic executio
   render(<LocalAiPage onBrowse={browse} />);
   await screen.findByText("Unloaded");
   click("Manage models");
-  click("Browse HF Hub (Download GGUF)");
+  click("Open the model hub to download a GGUF file.");
   expect(browse).toHaveBeenCalledOnce();
   click("Local AI Settings");
-  click("Add Model Folder / File");
+  click("Add a model file or folder");
   fireEvent.change(screen.getByLabelText("Folder or GGUF file path"), { target: { value: "/models" } });
   click("Register");
   await screen.findByText("Unregister");
@@ -199,24 +198,10 @@ it("shows all sources in the Hub and unregisters the folder, not its child", asy
   await screen.findByText("External");
   expect(screen.getByText("Global")).toBeVisible();
   expect(screen.getByText("Workspace")).toBeVisible();
-  expect(screen.getByText("Open in Local AI Chat →")).toHaveAttribute("href", "#/local-ai?snapshot=" + snapshotId);
+  expect(screen.getByText("Open in Local AI")).toHaveAttribute("href", "#/local-ai?snapshot=" + snapshotId);
   click("Unregister");
   expect(invoke).toHaveBeenCalledWith("unregister_external_model_path", { path: "/models" });
   await waitFor(() => expect(screen.queryByText("External")).toBeNull());
-});
-
-it("reads the active storage override, changes the directory and resets with null", async () => {
-  render(<ModelStorageCard />);
-  await screen.findByText("/env");
-  expect(invoke).toHaveBeenCalledWith("model_store_get_config", {});
-  expect(screen.getByText(/DATAFORGE_MODEL_STORE_DIR/)).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "/custom" } });
-  click("Change directory");
-  await screen.findByText("/custom");
-  expect(invoke).toHaveBeenCalledWith("model_store_set_dir", { directory: "/custom" });
-  click("Reset to default");
-  await screen.findByText("/default");
-  expect(invoke).toHaveBeenCalledWith("model_store_set_dir", { directory: null });
 });
 
 it("rejects a different loaded snapshot", async () => {

@@ -51,3 +51,8 @@ reason = "Inactive optional transitive zbus 4.4.0 via keyring 3.6.3/secret-servi
 id = "RUSTSEC-2026-0741"
 effectiveUntil = 2027-06-01
 reason = "Inactive optional transitive zvariant 4.2.0 via keyring 3.6.3/secret-service 4.0.0/zbus 4.4.0 (async-secret-service is not enabled; Linux uses sync-secret-service, and no zbus 4/zvariant 4 patch exists — fixed only in zvariant 5.15.2)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0752"
+effectiveUntil = 2027-06-01
+reason = "Lockfile only. cargo tree --locked --target all -i zbus has no matches with sync-secret-service. Recheck if async-secret-service is enabled."

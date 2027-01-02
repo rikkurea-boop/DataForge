@@ -13,6 +13,7 @@ it("finds an older project run, checks evidence by ID and blocks a missing adapt
     artifacts: { adapter_zip_path: "training.zip" }, unavailable_artifacts: ["adapter_zip_path"],
     created_at: "2026-01-01", updated_at: "2026-01-02",
   } as StudioRun));
+  runs[20].status = "failed";
   vi.spyOn(desktopIpc, "studioRunsList").mockResolvedValue({ runs });
   const results = vi.spyOn(desktopIpc, "studioEvalResultsList").mockResolvedValue({
     results: ["train-20", "train-19"].map(run_id => ({
@@ -26,6 +27,7 @@ it("finds an older project run, checks evidence by ID and blocks a missing adapt
     cancelActiveRun={vi.fn()} hideTelemetryOutputs /></LanguageProvider>);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "source-20" } });
   await screen.findByText("train-20");
+  expect(screen.getByRole("button", { name: "Auto-Repair" })).toBeTruthy();
   expect(screen.queryByRole("link")).toBeNull();
   fireEvent.click(screen.getByText("Data, settings and evaluations"));
   await screen.findByText("eval-train-20");

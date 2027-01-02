@@ -47,6 +47,8 @@ class AcceptanceCheckResult:
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
+            "files_verified": self.structure_ok,
+            "inference_verified": self.inference_status == "verified",
             "structure_ok": self.structure_ok,
             "structure_status": self.structure_status,
             "adapter_reload_ok": self.adapter_reload_ok,
@@ -121,6 +123,8 @@ def normalize_acceptance_report(report: Mapping[str, Any]) -> dict[str, Any]:
     )
     return {
         "passed": passed,
+        "files_verified": structure_status == "verified",
+        "inference_verified": inference_status == "verified",
         "structure_ok": structure_status == "verified",
         "structure_status": structure_status,
         "adapter_reload_ok": adapter_reload_status == "verified",
@@ -251,7 +255,11 @@ def run_training_acceptance_gate(
     else:
         try:
             loaded_adapter = adapter_loader(root)
-            adapter_reload_status = "verified"
+            if loaded_adapter is None:
+                adapter_reload_status = "failed"
+                errors.append("Adapter reload returned None")
+            else:
+                adapter_reload_status = "verified"
         except _CALLBACK_ERRORS as exc:
             adapter_reload_status = "failed"
             errors.append(f"Adapter reload failed: {exc}")
@@ -279,7 +287,11 @@ def run_training_acceptance_gate(
             else:
                 try:
                     loaded_processor = processor_loader(root)
-                    processor_reload_status = "verified"
+                    if loaded_processor is None:
+                        processor_reload_status = "failed"
+                        errors.append("Processor/tokenizer reload returned None")
+                    else:
+                        processor_reload_status = "verified"
                 except _CALLBACK_ERRORS as exc:
                     processor_reload_status = "failed"
                     errors.append(f"Processor/tokenizer reload failed: {exc}")

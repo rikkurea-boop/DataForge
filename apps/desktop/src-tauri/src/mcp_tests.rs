@@ -60,9 +60,11 @@ fn test_server(headless: bool, max_bytes: usize) -> McpServer {
 fn mcp_profile_isolation() {
     let mut server = test_server(true, DEFAULT_MAX_BYTES);
     let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
-    let research = json!({"name":crate::mcp_research::RESEARCH_TOOL_NAME});
-    assert_eq!(server.handle_raw_line(list).unwrap()["result"]["tools"].as_array().unwrap().len(), 15);
-    assert!(server.handle_tools_call(json!(1), Some(&research))["error"].is_object());
+    let research = json!({"name":crate::mcp_research::RESEARCH_TOOL_NAME,"arguments":{"action":"broker_sign"}});
+    // Default profile exposes 18 tools (17 TOOLS + dataforge_research).
+    assert_eq!(server.handle_raw_line(list).unwrap()["result"]["tools"].as_array().unwrap().len(), 18);
+    // Forbidden action on dataforge_research is rejected in default profile too.
+    assert_eq!(server.handle_tools_call(json!(1), Some(&research))["error"]["code"], JSONRPC_INVALID_PARAMS);
     let opts = CliGlobalOpts::default();
     assert!(parse_mcp_args(&["--profile=unknown".into()], &opts).is_err());
     server.cfg = parse_mcp_args(&["--profile".into(),"paper2exec".into()], &opts).unwrap();
@@ -85,9 +87,11 @@ fn is_valid_snake_case_tool(name: &str) -> bool {
 }
 
 #[test]
-fn tool_catalog_has_15_compact_snake_case_tools() {
+fn tool_catalog_has_18_compact_snake_case_tools() {
     let defs = tool_definitions();
-    assert_eq!(defs.len(), 15);
+    assert_eq!(defs.len(), 17);
+    let default_defs = default_profile_tool_definitions();
+    assert_eq!(default_defs.len(), 18);
     assert_eq!(
         defs.iter().map(|tool| tool.name).collect::<Vec<_>>(),
         [
@@ -104,20 +108,22 @@ fn tool_catalog_has_15_compact_snake_case_tools() {
             "dataforge_studio",
             "dataforge_eval",
             "dataforge_hub",
+            "dataforge_labs",
+            "dataforge_pro",
             "dataforge_schema",
             "dataforge_rpc",
         ]
     );
-    for t in &defs {
+    for t in &default_defs {
         assert!(
-            is_valid_snake_case_tool(t.name),
+            is_valid_snake_case_tool(t["name"].as_str().unwrap()),
             "invalid tool name: {}",
-            t.name
+            t["name"]
         );
     }
-    let serialized = serde_json::to_string(&json!({ "tools": defs })).unwrap();
+    let serialized = serde_json::to_string(&json!({ "tools": default_defs })).unwrap();
     assert!(
-        serialized.len() < 18_432,
+        serialized.len() < 32_768,
         "tools/list payload too large: {} bytes",
         serialized.len()
     );
@@ -139,6 +145,43 @@ fn tool_catalog_has_15_compact_snake_case_tools() {
         .as_object()
         .unwrap();
     assert!(eval_props.contains_key("output_name"), "dataforge_eval missing output_name");
+}
+
+#[test]
+fn v150_full_mcp_coverage_labs_pro_benchmarks_and_ui_dry_run() {
+    let mut srv = test_server(true, DEFAULT_MAX_BYTES);
+    let labs_dry = srv
+        .handle_raw_line(
+            r#"{"jsonrpc":"2.0","id":150,"method":"tools/call","params":{"name":"dataforge_labs","arguments":{"action":"auto_repair","op":"diagnose","workspace":"/tmp/ws","params":{"mode":"diagnose"},"dry_run":true}}}"#,
+        )
+        .unwrap();
+    assert_eq!(labs_dry["result"]["isError"], false, "labs dry_run: {labs_dry}");
+    let labs_txt = labs_dry["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(labs_txt.contains("labs.invoke"));
+    assert!(labs_txt.contains("auto_repair"));
+    assert!(labs_txt.contains("diagnose"));
+
+    let pro_dry = srv
+        .handle_raw_line(
+            r#"{"jsonrpc":"2.0","id":151,"method":"tools/call","params":{"name":"dataforge_pro","arguments":{"action":"multiworker_status","workspace":"/tmp/ws","dry_run":true}}}"#,
+        )
+        .unwrap();
+    assert_eq!(pro_dry["result"]["isError"], false, "pro dry_run: {pro_dry}");
+    assert!(pro_dry["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("pro.multiworker.status"));
+
+    let bench_dry = srv
+        .handle_raw_line(
+            r#"{"jsonrpc":"2.0","id":152,"method":"tools/call","params":{"name":"dataforge_eval","arguments":{"action":"settings_finder","workspace":"/tmp/ws","dry_run":true}}}"#,
+        )
+        .unwrap();
+    assert_eq!(bench_dry["result"]["isError"], false, "bench dry_run: {bench_dry}");
+    assert!(bench_dry["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("benchmark.settings_finder"));
 }
 
 #[test]

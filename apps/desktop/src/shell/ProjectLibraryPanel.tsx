@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ProjectLibraryItem, ProjectLibraryStatus } from "../desktopIpc";
 import { useI18n, type TranslationKey } from "../i18n";
 
@@ -76,6 +76,17 @@ export function ProjectLibraryPanel({
   const { t, language } = useI18n();
   const [searchQuery, setSearchQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  useEffect(() => {
+    function checkCreate() {
+      if (window.location.hash === "#/home?create=1") {
+        setCreateOpen(true);
+        window.history.replaceState(window.history.state, "", "#/home");
+      }
+    }
+    checkCreate();
+    window.addEventListener("hashchange", checkCreate);
+    return () => window.removeEventListener("hashchange", checkCreate);
+  }, []);
   const [newName, setNewName] = useState("");
   const [useDefaultLocation, setUseDefaultLocation] = useState(true);
   const [createError, setCreateError] = useState<string | null>(null);

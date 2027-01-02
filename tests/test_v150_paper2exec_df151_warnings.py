@@ -168,3 +168,40 @@ def test_cli_ingest_exposes_skipped_pdf_warnings_json(tmp_path: Path, offline, c
     assert findings["text_extracted"] is False
     assert len(findings["skipped_files"]) == 2
     assert findings["ingest_warnings"]
+
+
+def test_latex_href_urls_and_local_source_type_classification(tmp_path: Path, offline):
+    tex = tmp_path / "paper.tex"
+    tex.write_text(
+        r"\href{https://huggingface.co/nvidia/Dory2}{Dory2~\raisebox{-0.15em}{\includegraphics[height=1em]{hf}}}"
+        "\n"
+        r"Repo: \url{https://github.com/org/repo}}"
+        "\n"
+        r"Note: \href{https://example.org/doc.}{doc}.",
+        encoding="utf-8",
+    )
+    tex_draft = ingest_paper_source(tex)
+    urls = [s.url for s in tex_draft.sources]
+    assert "https://huggingface.co/nvidia/Dory2" in urls
+    assert "https://github.com/org/repo" in urls
+    assert "https://example.org/doc" in urls
+    assert all("}" not in u and "{" not in u for u in urls)
+    assert tex_draft.findings["broken_links"] == []
+    assert tex_draft.findings["source_type"] == "local_file"
+
+    pdf_path = tmp_path / "cited.pdf"
+    pdf_path.write_bytes(_pdf(b"BT (See https://github.com/org/repo for code) Tj ET"))
+    pdf_draft = ingest_paper_source(pdf_path)
+    assert pdf_draft.findings["source_type"] == "pdf"
+
+    repo_dir = tmp_path / "local_repo"
+    repo_dir.mkdir()
+    (repo_dir / "README.md").write_text("Paper https://arxiv.org/abs/2501.00001\n", encoding="utf-8")
+    (repo_dir / "main.py").write_text("def run(): pass\n", encoding="utf-8")
+    assert ingest_paper_source(repo_dir).findings["source_type"] == "local_repo"
+
+    assert ingest_paper_source("https://arxiv.org/abs/2501.00001").findings["source_type"] == "arxiv"
+    assert ingest_paper_source("https://github.com/org/repo").findings["source_type"] == "github"
+    assert ingest_paper_source("https://x.com/user/status/1").findings["source_type"] == "x_post"
+    assert ingest_paper_source("https://facebook.com/post/1").findings["source_type"] == "facebook_post"
+

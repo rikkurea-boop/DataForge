@@ -33,7 +33,7 @@ EXPECTED_CHECKSUM_FILES = (
     "SHA256SUMS.txt.minisig",
 )
 # Decoupled from pyproject.toml: tracks the latest public GitHub Release with uploaded Desktop assets.
-PUBLISHED_DESKTOP_RELEASE_VERSION = "1.4.2"
+PUBLISHED_DESKTOP_RELEASE_VERSION = "1.5.1"
 PUBLISHED_DESKTOP_RELEASE_ASSETS = frozenset(
     {
         *(f"DataForge_{PUBLISHED_DESKTOP_RELEASE_VERSION}_{suffix}" for suffix in EXPECTED_INSTALLER_SUFFIXES),

@@ -443,3 +443,52 @@ def test_new_claim_inherits_project_source_hash(tmp_path):
     invalidated = store.get_fidelity("m2n2", "new-claim")["ref"]
     assert invalidated["ui_state"] == "STALE_OR_FAILED"
     assert invalidated["reason_code"] == "stale_source"
+
+
+def test_pdf_skips_font_and_xref_streams_and_handles_tj_spacing_and_sparse_ctrl(tmp_path, offline):
+    font_stream = zlib.compress(b"%!PS-AdobeFont-1.0: Demo\n(unclosed font literal")
+    xref_stream = zlib.compress(b"\x02\x00(unclosed xref")
+    content_stream = zlib.compress(
+        b"BT /F1 10 Tf [(Dory2.0)-354(4B:)-354(A)-354(Lo)-29(op)]TJ (alpha\x02beta) Tj ET"
+    )
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Contents 4 0 R >>",
+        b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(content_stream)
+        + content_stream
+        + b"\nendstream",
+        b"<< /Filter /FlateDecode /Length1 12 /Length2 34 /Length3 0 /Length %d >>\nstream\n" % len(font_stream)
+        + font_stream
+        + b"\nendstream",
+        b"<< /Type /XRef /Filter /FlateDecode /Length %d >>\nstream\n" % len(xref_stream)
+        + xref_stream
+        + b"\nendstream",
+    ]
+    data = b"%PDF-1.7\n%\xbf\xf7\xa2\xfe\n"
+    for i, obj in enumerate(objects, 1):
+        data += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    pdf_path = tmp_path / "arxiv_like.pdf"
+    pdf_path.write_bytes(data)
+
+    result = rm.extract_pdf_offline(pdf_path)
+    assert result["extraction_status"] == "extracted"
+    assert result["unreadable_reason"] is None
+    assert "Dory2.0 4B: A Loop" in result["extracted_text"]
+    assert "alpha beta" in result["extracted_text"]
+    assert "\x02" not in result["extracted_text"]
+
+    # Binary-heavy content (>5% non-printable) must still be rejected.
+    noisy_path = tmp_path / "binary_heavy.pdf"
+    noisy_path.write_bytes(pdf(b"BT (\x01\x02\x03\x04\x05\x06abc) Tj ET"))
+    noisy_res = rm.extract_pdf_offline(noisy_path)
+    assert noisy_res["extracted_text"] == ""
+    assert noisy_res["unreadable_reason"] == "empty_or_unreadable_pdf"
+
+    # Truncated BT stream must still report corrupt_pdf_stream.
+    trunc_path = tmp_path / "truncated.pdf"
+    trunc_path.write_bytes(pdf(b"BT (truncated"))
+    trunc_res = rm.extract_pdf_offline(trunc_path)
+    assert trunc_res["extracted_text"] == ""
+    assert trunc_res["unreadable_reason"] == "corrupt_pdf_stream"
+

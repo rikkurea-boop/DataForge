@@ -16,8 +16,8 @@
   font-weight:600; color:var(--text-primary);
 }
 .fork-map {
-  overflow:auto; max-height:min(42vh,420px); border:1px solid var(--line-soft); border-radius:12px;
-  background:radial-gradient(var(--line-soft) 1px,transparent 1px) 0 0 / 16px 16px,var(--canvas);
+  overflow:auto; max-height:min(42vh,420px); border:1px solid var(--border, var(--line-soft)); border-radius:12px;
+  background:radial-gradient(color-mix(in srgb, var(--text-tertiary) 28%, transparent) 1px,transparent 1px) 0 0 / 18px 18px,var(--bg-main, var(--canvas));
   overscroll-behavior:contain;
   cursor:grab;
 }

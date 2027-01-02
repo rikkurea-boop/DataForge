@@ -8,9 +8,11 @@ export type OnboardingStep = "welcome" | "workspace" | "readiness" | null;
 export type RouteId =
   | "home"
   | "data"
+  | "models"
   | "studio"
   | "eval"
   | "research"
+  | "pro-labs"
   | "impact"
   | "local-ai"
   | "diagnostics"
@@ -28,10 +30,12 @@ export type Route = {
 export const routeKeys: Record<RouteId, { label: TranslationKey; description: TranslationKey; emptyTitle: TranslationKey; emptyBody: TranslationKey }> = {
   home: { label: "nav.overview", description: "route.overview.description", emptyTitle: "empty.overview.title", emptyBody: "empty.overview.body" },
   data: { label: "nav.dataHub", description: "route.data.description", emptyTitle: "empty.data.title", emptyBody: "empty.data.body" },
+  models: { label: "nav.modelHub", description: "route.studio.description", emptyTitle: "nav.modelHub", emptyBody: "route.studio.description" },
   studio: { label: "nav.studio", description: "route.studio.description", emptyTitle: "empty.studio.title", emptyBody: "empty.studio.body" },
   eval: { label: "nav.eval", description: "route.eval.description", emptyTitle: "empty.eval.title", emptyBody: "empty.eval.body" },
   "local-ai": { label: "nav.localAi", description: "help.local-ai.purpose", emptyTitle: "ai.empty", emptyBody: "help.local-ai.before" },
   research: { label: "nav.research", description: "research.purpose", emptyTitle: "nav.research", emptyBody: "research.before" },
+  "pro-labs": { label: "nav.proLabs", description: "route.proLabs.description", emptyTitle: "nav.proLabs", emptyBody: "route.proLabs.description" },
   impact: { label: "nav.impact", description: "route.impact.description", emptyTitle: "empty.impact.title", emptyBody: "empty.impact.body" },
   diagnostics: { label: "nav.diagnostics", description: "route.diagnostics.description", emptyTitle: "empty.diagnostics.title", emptyBody: "empty.diagnostics.body" },
   settings: { label: "nav.settings", description: "route.settings.description", emptyTitle: "empty.settings.title", emptyBody: "empty.settings.body" },

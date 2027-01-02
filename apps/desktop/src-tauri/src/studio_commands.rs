@@ -1,5 +1,5 @@
 use super::{
-    call_sidecar_async, call_sidecar_with_timeout, checked_workspace_path, require_workspace_identity,
+    call_sidecar_async, call_sidecar_with_timeout_async, call_sidecar_with_timeout, checked_workspace_path, require_workspace_identity,
     spawn_ipc, validate_checkpoint_or_file_with_exts, validate_regular_file_with_exts,
     workspace_check_for, workspace_data_request_async, workspace_identity, workspace_long_request_async,
     workspace_request_with_timeout, workspace_request_with_timeout_async, Bridge, DesktopDiagnostic,
@@ -1771,6 +1771,58 @@ pub(super) async fn studio_ssh_probe(
         "studio.ssh.probe",
         Value::Object(payload),
         URL_INSPECT_TIMEOUT,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn sidecar_labs_pro_rpc(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Mutex<Bridge>>>,
+    preferences: State<'_, Arc<Mutex<WorkspacePreference>>>,
+    method: String,
+    payload: Option<Value>,
+) -> Result<Value, DesktopDiagnostic> {
+    let static_method: &'static str = match method.as_str() {
+        "labs.list" => "labs.list",
+        "labs.invoke" => "labs.invoke",
+        "pro.multiworker.status" => "pro.multiworker.status",
+        "pro.sandbox.policy_get" => "pro.sandbox.policy_get",
+        "pro.sandbox.audit_list" => "pro.sandbox.audit_list",
+        "pro.sandbox.exec" => "pro.sandbox.exec",
+        "benchmark.settings_finder" => "benchmark.settings_finder",
+        "benchmark.quant_plan" => "benchmark.quant_plan",
+        "benchmark.mlx_eval" => "benchmark.mlx_eval",
+        "benchmark.moe_cache_eval" => "benchmark.moe_cache_eval",
+        "benchmark.pareto_eval" => "benchmark.pareto_eval",
+        "benchmark.lora_merge" => "benchmark.lora_merge",
+        _ => return Err(DesktopDiagnostic::new("DF619")),
+    };
+    let mut map = match payload {
+        Some(Value::Object(obj)) => obj,
+        Some(Value::Null) | None => serde_json::Map::new(),
+        _ => return Err(DesktopDiagnostic::new("DF618")),
+    };
+    let needs_workspace = matches!(
+        static_method,
+        "pro.multiworker.status"
+            | "pro.sandbox.policy_get"
+            | "pro.sandbox.audit_list"
+            | "pro.sandbox.exec"
+    );
+    if !map.contains_key("workspace") {
+        if let Ok(ws) = checked_workspace_path(&preferences) {
+            map.insert("workspace".to_owned(), serde_json::json!(ws));
+        } else if needs_workspace {
+            return Err(DesktopDiagnostic::new("DF003"));
+        }
+    }
+    call_sidecar_with_timeout_async(
+        app,
+        Arc::clone(state.inner()),
+        static_method,
+        Value::Object(map),
+        WEIGHTS_OP_TIMEOUT,
     )
     .await
 }

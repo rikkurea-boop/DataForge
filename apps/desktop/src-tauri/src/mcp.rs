@@ -659,7 +659,7 @@ impl McpServer {
             "ping" => jsonrpc_ok(req_id, json!({})),
             "tools/list" if self.cfg.profile == crate::mcp_research::RESEARCH_PROFILE =>
                 jsonrpc_ok(req_id, json!({"tools": crate::mcp_research::research_tool_definitions()})),
-            "tools/list" => jsonrpc_ok(req_id, json!({ "tools": tool_definitions() })),
+            "tools/list" => jsonrpc_ok(req_id, json!({ "tools": default_profile_tool_definitions() })),
             "tools/call" => self.handle_tools_call(req_id, params),
             "resources/list" => jsonrpc_ok(req_id, json!({ "resources": resource_definitions() })),
             "resources/templates/list" => jsonrpc_ok(req_id, json!({ "resourceTemplates": [] })),
@@ -723,10 +723,12 @@ impl McpServer {
             }
         };
 
-        if self.cfg.profile == crate::mcp_research::RESEARCH_PROFILE {
-            if name != crate::mcp_research::RESEARCH_TOOL_NAME {
-                return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, "Tool unavailable in paper2exec");
-            }
+        if self.cfg.profile == crate::mcp_research::RESEARCH_PROFILE
+            && name != crate::mcp_research::RESEARCH_TOOL_NAME
+        {
+            return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, "Tool unavailable in paper2exec");
+        }
+        if name == crate::mcp_research::RESEARCH_TOOL_NAME {
             let workspace = match self.resolve_research_workspace() {
                 Ok(ws) => ws,
                 Err(msg) => return jsonrpc_error(id, JSONRPC_INVALID_PARAMS, &msg),
@@ -739,7 +741,16 @@ impl McpServer {
                         _ => None,
                     };
                     crate::impact_commands::run_workbench_cli(argv.to_vec(), binary.as_deref())
-                        .map_err(|e| format!("research-map {} failed ({})", argv[1], e.code))
+                        .map_err(|e| {
+                            let sub = argv.get(1).map(String::as_str).unwrap_or("cli");
+                            if !e.summary.is_empty()
+                                && e.summary != crate::types::diagnostic_summary(&e.code)
+                            {
+                                format!("research-map {sub} failed ({}): {}", e.code, e.summary)
+                            } else {
+                                format!("research-map {sub} failed ({})", e.code)
+                            }
+                        })
                 },
             );
             return match result {
@@ -757,7 +768,7 @@ impl McpServer {
 
         let outcome = self.dispatch_tool(name, &args);
         let (is_error, value) = match outcome {
-            Ok(val) => (false, val),
+            Ok(val) => (val.get("ok").and_then(Value::as_bool) == Some(false), val),
             Err(detail) => (
                 true,
                 json!({
@@ -1082,6 +1093,8 @@ impl McpServer {
             "dataforge_studio" => self.tool_studio(args),
             "dataforge_eval" => self.tool_eval(args),
             "dataforge_hub" => self.tool_hub(args),
+            "dataforge_labs" => self.tool_labs(args),
+            "dataforge_pro" => self.tool_pro(args),
             "dataforge_schema" => self.tool_schema(args),
             "dataforge_rpc" => self.tool_rpc(args),
             _ => Err(invalid_param_err(&format!("unknown tool: {name}"))),
@@ -1248,8 +1261,18 @@ impl McpServer {
                     .ok_or_else(|| invalid_param_err("enabled boolean is required for action='follow'"))?;
                 self.execute_live_op(args, "live.ui.follow", json!({ "enabled": enabled }))
             }
+            "theme" => {
+                let theme = req_str(args, "theme")?;
+                self.execute_live_op(args, "live.ui.theme", json!({ "theme": theme }))
+            }
+            "ui_mode" => {
+                let mode = opt_nonempty_str(args, "ui_mode")?
+                    .or(opt_nonempty_str(args, "mode")?)
+                    .ok_or_else(|| invalid_param_err("ui_mode (simple|pro) is required for action='ui_mode'"))?;
+                self.execute_live_op(args, "live.ui.mode", json!({ "mode": mode }))
+            }
             other => Err(invalid_param_err(&format!(
-                "unsupported ui action '{other}' (expected: state | navigate | gpu | toast | follow)"
+                "unsupported ui action '{other}' (expected: state | navigate | gpu | toast | follow | theme | ui_mode)"
             ))),
         }
     }
@@ -1299,10 +1322,17 @@ impl McpServer {
                 ("bundles_build", "studio.bundles.build"),
                 ("finetune_launch", "studio.finetune.launch"),
                 ("vlm_finetune_launch", "studio.vlm.finetune.launch"),
+                ("whisper_finetune_launch", "studio.whisper.finetune.launch"),
+                ("estimate_vram", "studio.estimate_vram"),
+                ("export_training_preset", "studio.export_training_preset"),
+                ("import_training_preset", "studio.import_training_preset"),
                 ("notebook_export", "studio.notebook.export"),
                 ("colab_status", "studio.colab.status"),
                 ("colab_specs", "studio.colab.specs"),
                 ("colab_configure", "studio.colab.configure"),
+                ("colab_login", "studio.colab.login"),
+                ("colab_exec_cell", "studio.colab.exec_cell"),
+                ("colab_download_file", "studio.colab.download_file"),
                 ("colab_disconnect", "studio.colab.disconnect"),
                 ("ssh_probe", "studio.ssh.probe"),
                 ("ssh_configure", "studio.ssh.configure"),
@@ -1334,6 +1364,12 @@ impl McpServer {
                 ("eval_run_rubric", "studio.eval.run_rubric"),
                 ("eval_results_list", "studio.eval.results.list"),
                 ("eval_diff_runs", "studio.eval.diff_runs"),
+                ("settings_finder", "benchmark.settings_finder"),
+                ("quant_plan", "benchmark.quant_plan"),
+                ("mlx_eval", "benchmark.mlx_eval"),
+                ("moe_cache_eval", "benchmark.moe_cache_eval"),
+                ("pareto_eval", "benchmark.pareto_eval"),
+                ("lora_merge", "benchmark.lora_merge"),
             ],
         )
     }
@@ -1553,14 +1589,75 @@ impl McpServer {
                 args,
                 &[
                     ("hf_status", "studio.hf.status"),
+                    ("hf_auth", "studio.hf.auth"),
                     ("hf_search", "studio.hf.search"),
                     ("hf_pull", "studio.hf.pull"),
                     ("hf_push", "studio.hf.push"),
                     ("plugin_list", "plugin.list"),
+                    ("plugin_invoke", "plugin.invoke"),
+                    ("plugin_remove", "plugin.remove"),
+                    ("plugin_repo_inspect", "plugin.repository.inspect"),
+                    ("plugin_repo_install", "plugin.repository.install"),
+                    ("plugin_capability_install", "plugin.capability.install"),
+                    ("plugin_trust_revision", "plugin.trust_revision"),
+                    ("plugin_developer_mode_set", "plugin.developer_mode.set"),
                     ("plugin_install_status", "plugin.install.status"),
                 ],
             ),
         }
+    }
+
+    fn tool_labs(&self, args: &Map<String, Value>) -> Result<Value, ErrorDetail> {
+        let action = req_str(args, "action")?;
+        if action == "list" {
+            let payload = extract_rpc_payload(args, &["action"])?;
+            return self.execute_rpc_call(args, "labs.list", payload);
+        }
+        if action == "invoke" {
+            let payload = extract_rpc_payload(args, &["action"])?;
+            return self.execute_rpc_call(args, "labs.invoke", payload);
+        }
+        const LAB_MODULES: &[&str] = &[
+            "auto_repair",
+            "budget_optimizer",
+            "experiment_editor",
+            "forge_hub",
+            "intelligence_lab",
+            "mergekit_preview",
+            "model_git",
+            "multi_adapter",
+            "node_graph",
+            "notebook_sync",
+            "self_improvement",
+            "studio_bridge",
+        ];
+        if LAB_MODULES.contains(&action) {
+            let mut payload = extract_rpc_payload(args, &["action"])?;
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("module".to_owned(), Value::String(action.to_owned()));
+            }
+            return self.execute_rpc_call(args, "labs.invoke", payload);
+        }
+        Err(invalid_param_err(&format!(
+            "unsupported labs action '{action}' (expected: list | invoke | {})",
+            LAB_MODULES.join(" | ")
+        )))
+    }
+
+    fn tool_pro(&self, args: &Map<String, Value>) -> Result<Value, ErrorDetail> {
+        let action = req_str(args, "action")?;
+        if action == "local_serve_status" {
+            return self.execute_live_op(args, "live.local_serve.status", json!({}));
+        }
+        self.dispatch_action_table(
+            args,
+            &[
+                ("multiworker_status", "pro.multiworker.status"),
+                ("sandbox_policy_get", "pro.sandbox.policy_get"),
+                ("sandbox_audit_list", "pro.sandbox.audit_list"),
+                ("sandbox_exec", "pro.sandbox.exec"),
+            ],
+        )
     }
 
     fn tool_schema(&self, args: &Map<String, Value>) -> Result<Value, ErrorDetail> {
@@ -1930,6 +2027,17 @@ fn tool_definitions() -> Vec<McpToolDef> {
         .collect()
 }
 
+fn default_profile_tool_definitions() -> Vec<Value> {
+    let mut defs: Vec<Value> = tool_definitions()
+        .into_iter()
+        .filter_map(|t| serde_json::to_value(t).ok())
+        .collect();
+    if let Value::Array(research) = crate::mcp_research::research_tool_definitions() {
+        defs.extend(research);
+    }
+    defs
+}
+
 fn schema_common_props(extra: Map<String, Value>) -> Value {
     let mut props = extra;
     props
@@ -1987,8 +2095,8 @@ const TOOLS: &[ToolSpec] = &[
         name: "dataforge_ui",
         description: "Inspect or control the live DataForge Desktop UI (requires Desktop app).",
         annotations: ToolAnnotations::mutating(false, true, false),
-        schema: || action_schema(&["state", "navigate", "gpu", "toast", "follow"], json!({
-            "route": { "type": "string", "description": "Route name (home|sources|jobs|datasets|review|search|export|studio|eval|diagnostics|settings)" },
+        schema: || action_schema(&["state", "navigate", "gpu", "toast", "follow", "theme", "ui_mode"], json!({
+            "route": { "type": "string", "description": "Route (home|sources|jobs|datasets|review|search|export|studio|eval|impact|local-ai|research|pro-labs|diagnostics|settings)" },
             "split": { "type": "string", "description": "Split route or 'off'" },
             "query": { "type": "string" },
             "power": { "type": "string", "enum": ["on", "off", "toggle"] },
@@ -1996,7 +2104,9 @@ const TOOLS: &[ToolSpec] = &[
             "title": { "type": "string" },
             "kind": { "type": "string", "enum": ["info", "success", "warning", "error"] },
             "detail": { "type": "string" },
-            "enabled": { "type": "boolean" }
+            "enabled": { "type": "boolean" },
+            "theme": { "type": "string", "enum": ["dark", "light", "amber", "system"] },
+            "ui_mode": { "type": "string", "enum": ["simple", "pro"] }
         })),
     },
     ToolSpec {
@@ -2096,14 +2206,17 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "dataforge_studio",
-        description: "Manage Studio hardware probes, training runs, steering pairs, Colab, and SSH GPU hosts.",
+        description: "Manage Studio hardware probes, training runs, VRAM/presets, bundles, steering pairs, Colab, Kaggle, and SSH GPU hosts.",
         annotations: ToolAnnotations::mutating(true, false, true),
         schema: || action_schema(&[
             "overview", "local_probe", "runs_list", "runs_cancel", "runs_wait",
             "pairs_list", "pairs_add", "pairs_delete", "pairs_from_dataset", "pairs_export_preference",
             "import_pairs", "recipes_list", "bundles_list", "bundles_get", "bundles_register_asset",
-            "bundles_build", "finetune_launch", "vlm_finetune_launch", "notebook_export",
-            "colab_status", "colab_specs", "colab_configure", "colab_disconnect", "ssh_probe", "ssh_configure"
+            "bundles_build", "finetune_launch", "vlm_finetune_launch", "whisper_finetune_launch",
+            "estimate_vram", "export_training_preset", "import_training_preset", "notebook_export",
+            "colab_status", "colab_specs", "colab_configure", "colab_login", "colab_exec_cell",
+            "colab_download_file", "colab_disconnect", "ssh_probe", "ssh_configure",
+            "kaggle_probe", "kaggle_configure", "kaggle_poll_run", "kaggle_reattach_run"
         ], json!({
             "run_id": { "type": "string" },
             "pair_id": { "type": "string" },
@@ -2125,50 +2238,75 @@ const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "dataforge_eval",
-        description: "Evaluate rubrics/diffs, extract/compare steering vectors, inspect weights, and export models.",
+        description: "Evaluate rubrics/diffs, benchmarks (MLX/MoE/Pareto/LoRA merge/settings/quant), steering, weights, and format conversion.",
         annotations: ToolAnnotations::mutating(true, false, false),
         schema: || action_schema(&[
             "steering_extract", "steering_compare", "adapter_compare", "model_export",
             "weights_inspect", "weights_edit", "weights_stream_bake", "vector_inspect", "vector_edit",
             "eval_run_rubric", "eval_results_list", "eval_diff_runs",
+            "settings_finder", "quant_plan", "mlx_eval", "moe_cache_eval", "pareto_eval", "lora_merge",
             "convert_presets", "convert_toolchains", "convert_inspect", "convert_recipes",
             "convert_learn_recipe", "convert_preflight", "convert_run", "convert_verify",
             "convert_format_schema", "convert_format_validate", "convert_format_plan",
             "convert_format_run", "convert_format_verify", "convert_format_inspect"
-        ], json!({
-            "run_id": { "type": "string" },
-            "run_ids": { "type": "array" },
-            "vector_id": { "type": "string" },
-            "base_model": { "type": "string" },
-            "trait": { "type": "string" },
-            "prompt": { "type": "string" },
-            "rubric": { "type": "object" },
-            "samples": { "type": "array" },
-            "adapter_path": { "type": "string" },
-            "output_name": { "type": "string" },
-            "export_format": { "type": "string" },
-            "source_path": { "type": "string" },
-            "preset": { "type": "string" },
-            "recipe_id": { "type": "string" },
-            "name": { "type": "string" },
-            "output": { "type": "string" },
-            "output_path": { "type": "string" },
-            "imatrix": { "type": "string" },
-            "experts": { "type": "integer" },
-            "top_k": { "type": "integer" },
-            "group_size": { "type": "integer" },
-            "allow_lossy": { "type": "boolean" },
-            "all": { "type": "boolean" },
-            "payload": { "type": "object", "description": "Optional extra action parameters" }
-        })),
+        ], {
+            let mut fields = json!({
+                "model_params_b": { "type": "number" },
+                "available_vram_gb": { "type": "number" },
+                "objective": { "type": "string" },
+                "model": { "type": "string" },
+                "target_format": { "type": "string" },
+                "method": { "type": "string" },
+                "trace_expert_ids": { "type": "array" },
+                "adapters": { "type": "array" },
+                "weights": { "type": "array" },
+                "candidates": { "type": "array" },
+                "steps": { "type": "array" },
+                "expert_size_bytes": { "type": "integer" },
+                "fast_tier_slots": { "type": "integer" },
+                "ram_tier_slots": { "type": "integer" },
+                "matrices": { "type": "object" },
+                "task_deltas": { "type": "object" },
+            });
+            let extra = json!({
+                "run_id": { "type": "string" },
+                "run_ids": { "type": "array" },
+                "vector_id": { "type": "string" },
+                "base_model": { "type": "string" },
+                "trait": { "type": "string" },
+                "prompt": { "type": "string" },
+                "rubric": { "type": "object" },
+                "samples": { "type": "array" },
+                "adapter_path": { "type": "string" },
+                "output_name": { "type": "string" },
+                "export_format": { "type": "string" },
+                "source_path": { "type": "string" },
+                "preset": { "type": "string" },
+                "recipe_id": { "type": "string" },
+                "name": { "type": "string" },
+                "output": { "type": "string" },
+                "output_path": { "type": "string" },
+                "imatrix": { "type": "string" },
+                "experts": { "type": "integer" },
+                "top_k": { "type": "integer" },
+                "group_size": { "type": "integer" },
+                "allow_lossy": { "type": "boolean" },
+                "all": { "type": "boolean" },
+                "payload": { "type": "object", "description": "Optional extra action parameters" }
+            });
+            fields.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            fields
+        }),
     },
     ToolSpec {
         name: "dataforge_hub",
-        description: "Search, pull, or push Hugging Face Hub artifacts and inspect/toggle plugins.",
+        description: "Search, pull, push, or auth Hugging Face Hub artifacts and manage plugins and capability packs.",
         annotations: ToolAnnotations::mutating(true, false, true),
         schema: || action_schema(&[
-            "hf_status", "hf_search", "hf_pull", "hf_push",
-            "plugin_list", "plugin_enable", "plugin_disable", "plugin_install_status"
+            "hf_status", "hf_auth", "hf_search", "hf_pull", "hf_push",
+            "plugin_list", "plugin_enable", "plugin_disable", "plugin_invoke", "plugin_remove",
+            "plugin_repo_inspect", "plugin_repo_install", "plugin_capability_install",
+            "plugin_trust_revision", "plugin_developer_mode_set", "plugin_install_status"
         ], json!({
             "query": { "type": "string" },
             "kind": { "type": "string", "enum": ["model", "dataset"] },
@@ -2179,7 +2317,36 @@ const TOOLS: &[ToolSpec] = &[
             "vector_id": { "type": "string" },
             "plugin_id": { "type": "string" },
             "install_id": { "type": "string" },
+            "repository_url": { "type": "string" },
+            "capability": { "type": "string" },
             "payload": { "type": "object", "description": "Optional extra action parameters" }
+        })),
+    },
+    ToolSpec {
+        name: "dataforge_labs",
+        description: "List or invoke any of the 12 DataForge Labs intelligence modules (App + MCP parity).",
+        annotations: ToolAnnotations::mutating(false, false, false),
+        schema: || action_schema(&[
+            "list", "invoke",
+            "auto_repair", "budget_optimizer", "experiment_editor", "forge_hub",
+            "intelligence_lab", "mergekit_preview", "model_git", "multi_adapter",
+            "node_graph", "notebook_sync", "self_improvement", "studio_bridge"
+        ], json!({
+            "module": { "type": "string", "description": "Lab module ID when action='invoke'" },
+            "op": { "type": "string", "description": "Operation inside the module (default: inspect)" },
+            "params": { "type": "object", "description": "Module-specific JSON parameters" }
+        })),
+    },
+    ToolSpec {
+        name: "dataforge_pro",
+        description: "Inspect Multi-Worker leases, Agent Sandbox policy/audit/exec, and Local AI serve status.",
+        annotations: ToolAnnotations::mutating(true, false, false),
+        schema: || action_schema(&[
+            "multiworker_status", "sandbox_policy_get", "sandbox_audit_list", "sandbox_exec", "local_serve_status"
+        ], json!({
+            "command": { "type": "string", "description": "Sandbox command (for sandbox_exec)" },
+            "limit": { "type": "integer", "description": "Audit entry limit" },
+            "timeout_s": { "type": "integer" }
         })),
     },
     ToolSpec {

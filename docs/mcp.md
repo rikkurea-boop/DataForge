@@ -59,7 +59,7 @@ Client configurations contain only the binary path and CLI flags — **no port o
 
 | Flag | Description |
 | :--- | :--- |
-| `--profile <NAME>` | MCP tool profile: `default` (15 tools) or `paper2exec` (1 isolated tool, `dataforge_research`) |
+| `--profile <NAME>` | MCP tool profile: `default` (18 tools: 17 core + `dataforge_research`) or `paper2exec` (1 isolated tool, `dataforge_research`) |
 | `--headless` | Force bundled sidecar execution (skip Live IPC) |
 | `--launch` | Auto-launch DataForge Desktop when Live IPC is offline |
 | `-w, --workspace <DIR>` | Default workspace directory path for the session |
@@ -71,10 +71,10 @@ Client configurations contain only the binary path and CLI flags — **no port o
 
 ## MCP Profiles
 
-`dforge mcp` exposes two isolated profiles via `--profile`:
+`dforge mcp` exposes two profiles via `--profile`:
 
-- **`default` (15 tools, `contracts/mcp/tools.json`):** General DataForge operations over the 96 public Live IPC RPCs (`97` `dataforge.desktop.v1` protocol methods including internal sidecar-only `shutdown`).
-- **`paper2exec` (1 tool, `apps/desktop/src-tauri/src/mcp_research.rs`):** Exposes only `dataforge_research` (`34` actions in `RESEARCH_ACTIONS`), isolated from the default 15-tool catalog. Invoke with `dforge mcp --profile paper2exec` (or `dataforge-desktop --cli mcp --profile paper2exec`).
+- **`default` (18 tools: 17 core in `contracts/mcp/tools.json` + `dataforge_research`):** General DataForge operations over the 108 public Live IPC RPCs (`109` `dataforge.desktop.v1` protocol methods including internal sidecar-only `shutdown`).
+- **`paper2exec` (1 tool, `apps/desktop/src-tauri/src/mcp_research.rs`):** Exposes only `dataforge_research` (`36` actions in `RESEARCH_ACTIONS`), also available alongside the 17 core tools in the default profile. Invoke with `dforge mcp --profile paper2exec` (or `dataforge-desktop --cli mcp --profile paper2exec`).
 
 Use the Paper2Exec project ID returned by `project_list`. Discover available fields before calling an operation. For example, call `dataforge_research` twice with these arguments, replacing `demo` with that ID.
 
@@ -95,9 +95,9 @@ Use the **workspace project ID** with `dataforge_research`. These actions do not
 
 Model promotion requires desktop confirmation. The local owner must already be running the evaluated baseline with HTTP and chat idle. A non-draft checkpoint must bind a complete GGUF artifact to a workspace HF snapshot. Its `eval_evidence_ref` needs the snapshot's `snapshot_id` and a `verification_scope` for `paired_eval` with baseline and candidate inputs, plus a single `paired_eval_report` reference to the exact live comparison JSON inside the workspace. The candidate file, comparison digest and scope are rechecked before publication. Keep enough memory available to start a second worker while preserving the baseline. A metric alone cannot authorize a swap.
 
-## MCP Tools (15 Curated `snake_case` Tools)
+## MCP Tools (18 Default Tools: 17 Core + `dataforge_research`)
 
-Instead of exposing all 96 Live IPC RPCs (97 `dataforge.desktop.v1` protocol methods including `shutdown`) as separate tools, DataForge groups operations into 15 compact tools:
+Instead of exposing all 108 Live IPC RPCs (109 `dataforge.desktop.v1` protocol methods including `shutdown`) as separate tools, DataForge groups operations into 17 core tools plus `dataforge_research` (18 tools in the `default` profile):
 
 | Tool | Actions / Purpose |
 | :--- | :--- |
@@ -115,7 +115,9 @@ Instead of exposing all 96 Live IPC RPCs (97 `dataforge.desktop.v1` protocol met
 | `dataforge_eval` | `eval_run_rubric`, `eval_results_list`, `eval_diff_runs`, `steering_extract`, `steering_compare`, `adapter_compare`, `model_export`, `weights_inspect`, `weights_edit`, `weights_stream_bake`, `vector_inspect`, `vector_edit` |
 | `dataforge_hub` | `hf_status`, `hf_search`, `hf_pull`, `hf_push`, `plugin_list`, `plugin_enable`, `plugin_disable`, `plugin_install_status` |
 | `dataforge_schema` | Query `dataforge.live.v1` RPC schema index or detailed parameter specs |
-| `dataforge_rpc` | Escape hatch for all 96 canonical `dataforge.live.v1` RPCs (97 `dataforge.desktop.v1` methods including `shutdown`) (`method`, `payload` — including `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` with duplicate-key `DF618` rejection) or `live.batch` (`steps` / `ops`) |
+| `dataforge_labs` | List modules and invoke lab actions |
+| `dataforge_pro` | Inspect workers and manage sandbox operations |
+| `dataforge_rpc` | Escape hatch for all 108 canonical `dataforge.live.v1` RPCs (109 `dataforge.desktop.v1` methods including `shutdown`) (`method`, `payload` — including `studio.estimate_vram`, `studio.export_training_preset`, `studio.import_training_preset`, and `studio.whisper.finetune.launch` with duplicate-key `DF618` rejection) or `live.batch` (`steps` / `ops`) |
 
 ## MCP Resources
 
@@ -129,3 +131,24 @@ Instead of exposing all 96 Live IPC RPCs (97 `dataforge.desktop.v1` protocol met
 - **Explicit Confirmation (`confirm: true`):** Destructive RPCs (`diagnostics.fix_safe`, `studio.pairs.delete`, `studio.colab.disconnect`, `studio.weights.stream_bake`, `studio.hf.push`, `plugin.remove`, etc.) fail with `DF_CONFIRM_REQUIRED` unless `confirm: true` is passed.
 - **ACL-Protected Discovery:** Live IPC credentials in `~/.dataforge/live.json` are never exposed in MCP config files and are opened with strict owner/permission/ACL checks.
 - **Bounded Responses:** Oversized tool responses are wrapped in `{ "truncated": true, "maxBytes": ..., "totalBytes": ..., "preview": ... }` on valid UTF-8 boundaries.
+
+### UI handoff v3 · Labs and evaluation
+
+Call `dataforge_labs` with `{"action":"list"}` to discover each module's
+`actions`, availability and JSON field hints. For example,
+`{"action":"node_graph","op":"order","params":{"nodes":[{"node_id":"a","op":"load"}]}}`.
+Use `op: "inspect"` for metadata. The available actions are deliberately scoped:
+diagnosis suggests changes, previews are temporary, and validation does not write weights.
+
+For `dataforge_eval`, use `pareto_eval` with a nonempty `candidates` array
+containing `quality` (or `score`), `latency_ms` and optionally `vram_gb` for all rows.
+`moe_cache_eval` simulates a trace using `trace_expert_ids`, `expert_size_bytes`
+and `fast_tier_slots`. `mlx_eval` probes installed software only. `settings_finder`
+and `quant_plan` estimate from `model_params_b` and `available_vram_gb`.
+`lora_merge` validates a plan. Supply `steps` and `matrices` for a numerical
+preview on small matrices. No model files are written.
+
+`dataforge_pro` exposes the sandbox policy, audit list and a capability-limited
+Python version check. Only `python3 --version` is eligible with an unfrozen
+interpreter and explicit confirmation. A denied launch has no exit code.
+A dry run never executes a command.

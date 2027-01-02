@@ -60,6 +60,7 @@ describe("App Round 4 regressions", () => {
     fireEvent.click(sourcePicker);
     await waitFor(() => expect(sourcePicker).toHaveTextContent("keep.txt"));
     fireEvent.click(workspacePicker);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Open another folder/ }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("workspace_select", undefined));
     expect(screen.getByTestId("import-open-dropzone")).toHaveTextContent("keep.txt");
     await act(async () => picker.resolve(outcome === "cancelled" ? { state: "not_selected" } : workspace));
@@ -87,7 +88,7 @@ describe("App Round 4 regressions", () => {
       return original(handler, delay, ...args);
     });
     const view = render(<App />);
-    await screen.findByRole("heading", { name: "Recent work" });
+    await screen.findByRole("heading", { name: "Recent jobs" });
     await waitFor(() => expect(scheduled.size).toBe(2));
     const initialHealth = invokeMock.mock.calls.filter(([c]) => c === "health_ping").length;
     const initialJobs = invokeMock.mock.calls.filter(([c]) => c === "job_list_recent").length;
@@ -113,6 +114,8 @@ describe("App Round 4 regressions", () => {
       return fallback(command);
     });
     render(<App />);
+    await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("workspace"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Plugin &/ }));
     await screen.findByRole("heading", { name: "Plugins & Capabilities" });
     if (kind === "asr") {
       fireEvent.click(await screen.findByRole("button", { name: "Install Speech Recognition" }));
@@ -132,7 +135,9 @@ describe("App Round 4 regressions", () => {
     done = true;
     await act(async () => status.resolve({ install_id: "install", state: "INSTALLING" }));
     await waitFor(() => expect(invokeMock.mock.calls.filter(([c]) => c === "plugin_install_status")).toHaveLength(2));
-    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("workspace"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Plugin &/ }));
     await screen.findByText(kind === "asr" ? /runtime is installed in its isolated environment/ : /Unverified code remains blocked/);
     expect(document.querySelector(".plugin-install-progress")).toBeNull();
   });
@@ -147,6 +152,8 @@ describe("App Round 4 regressions", () => {
       return fallback(command);
     });
     render(<App />);
+    await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("workspace"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Plugin &/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Turn on Developer Mode" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Turn on Developer Mode" }));
     fireEvent.click(screen.getByLabelText("I understand the access and trust risks."));

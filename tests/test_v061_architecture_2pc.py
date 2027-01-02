@@ -85,13 +85,13 @@ def test_canonical_contracts_check_matches_codebase_and_strict_protocol() -> Non
 
     contract_methods = {entry["method"]: entry for entry in methods_doc["methods"]}
     assert set(contract_methods) == set(_REQUEST_METHODS)
-    assert len(contract_methods) == 97
+    assert len(contract_methods) == 109
     assert contract_methods["shutdown"]["internal_sidecar_only"] is True
     for method_name, entry in contract_methods.items():
         assert classify_request_lane(method_name).value == entry["lane"]
 
-    assert mcp_doc["tool_count"] == 15
-    assert len(mcp_doc["tools"]) == 15
+    assert mcp_doc["tool_count"] == 17
+    assert len(mcp_doc["tools"]) == 17
     assert any(item["code"] == "DF618" for item in errors_doc["codes"])
 
     # Red-Team 1/3 guardrail: protocol parser must continue rejecting unknown keys.

@@ -12,6 +12,7 @@ import type {
 } from "./desktopIpc";
 import { useI18n } from "./i18n";
 import type { TranslationKey } from "./i18n";
+import { workspaceStateLabel } from "./shell/ShellShared";
 
 const DatasetsPage = lazy(() =>
   import("./DatasetReviewPages").then((m) => ({ default: memo(m.DatasetsPage) })),
@@ -217,7 +218,7 @@ export function DataHubPage({
         <section className="import-hub-surface data-tui-grid" aria-label={t("data.tabImport")}
           style={{ display: "grid", maxWidth: "none", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", alignItems: "start" }}>
           <div className="studio-stack data-tui-main" style={{ minWidth: 0 }}>
-            <h2 className="data-tui-legend">[ {vi ? "KHU NẠP DỮ LIỆU ĐA ĐỊNH DẠNG" : "MULTI-FORMAT IMPORT"} ]</h2>
+            <h2 className="data-tui-legend">{vi ? "Nạp dữ liệu đa định dạng" : "Multi-format import"}</h2>
             <div className="data-format-chips">
               {["TXT", "MD", "PDF", "DOCX", "PPTX", "SRT", "VTT", "JSONL", "CSV", "TSV"].map(ext =>
                 <code className="d5-badge" key={ext}>{ext}</code>)}
@@ -445,7 +446,6 @@ export function DataHubPage({
             </div>
 
             <section className="import-jobs-panel" data-testid="import-jobs-progress" aria-labelledby="import-progress-title">
-              <h2 className="data-tui-legend">[ {vi ? "HÀNG ĐỢI XỬ LÝ" : "PROCESSING QUEUE"} ]</h2>
               <div className="import-jobs-header">
                 <h2 id="import-progress-title">{t("import.progressTitle")}</h2>
                 <button
@@ -569,8 +569,8 @@ export function DataHubPage({
             </section>
           </div>
           <aside className="studio-stack data-tui-config" style={{ minWidth: 0 }}>
-            <h2 className="data-tui-legend">[ {vi ? "CẤU HÌNH TIỀN XỬ LÝ & NĂNG LỰC" : "PREPROCESSING & CAPABILITIES"} ]</h2>
-            <p>Workspace · <code>{workspace.state}</code></p>
+            <h2 className="data-tui-legend">{vi ? "Cấu hình tiền xử lý & Năng lực" : "Preprocessing & Capabilities"}</h2>
+            <p>Workspace · <code>{workspaceStateLabel(workspace.state, t)}</code></p>
             <dl className="data-tui-metrics">
               {(selectedFile ? profiles : urlInspection ? urlProfiles : []).map(profile => (
                 <div key={profile.id}>

@@ -285,10 +285,10 @@ describe("Agent CLI drawer", () => {
       engines: [{ id: "agy", label: "Antigravity CLI", kind: "cli", available: true }],
     });
     mount();
-    for (const [name, value] of [["Model", "test-model"], ["Effort", "high"], ["Mode", "plan"]]) {
+    for (const [name, key, value] of [["Model", "model", "test-model"], ["Reasoning effort", "effort", "high"], ["Mode", "mode", "plan"]]) {
       fireEvent.change(await screen.findByRole("combobox", { name }), { target: { value } });
       await waitFor(() => expect(api.researchAgentPtyStart).toHaveBeenLastCalledWith(
-        expect.any(String), "agy", 90, 24, null, expect.objectContaining({ [name.toLowerCase()]: value })));
+        expect.any(String), "agy", 90, 24, null, expect.objectContaining({ [key]: value })));
     }
     expect(vi.mocked(api.researchAgentPtyStart).mock.calls.at(-1)?.[5]).toEqual({
       model: "test-model", effort: "high", mode: "plan",
@@ -384,7 +384,7 @@ describe("Agent CLI drawer", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Engine" }), { target: { value: "local_ai" } });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
     fireEvent.click(screen.getByText("Send"));
-    fireEvent.click(screen.getByText("Stop"));
+    fireEvent.click(screen.getByText("Stop generating"));
     expect(cancel).toHaveBeenCalledWith(7, send.mock.calls[0][0].attemptId);
     expect(api.researchAgentRun).not.toHaveBeenCalled();
   });

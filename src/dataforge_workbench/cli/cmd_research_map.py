@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..research_map import (
     ALGORITHM_REGISTRY,
+    AUTONOMY_MODES,
     FORMAL_ENGINES,
     VALID_HANDOFF_TARGETS,
     ResearchMapStore,
@@ -29,6 +30,7 @@ from ..research_map import (
     list_negative_results,
     list_proof_receipts,
     list_sessions,
+    load_autonomy_policy,
     load_compile_artifact,
     m2n2_example,
     no_code_example,
@@ -41,6 +43,7 @@ from ..research_map import (
     run_declarative_simulation,
     run_pre_gpu_smoke_checks,
     save_compatibility_plan,
+    set_autonomy_policy,
     simulate_m2n2,
     submit_compile_analysis,
     submit_compile_codegen,
@@ -106,6 +109,8 @@ def add_research_map_subparsers(commands):
         "compile-get",
         "approve-bundle",
         "verify-run",
+        "autonomy-get",
+        "autonomy-set",
         "smoke-check",
         "hypothesis-add",
         "negative-result-add",
@@ -191,6 +196,15 @@ def add_research_map_subparsers(commands):
             continue
         if action == "formal-status":
             continue
+        if action == "autonomy-get":
+            continue
+        if action == "autonomy-set":
+            p.add_argument("--mode", required=True, choices=AUTONOMY_MODES)
+            p.add_argument("--actor", required=True)
+            p.add_argument("--max-timeout-s", type=float, default=30.0)
+            p.add_argument("--max-output-bytes", type=int, default=131_072)
+            p.add_argument("--allow-project", action="append", default=None)
+            continue
         p.add_argument("project_id")
         if action in (
             "compile-plan",
@@ -210,6 +224,8 @@ def add_research_map_subparsers(commands):
         if action == "approve-bundle":
             p.add_argument("--bundle-sha256", required=True)
             p.add_argument("--actor", required=True)
+        if action == "verify-run":
+            p.add_argument("--timeout-s", type=float, default=15.0)
         if action == "studio-handoff":
             p.add_argument("--branch", required=True)
             p.add_argument("--target", choices=VALID_HANDOFF_TARGETS, default="local_ssh")
@@ -220,6 +236,7 @@ def add_research_map_subparsers(commands):
             p.add_argument("--opt-in", action="store_true")
         if action == "skill-export":
             p.add_argument("--out-dir", required=True, type=Path)
+            p.add_argument("--overwrite", action="store_true")
         if action in ("revision-propose", "decision-upsert"):
             p.add_argument("--payload", required=True)
         if action == "revision-propose":
@@ -464,6 +481,18 @@ def _execute(args):
         return report
     if action == "formal-status":
         return {"formal_runtimes": detect_formal_runtimes()}
+    if action == "autonomy-get":
+        return load_autonomy_policy(args.workspace)
+    if action == "autonomy-set":
+        return set_autonomy_policy(
+            args.workspace,
+            args.mode,
+            args.actor,
+            max_timeout_s=args.max_timeout_s,
+            max_output_bytes=args.max_output_bytes,
+            allowed_project_ids=args.allow_project,
+            via_mcp=False,
+        )
     if action == "batch-list":
         return list_batches(args.workspace)
     if action == "skill-search":
@@ -532,7 +561,9 @@ def _execute(args):
     if action == "approve-bundle":
         return record_human_approval(args.workspace, pid, args.artifact_id, args.bundle_sha256, args.actor, via_mcp=False)
     if action == "verify-run":
-        return SandboxedResearchRunner(args.workspace).execute_verified_artifact(pid, args.artifact_id)
+        return SandboxedResearchRunner(args.workspace).execute_verified_artifact(
+            pid, args.artifact_id, timeout_s=args.timeout_s
+        )
     if action == "smoke-check":
         return run_pre_gpu_smoke_checks(_load_json_arg(args.payload))
     if action == "hypothesis-add":
@@ -609,7 +640,9 @@ def _execute(args):
     if action == "proof-list":
         return {"proofs": list_proof_receipts(args.workspace, pid)}
     if action == "skill-export":
-        return export_paper2skill(args.workspace, pid, args.out_dir)
+        return export_paper2skill(
+            args.workspace, pid, args.out_dir, overwrite=bool(getattr(args, "overwrite", False))
+        )
     if action == "simulate":
         project = store.load_project(pid)
         if not project["map"]["executable"]:

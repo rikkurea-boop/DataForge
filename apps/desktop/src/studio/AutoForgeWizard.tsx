@@ -1,5 +1,12 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import type { ProTrainingConfig, StudioExecutionMode, StudioTrainingObjective, VramEstimateResult } from "../desktopIpc";
+import { desktopIpc, type ProTrainingConfig, type StudioExecutionMode, type StudioTrainingObjective, type TrainingTargetFamily, type VramEstimateResult } from "../desktopIpc";
+import {
+  AUTOFORGE_EXPORT_FORMATS,
+  HF_TASK_GROUPS,
+  HF_TASKS,
+  isExportFormatAllowed,
+  type AutoForgeExportFormatId,
+} from "./hfTasks";
 import {
   formatAutoForgeCopy,
   getAutoForgeCopy,
@@ -109,6 +116,15 @@ export interface AutoForgeWizardProps {
   activeStage?: AutoForgeStageId | null;
   onSelectStage?: (stage: AutoForgeStageId | null) => void;
   renderStagePanel?: (stage: AutoForgeStageId) => ReactNode;
+  targetFamily?: TrainingTargetFamily;
+  onChangeTargetFamily?: (family: TrainingTargetFamily) => void;
+  exportFormat?: AutoForgeExportFormatId;
+  onChangeExportFormat?: (format: AutoForgeExportFormatId) => void;
+  servingActive?: boolean;
+  sameGpu?: boolean;
+  releasingGpu?: boolean;
+  onReleaseGpu?: () => void | Promise<void>;
+  executionOutcome?: "plan_only" | "dry_run" | "candidate_only" | "promoted" | "blocked" | null;
 }
 
 /** Pure fail-closed preflight check deriving the first blocking stop reason. */
@@ -209,11 +225,7 @@ const cardStyle: CSSProperties = {
   ...wrapBox,
   display: "flex",
   flexDirection: "column",
-  gap: "12px",
-  padding: "14px",
-  borderRadius: "10px",
-  border: "1px solid var(--border-subtle, rgba(148, 163, 184, 0.28))",
-  background: "var(--surface-elevated, rgba(15, 23, 42, 0.35))",
+  gap: "14px",
 };
 
 const rowWrap: CSSProperties = {
@@ -270,11 +282,30 @@ export function AutoForgeWizard({
   stopReason,
   onRunAutoForge,
   onCancelAutoForge,
-  simpleMode = false,
+  simpleMode: _simpleMode = false,
   activeStage,
   onSelectStage,
   renderStagePanel,
+  targetFamily,
+  onChangeTargetFamily,
+  exportFormat,
+  onChangeExportFormat,
+  servingActive = false,
+  sameGpu = false,
+  releasingGpu = false,
+  onReleaseGpu,
+  executionOutcome = null,
 }: AutoForgeWizardProps) {
+  const [taskQuery, setTaskQuery] = useState("");
+  const [openPicker, setOpenPicker] = useState<"goal" | "export" | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(() => {
+    if (targetFamily === "vlm") return "image-text-to-text";
+    if (targetFamily === "whisper") return "automatic-speech-recognition";
+    if (targetFamily === "text_seq2seq") return "translation";
+    return "text-generation";
+  });
+  const [localExportFormat, setLocalExportFormat] = useState<AutoForgeExportFormatId>(exportFormat ?? "gguf_q4_k_m");
+  const activeExportFormat = exportFormat ?? localExportFormat;
   const copy = useMemo(() => getAutoForgeCopy(language), [language]);
   const headingId = useId();
   const advancedPanelId = useId();
@@ -570,6 +601,7 @@ export function AutoForgeWizard({
     <section
       aria-labelledby={headingId}
       data-testid="autoforge-wizard"
+      className="af3-wizard-root"
       style={cardStyle}
     >
       <div style={rowWrap}>
@@ -584,13 +616,7 @@ export function AutoForgeWizard({
       <div
         role="region"
         aria-label={copy.planSectionTitle}
-        style={{
-          ...wrapBox,
-          padding: "10px 12px",
-          borderRadius: "8px",
-          border: "1px solid var(--border-subtle, rgba(148, 163, 184, 0.22))",
-          background: "rgba(15, 23, 42, 0.2)",
-        }}
+        className="af3-plan-summary"
       >
         <div style={{ ...rowWrap, marginBottom: "8px" }}>
           <strong style={{ fontSize: "0.85rem" }}>{copy.planSectionTitle}</strong>
@@ -628,8 +654,11 @@ export function AutoForgeWizard({
           </div>
           <div style={wrapBox}>
             <dt className="d5-subcopy">{copy.baseModelLabel}</dt>
-            <dd style={{ ...wrapBox, margin: "2px 0 0", fontWeight: 600 }}>
-              {baseModel.trim() || copy.baseModelMissing}
+            <dd
+              title={baseModel.trim() || copy.baseModelMissing}
+              style={{ margin: "2px 0 0", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {baseModel.trim() ? (baseModel.trim().split("/").filter(Boolean).slice(-1)[0] ?? baseModel.trim()) : copy.baseModelMissing}
             </dd>
           </div>
           <div style={wrapBox}>
@@ -647,6 +676,7 @@ export function AutoForgeWizard({
             </dd>
           </div>
         </dl>
+        <AutoForgeSettingsFinderStrip baseModel={baseModel} language={language} />
       </div>
 
       {/* Primary Action Bar */}
@@ -700,6 +730,196 @@ export function AutoForgeWizard({
           </button>
         </div>
       </div>
+
+      {/* Fail-closed gpu_release Banner when Local AI is active on same GPU */}
+      {servingActive && sameGpu && (
+        <div
+          className="af-handoff-gpu-banner"
+          role="alert"
+          data-testid="autoforge-gpu-release-banner"
+        >
+          <span>
+            {language === "vi"
+              ? "Local AI (llama-server) đang dùng VRAM trên GPU này. Hãy giải phóng VRAM trước khi huấn luyện để tránh bị dừng (gpu_release_unconfirmed)."
+              : "Local AI (llama-server) is using VRAM on this GPU. Free VRAM before training to prevent a stop (gpu_release_unconfirmed)."}
+          </span>
+          {onReleaseGpu && (
+            <button
+              type="button"
+              className="secondary-action"
+              disabled={releasingGpu || running}
+              onClick={() => void onReleaseGpu()}
+            >
+              {releasingGpu
+                ? (language === "vi" ? "Đang giải phóng…" : "Releasing…")
+                : (language === "vi" ? "Giải phóng VRAM" : "Release VRAM")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Honest plan_only outcome indicator */}
+      {executionOutcome === "plan_only" && (
+        <div className="af-handoff-plan-banner" role="status" data-testid="autoforge-plan-only-banner">
+          {language === "vi"
+            ? "Phiên này chỉ hỗ trợ lập kế hoạch (plan_only). Chưa có bộ thực thi để huấn luyện trên GPU."
+            : "This session can only create a plan (plan_only). No GPU training executor is configured."}
+        </div>
+      )}
+
+      {/* Hugging Face Tasks (6 groups · 47 tasks) & 9 Backend Export Formats */}
+      {/* Interactive 3-Card Picker Bar (Prototype 1:1 — Goal / Model / Export) */}
+      <div className="af3-picker-grid">
+        <button
+          type="button"
+          className={`af3-picker-card${openPicker === "goal" ? " is-open" : ""}`}
+          aria-expanded={openPicker === "goal"}
+          onClick={() => setOpenPicker((p) => (p === "goal" ? null : "goal"))}
+        >
+          <span className="af3-picker-kicker">
+            {language === "vi" ? "Mục tiêu huấn luyện" : "Training goal"}
+          </span>
+          <span className="af3-picker-value">
+            {(() => {
+              const cur = HF_TASKS.find((t) => t.id === selectedTaskId);
+              return cur ? (language === "vi" ? cur.labelVi : cur.labelEn) : selectedTaskId;
+            })()}
+          </span>
+          <span className="af3-picker-meta">
+            {language === "vi" ? "6 nhóm · 47 tác vụ Hugging Face" : "6 groups · 47 Hugging Face tasks"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="af3-picker-card"
+          onClick={() => onSelectStage?.("dataset_audit")}
+        >
+          <span className="af3-picker-kicker">
+            {language === "vi" ? "Chọn model" : "Base model"}
+          </span>
+          <span
+            className="af3-picker-value"
+            title={baseModel.trim() || undefined}
+          >
+            {baseModel.trim()
+              ? (baseModel.trim().split("/").filter(Boolean).slice(-1)[0] ?? baseModel.trim())
+              : (language === "vi" ? "Chưa chọn model" : "No model selected")}
+          </span>
+          <span className="af3-picker-meta">
+            {baseModel.trim()
+              ? (language === "vi" ? "Sẵn sàng huấn luyện" : "Ready for training")
+              : (language === "vi" ? "Bắt buộc (missing_base_model)" : "Required (missing_base_model)")}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`af3-picker-card${openPicker === "export" ? " is-open" : ""}`}
+          aria-expanded={openPicker === "export"}
+          onClick={() => setOpenPicker((p) => (p === "export" ? null : "export"))}
+        >
+          <span className="af3-picker-kicker">
+            {language === "vi" ? "Định dạng xuất" : "Export format"}
+          </span>
+          <span className="af3-picker-value">
+            {AUTOFORGE_EXPORT_FORMATS.find((f) => f.id === activeExportFormat)?.label ?? activeExportFormat}
+          </span>
+          <span className="af3-picker-meta">
+            {language === "vi" ? "9 định dạng backend hỗ trợ" : "9 backend presets"}
+          </span>
+        </button>
+      </div>
+
+      {openPicker === "goal" && (
+        <div className="af3-drawer" role="region" aria-label={language === "vi" ? "Chọn mục tiêu Hugging Face" : "Pick Hugging Face task"}>
+          <input
+            type="search"
+            className="af3-task-search"
+            placeholder={language === "vi" ? "Tìm tác vụ (vd: translation, whisper, vlm…)" : "Search tasks (e.g. translation, whisper, vlm…)"}
+            value={taskQuery}
+            onChange={(e) => setTaskQuery(e.currentTarget.value)}
+          />
+          <div className="af3-task-groups">
+            {HF_TASK_GROUPS.map((group) => {
+              const q = taskQuery.trim().toLowerCase();
+              const items = HF_TASKS.filter((task) => {
+                if (task.group !== group.id) return false;
+                if (!q) return true;
+                return (
+                  task.id.toLowerCase().includes(q) ||
+                  task.labelEn.toLowerCase().includes(q) ||
+                  task.labelVi.toLowerCase().includes(q)
+                );
+              });
+              if (items.length === 0) return null;
+              return (
+                <div key={group.id}>
+                  <h4 className="af3-task-group-title">{language === "vi" ? group.labelVi : group.labelEn}</h4>
+                  <div className="af3-task-list">
+                    {items.map((task) => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        disabled={!task.ready}
+                        className={`af3-task-chip${selectedTaskId === task.id ? " is-selected" : ""}`}
+                        onClick={() => {
+                          setSelectedTaskId(task.id);
+                          if (task.targetFamily) {
+                            onChangeTargetFamily?.(task.targetFamily);
+                            if (!isExportFormatAllowed(activeExportFormat, task.targetFamily)) {
+                              setLocalExportFormat("merge_lora");
+                              onChangeExportFormat?.("merge_lora");
+                            }
+                          }
+                          setOpenPicker(null);
+                        }}
+                      >
+                        <span>{language === "vi" ? task.labelVi : task.labelEn}</span>
+                        <span className={`af3-pill${task.ready ? " is-ok" : ""}`}>
+                          {task.ready
+                            ? (language === "vi" ? "Sẵn sàng" : "Ready")
+                            : (language === "vi" ? "Sắp có" : "Soon")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {openPicker === "export" && (
+        <div className="af3-drawer" role="region" aria-label={language === "vi" ? "Chọn định dạng xuất" : "Pick export format"}>
+          <div className="af3-format-grid">
+            {AUTOFORGE_EXPORT_FORMATS.map((fmt) => {
+              const allowed = isExportFormatAllowed(fmt.id, targetFamily);
+              return (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  disabled={!allowed}
+                  className={`af3-format-chip${activeExportFormat === fmt.id ? " is-selected" : ""}`}
+                  onClick={() => {
+                    setLocalExportFormat(fmt.id);
+                    onChangeExportFormat?.(fmt.id);
+                    setOpenPicker(null);
+                  }}
+                >
+                  <div>{fmt.label}</div>
+                  {!allowed && (
+                    <small style={{ color: "var(--df-text-muted)" }}>
+                      {language === "vi" ? "Chỉ LLM" : "LLM only"}
+                    </small>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Fail-closed Stop Reason Banner */}
       {stopReasonText && (
@@ -776,25 +996,8 @@ export function AutoForgeWizard({
       <div style={{ ...wrapBox, display: "flex", flexDirection: "column", gap: "8px" }}>
         <div style={rowWrap}>
           <strong style={{ fontSize: "0.86rem" }}>{copy.stagesHeading}</strong>
-          {simpleMode && (
-            <small className="d5-subcopy" style={wrapBox}>
-              {copy.clickToConfigure}
-            </small>
-          )}
         </div>
-        <ol
-          className="autoforge-stage-grid"
-          style={{
-            ...wrapBox,
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))",
-            gap: "10px",
-            alignItems: "stretch",
-            listStyle: "none",
-            margin: 0,
-            padding: 0,
-          }}
-        >
+        <ol className="autoforge-stage-grid">
           {AUTOFORGE_STAGES.map((stageId) => {
             const meta = copy.stages[stageId];
             const state = resolvedStages[stageId];
@@ -865,18 +1068,18 @@ export function AutoForgeWizard({
                       {state.reason}
                     </code>
                   )}
-                  {interactive && (
+                  {interactive && isActive && (
                     <span
                       className="d5-subcopy"
                       style={{
                         marginTop: "auto",
-                        paddingTop: "4px",
+                        paddingTop: "2px",
                         fontSize: "0.72rem",
-                        fontWeight: isActive ? 600 : 500,
-                        color: isActive ? "var(--accent-strong, #0b4a85)" : undefined,
+                        fontWeight: 600,
+                        color: "var(--accent-strong, #0b4a85)",
                       }}
                     >
-                      {isActive ? `${copy.activeStageBadge} ▾` : `${copy.clickToConfigure} ▸`}
+                      {copy.activeStageBadge} ▾
                     </span>
                   )}
                 </button>
@@ -890,20 +1093,56 @@ export function AutoForgeWizard({
             role="region"
             aria-label={copy.stages[resolvedActiveStage].label}
             data-testid={`autoforge-stage-panel-${resolvedActiveStage}`}
-            className="autoforge-inline-panel"
-            style={{
-              ...wrapBox,
-              marginTop: "4px",
-              padding: "14px",
-              borderRadius: "10px",
-              border: "1px solid var(--accent-border, rgba(15, 94, 168, 0.35))",
-              background: "var(--surface, rgba(15, 23, 42, 0.08))",
-            }}
+            className="autoforge-inline-panel" 
           >
             {renderStagePanel(resolvedActiveStage)}
           </section>
         )}
       </div>
     </section>
+  );
+}
+
+function AutoForgeSettingsFinderStrip({ baseModel, language }: { baseModel: string; language: AutoForgeLanguage }) {
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const isVi = language === "vi";
+  async function runRecommend() {
+    setBusy(true);
+    try {
+      const [sf, qp] = await Promise.allSettled([
+        desktopIpc.benchmarkSettingsFinder({ model_id: baseModel.trim() || undefined }),
+        desktopIpc.benchmarkQuantPlan({ model_id: baseModel.trim() || undefined }),
+      ]);
+      const sfVal = sf.status === "fulfilled" ? sf.value : null;
+      const qpVal = qp.status === "fulfilled" ? qp.value : null;
+      const parts: string[] = [];
+      if (sfVal) parts.push(`settings_finder: ${JSON.stringify(sfVal).slice(0, 140)}`);
+      if (qpVal) parts.push(`quant_plan: ${JSON.stringify(qpVal).slice(0, 140)}`);
+      setSummary(parts.join(" · ") || (isVi ? "Đã kiểm tra cấu hình." : "Checked configuration."));
+    } catch (err) {
+      setSummary(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="secondary-action"
+          disabled={busy}
+          onClick={() => void runRecommend()}
+        >
+          {busy
+            ? (isVi ? "Đang tính cấu hình tối ưu…" : "Finding optimal settings…")
+            : (isVi ? "Gợi ý cấu hình tối ưu (Settings Finder + Quant Plan)" : "Recommend Optimal Settings (Settings Finder + Quant Plan)")}
+        </button>
+      </div>
+      {summary && (
+        <small className="d5-subcopy" style={{ wordBreak: "break-word" }}>{summary}</small>
+      )}
+    </div>
   );
 }

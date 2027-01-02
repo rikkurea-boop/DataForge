@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelStudioPage, EvalLabPage } from "./StudioPages";
 import { DatasetsPage, ReviewPage } from "./DatasetReviewPages";
-import { SearchPage, ExportPage } from "./D5Pages";
 import { PaneErrorBoundary } from "./ErrorBoundary";
 import { WeightInspectorSection } from "./WeightVectorInspector";
 import { RunLiveTelemetryPanel } from "./ColabLiveView";
@@ -131,7 +130,7 @@ describe("Round 4 frontend regressions", () => {
     });
     render(<ModelStudioPage ready />);
     await screen.findByRole("option", { name: "Dataset (1)" });
-    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-tuning" }));
     const localCompute = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
     fireEvent.click(within(localCompute).getByRole("button", { name: "Probe Local Hardware" }));
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
@@ -203,7 +202,7 @@ describe("Round 4 frontend regressions", () => {
       return fallback(command);
     });
     render(<ModelStudioPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-tuning" }));
     fireEvent.click(await screen.findByRole("button", { name: "Configure SSH GPU" }));
     const ssh = within(screen.getByTestId("ssh-remote-panel"));
     const host = ssh.getByLabelText("Hostname or IP");
@@ -238,7 +237,7 @@ describe("Round 4 frontend regressions", () => {
     saveEvalDraft("__default__", { selectedRunId: "b", selectedVectorId: "b", exportRunId: "b", exportVectorId: "b", streamVectorId: "b", activeCell: "all" });
     view = render(<EvalLabPage ready />);
     await waitFor(() => expect(screen.getByLabelText("Adapter run to inspect")).toHaveValue("b"));
-    const selections = ["Select trained LoRA adapter", "Steering vector", "LoRA adapter run (optional)", "Steering vector to bake (optional)", "Surgery steering vector"];
+    const selections = ["Choose a trained LoRA adapter", "Steering vector", "LoRA adapter run (optional)", "Steering vector to embed in the weights (optional)", "Steering vector for weight editing"];
     for (const label of selections) {
       expect(screen.getByLabelText(label)).toHaveValue("b");
       fireEvent.change(screen.getByLabelText(label), { target: { value: "a" } });
@@ -284,24 +283,6 @@ describe("Round 4 frontend regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
     await act(async () => {});
     expect(screen.getByRole("textbox")).toHaveValue("Unsaved work");
-    expect(invokeMock.mock.calls).toHaveLength(calls);
-  });
-
-  it.each([{ name: "Search", Page: SearchPage }, { name: "Export", Page: ExportPage }])("preserves dataset page and selection across language changes: $name", async ({ Page }) => {
-    invokeMock.mockImplementation(async (command: string, payload?: { cursor?: string }) => {
-      if (command === "dataset_list") return { datasets: [dataset(payload?.cursor ? "second" : "first")], nextCursor: payload?.cursor ? null : "next" };
-      if (command === "export_prepare") return { dataset: {}, formats: [], warnings: [], splitCounts: {} };
-      return {};
-    });
-    render(<LanguageProvider><LanguageSwitch /><Page ready /></LanguageProvider>);
-    await waitFor(() => expect(screen.getByRole("button", { name: "More datasets" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "More datasets" }));
-    await screen.findByText(/second/);
-    await act(async () => {});
-    const calls = invokeMock.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
-    await act(async () => {});
-    expect(screen.getAllByText(/second/).length).toBeGreaterThan(0);
     expect(invokeMock.mock.calls).toHaveLength(calls);
   });
 

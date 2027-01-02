@@ -184,19 +184,19 @@ Cần đi trọn **tệp thô → dataset đã kiểm duyệt → LoRA / steerin
 
 ## Cài đặt
 
-### Ứng dụng Desktop (`v1.4.2`)
+### Ứng dụng Desktop (`v1.5.1`)
 
-Tải bản phát hành mới nhất tại [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) hoặc dùng liên kết trực tiếp khớp `pyproject.toml` (`1.4.2`):
+Tải bản phát hành mới nhất tại [GitHub Releases (`latest`)](https://github.com/rikkurea-boop/DataForge/releases/latest) hoặc dùng liên kết trực tiếp khớp `pyproject.toml` (`1.5.1`):
 
-| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp (`v1.4.2`) | Lưu ý lần chạy đầu |
+| Nền tảng | Kiến trúc | Bộ cài / Tải trực tiếp (`v1.5.1`) | Lưu ý lần chạy đầu |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.4.2_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
-| **Windows** | `x64` | [`DataForge_1.4.2_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64-setup.exe) · [`DataForge_1.4.2_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo, chọn **More info → Run anyway** |
-| **Linux** | `x64` (`amd64`) | [`DataForge_1.4.2_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.deb) · [`DataForge_1.4.2_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/DataForge_1.4.2_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.4.2_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
+| **macOS** | Apple Silicon (`arm64`) | [`DataForge_1.5.1_aarch64.dmg`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_aarch64.dmg) | Ký ad-hoc — chuột phải `DataForge.app` → **Open** (hoặc `xattr -cr /Applications/DataForge.app`) |
+| **Windows** | `x64` | [`DataForge_1.5.1_x64-setup.exe`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_x64-setup.exe) · [`DataForge_1.5.1_x64_en-US.msi`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_x64_en-US.msi) | Có sẵn WebView2 bootstrapper; nếu SmartScreen cảnh báo, chọn **More info → Run anyway** |
+| **Linux** | `x64` (`amd64`) | [`DataForge_1.5.1_amd64.deb`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_amd64.deb) · [`DataForge_1.5.1_amd64.AppImage`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/DataForge_1.5.1_amd64.AppImage) | `.deb`: `sudo apt install ./DataForge_1.5.1_amd64.deb` · `.AppImage`: `chmod +x` (WebKitGTK 4.1) |
 
-Kiểm tra toàn vẹn bản `v1.4.2` bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.4.2/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Luôn kiểm tra [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) để lấy bản Desktop mới nhất đã xuất bản.
+Kiểm tra toàn vẹn bản `v1.5.1` bằng [`SHA256SUMS.txt`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/SHA256SUMS.txt) và chữ ký [`SHA256SUMS.txt.minisig`](https://github.com/rikkurea-boop/DataForge/releases/download/v1.5.1/SHA256SUMS.txt.minisig) (kèm SLSA build provenance). Luôn kiểm tra [`releases/latest`](https://github.com/rikkurea-boop/DataForge/releases/latest) để lấy bản Desktop mới nhất đã xuất bản.
 
-### CLI & Gói Python (`dataforge-workbench` `1.4.2`)
+### CLI & Gói Python (`dataforge-workbench` `1.5.1`)
 
 Yêu cầu **Python 3.11+** (macOS, Linux, Windows):
 
@@ -281,7 +281,13 @@ Chạy mô hình GGUF đã xuất bằng Ollama (`ollama create my-model -f ./st
 
 ---
 
-## Có gì mới ở `v1.5.0`
+## Có gì mới ở `v1.5.1`
+
+- **Tự chủ Sandbox ngoại tuyến cho Paper2Exec:** Chính sách `sandbox_auto` (`allow_network=False`) được con người cấp phép và ký HMAC-SHA256 qua nút gạt Desktop hoặc CLI (`autonomy-get` / `autonomy-set`), chạy `unittest` thật trong OS sandbox ngoại tuyến, thu hồi fail-closed, tự ký biên lai và thăng hạng `SPEC_LOCKED → VERIFIED`, MCP chỉ đọc `autonomy_status`, và Paper2Skill `--overwrite` kèm số lượng kiểm thử đạt.
+- **Hoàn thiện Desktop UI v3/v4 & Cài đặt hợp nhất:** Hợp nhất 5 tab `UnifiedSettingsPage`, thêm `ModelsHubPage`, nâng cấp `ProLabsPage` 3 tab, căn chỉnh bảng 5 cột `RunHistory` và lưới `ForkTree` nền tối, đồng bộ theme Light/Dark/Warm Forge, cân bằng chế độ Đơn giản / Chuyên sâu và cập nhật hơn 219 chuỗi EN/VI.
+- **Sửa lỗi Paper2Exec, Paper2Skill & MCP:** Khắc phục 7 lỗi QA thực tế (MCP/ingest/decision/compatibility), sửa nạp thư mục `local_repo`, sửa import test tham chiếu, ô quyết định, tiêu đề và trích dẫn đa nguồn của Paper2Skill, cùng tăng độ ổn định CI.
+
+### Trước đó ở `v1.5.0`
 
 - **Chế độ Đơn giản / Chế độ Chuyên sâu (Simple / Pro Mode):** Chuyển nhanh giữa giao diện tối giản cho tác vụ phổ biến và chế độ Chuyên sâu đầy đủ (18 siêu tham số fine-tune, lượng tử hóa nâng cao, tách Dense → MoE và thiết kế định dạng tùy chỉnh).
 - **Chuyển đổi định dạng Model đa năng & Học công thức nén (Recipe Learner):** Hỗ trợ chuyển đổi **GGUF** (kèm dynamic `--tensor-type`), **MLX** (kèm mixed-bit `quant_predicate`), **gộp LoRA → SafeTensors**, **INT8 / NF4 / FP8**, **ONNX / CoreML**, **Diffusion FP8**, **AWQ / GPTQ / EXL2** và **Dense → MoE** (cảnh báo `NEEDS_HEALING`). Tích hợp **Recipe Learner** thuần stdlib (đọc header GGUF v2/v3, MLX/HF config, README) và **DequantizeBridge** (chốt Auto Up-bit chống lượng tử hóa kép).
@@ -290,7 +296,7 @@ Chạy mô hình GGUF đã xuất bằng Ollama (`ollama create my-model -f ./st
   - Container lossless `indexed_v1` căn hàng khối, index SHA-256 cuối tệp và khôi phục luồng SafeTensors đã kiểm chứng.
   - Python SDK thuần + bộ test conformance + adapter mẫu `DFX2` (file model không thể tự đăng ký mã thực thi).
   - Worker subprocess cô lập (`python -I`, ghim SHA-256, timeout/quota/`setrlimit`, khóa đường dẫn trong workspace).
-  - Đồng bộ CLI (`dataforge convert format-*`), MCP dưới `dataforge_eval` (giữ khóa 15 tool), **Trình thiết kế định dạng Desktop** (khớp theme Light/Dark/Amber) và bộ chọn ứng viên **Pareto** theo ngân sách.
+  - Đồng bộ CLI (`dataforge convert format-*`), MCP dưới `dataforge_eval` (18 công cụ mặc định: 17 công cụ lõi + `dataforge_research`), **Trình thiết kế định dạng Desktop** (khớp theme Light/Dark/Amber) và bộ chọn ứng viên **Pareto** theo ngân sách.
 
 ### Trước đó ở `v1.4.1`
 
@@ -307,7 +313,7 @@ Xem chi tiết tại [`CHANGELOG.md`](CHANGELOG.md) và bằng chứng phần c�
 | Mức | Phạm vi |
 | --- | --- |
 | **Stable** | Khởi tạo workspace, nhập văn bản, QA/xuất dataset, chấm quy tắc Eval Lab ngoại tuyến |
-| **Beta** | Desktop, MCP (`--cli mcp`, 15 tool phủ **96 Live IPC RPC** / 97 phương thức gồm `shutdown`), Hub, Local Serving (GGUF/HTTP), ước tính VRAM, preset, LoRA văn bản (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, xuất GGUF/HF |
+| **Beta** | Desktop, MCP (`--cli mcp`, 18 công cụ mặc định [17 công cụ lõi + `dataforge_research`] phủ **108 Live IPC RPC** / 109 phương thức gồm `shutdown`), Hub, Local Serving (GGUF/HTTP), ước tính VRAM, preset, LoRA văn bản (SFT/DPO/ORPO), MLX, CUDA, SSH, Colab, Forge Impact, xuất GGUF/HF |
 | **Experimental** | VLM, Whisper LoRA (CUDA Preview), steering, chỉnh trọng số, quét hệ số LoRA, `llm.sft_rslora.v1` |
 
 - **Bảo mật & Riêng tư:** Token OAuth chỉ nằm ở `<workspace>/.secrets/` (`0600`) và tự ẩn khỏi log; kết nối thẳng Colab cá nhân và tự tắt VM; runner bắt buộc `use_safetensors=True` và `trust_remote_code=False`; Desktop chỉ đóng gói thuần stdlib Python.

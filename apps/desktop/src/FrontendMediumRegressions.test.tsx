@@ -123,11 +123,12 @@ describe("frontend medium regressions", () => {
       opId: "refresh-a", phase: "completed", actor: "test", method: "workspace.check",
       summary: "", refreshScopes: ["studio", "jobs", "workspace"], timestamp: new Date().toISOString(),
     }));
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
-    await screen.findByText("HF Connected: account-a");
-    const tokenLabel = "Hugging Face Token (Keychain only)";
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /HF · MCP/ }));
+    await screen.findByText("Đã kết nối · @account-a");
+    const tokenLabel = "Hugging Face Token";
     fireEvent.change(screen.getByLabelText(tokenLabel), { target: { value: "hf-private-a" } });
-    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    fireEvent.click(screen.getByRole("button", { name: "Xác minh" }));
     expect(invokeMock).toHaveBeenCalledWith("studio_hf_auth", { action: "verify" });
     expect(screen.getByLabelText(tokenLabel)).toHaveValue("hf-private-a");
 
@@ -151,10 +152,10 @@ describe("frontend medium regressions", () => {
       }
     }
     await switchWorkspace("b");
-    await screen.findByText("HF Connected: account-b");
+    await screen.findByText("Đã kết nối · @account-b");
     expect(screen.getByLabelText(tokenLabel)).toHaveValue("");
     await act(async () => oldAuth.resolve(account("stale-a")));
-    expect(screen.getByText("HF Connected: account-b")).toBeInTheDocument();
+    expect(screen.getByText("Đã kết nối · @account-b")).toBeInTheDocument();
     expect(screen.getByLabelText(tokenLabel)).toHaveValue("");
     expect(screen.queryByText(/account-(a|stale-a)$/)).not.toBeInTheDocument();
     expect(JSON.stringify(getToasts())).not.toContain("stale-a");

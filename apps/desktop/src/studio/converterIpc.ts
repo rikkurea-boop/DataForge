@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { mapDesktopIpcError } from "../desktopIpc";
 import {
   DEFAULT_CONVERSION_OPTIONS,
   type CompressionRecipe,
@@ -101,7 +102,11 @@ async function invokeOrFallback<T>(
   if (!isTauriRuntime()) {
     return fallbackFactory();
   }
-  return invoke<T>(command, payload);
+  try {
+    return await invoke<T>(command, payload);
+  } catch (error) {
+    throw mapDesktopIpcError(error, true);
+  }
 }
 
 function normalizeModelFormat(raw: unknown): ModelFormat {

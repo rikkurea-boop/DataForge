@@ -914,6 +914,27 @@
           "subcommands": []
         },
         {
+          "name": "autonomy-get",
+          "options": [
+            "--json",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "autonomy-set",
+          "options": [
+            "--actor",
+            "--allow-project",
+            "--json",
+            "--max-output-bytes",
+            "--max-timeout-s",
+            "--mode",
+            "--workspace"
+          ],
+          "subcommands": []
+        },
+        {
           "name": "batch-attach",
           "options": [
             "--expected-revision",
@@ -1332,6 +1353,7 @@
           "options": [
             "--json",
             "--out-dir",
+            "--overwrite",
             "--workspace"
           ],
           "subcommands": []
@@ -1391,6 +1413,7 @@
           "options": [
             "--artifact-id",
             "--json",
+            "--timeout-s",
             "--workspace"
           ],
           "subcommands": []

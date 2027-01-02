@@ -350,3 +350,103 @@ def test_cli_compat_roundtrip(tmp_path: Path):
     got = json.loads(proc_get.stdout)
     assert got["revision"] == 1
     assert got["summary"]["incompatible"] == 1
+
+
+def test_same_step_write_write_conflict_timing_and_provenance():
+    kv_a = _method(
+        "dory2_last_loop_kv",
+        purpose="Keep only final-loop KV cache",
+        step="inference_step_2",
+        regions=[
+            WeightRegionAccess(
+                region="recurrent_attn_kv_cache",
+                access="write",
+                step="inference_step_2",
+                timing_mandatory=True,
+            )
+        ],
+    )
+    kv_b = _method(
+        "dory2_self_spec_decode",
+        purpose="Self-speculative KV cache rewriting",
+        step="inference_step_2",
+        regions=[
+            WeightRegionAccess(
+                region="recurrent_attn_kv_cache",
+                access="write",
+                step="inference_step_2",
+                timing_mandatory=True,
+            )
+        ],
+    )
+    report = analyze_method_compatibility([kv_a, kv_b])
+    pair = _find_group(report, ["dory2_last_loop_kv", "dory2_self_spec_decode"])
+    assert pair["verdict"] == "incompatible"
+    assert pair["minimal_failing_subset"] == ["dory2_last_loop_kv", "dory2_self_spec_decode"]
+    assert any(r["kind"] == "weight_region_conflict" for r in pair["reasons"])
+    assert any(rule["expr"] == "not (dory2_last_loop_kv and dory2_self_spec_decode)" for rule in pair["generated_rules"])
+
+    # Reorderable write/write -> uncertain (never hard incompatible)
+    kv_b_flex = _method(
+        "dory2_self_spec_decode",
+        purpose="Self-speculative KV cache rewriting",
+        step="inference_step_2",
+        regions=[
+            WeightRegionAccess(
+                region="recurrent_attn_kv_cache",
+                access="write",
+                step="inference_step_2",
+                timing_mandatory=False,
+            )
+        ],
+    )
+    flex_pair = _find_group(
+        analyze_method_compatibility([kv_a, kv_b_flex]),
+        ["dory2_last_loop_kv", "dory2_self_spec_decode"],
+    )
+    assert flex_pair["verdict"] == "uncertain"
+    assert any(n["kind"] == "concurrent_write_reorderable" for n in flex_pair["uncertain_notes"])
+
+    # Agent-inferred write/write -> uncertain (inferred_conflict)
+    kv_b_inf = _method(
+        "dory2_self_spec_decode",
+        purpose="Self-speculative KV cache rewriting",
+        provenance="agent_inferred",
+        step="inference_step_2",
+        regions=[
+            WeightRegionAccess(
+                region="recurrent_attn_kv_cache",
+                access="write",
+                step="inference_step_2",
+                timing_mandatory=True,
+                provenance="agent_inferred",
+            )
+        ],
+    )
+    inf_pair = _find_group(
+        analyze_method_compatibility([kv_a, kv_b_inf]),
+        ["dory2_last_loop_kv", "dory2_self_spec_decode"],
+    )
+    assert inf_pair["verdict"] == "uncertain"
+    assert any(n["kind"] == "inferred_conflict" for n in inf_pair["uncertain_notes"])
+
+    # Different steps -> compatible_sequential
+    kv_b_later = _method(
+        "dory2_self_spec_decode",
+        purpose="Self-speculative KV cache rewriting",
+        step="inference_step_3",
+        regions=[
+            WeightRegionAccess(
+                region="recurrent_attn_kv_cache",
+                access="write",
+                step="inference_step_3",
+                timing_mandatory=True,
+            )
+        ],
+    )
+    seq_pair = _find_group(
+        analyze_method_compatibility([kv_a, kv_b_later]),
+        ["dory2_last_loop_kv", "dory2_self_spec_decode"],
+    )
+    assert seq_pair["verdict"] == "compatible_sequential"
+

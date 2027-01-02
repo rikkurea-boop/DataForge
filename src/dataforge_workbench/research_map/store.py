@@ -153,12 +153,23 @@ class ResearchMapStore:
                 raise ValueError("Invalid or duplicate branch ID")
             if not isinstance(parameters_patch, dict):
                 raise TypeError("Expected parameters_patch object")
+            merged = parent["parameters"] | parameters_patch
+            decisions = project.get("decisions")
+            if isinstance(decisions, dict) and decisions:
+                from .decisions import validate_decision_selection
+
+                decision_selection = {
+                    k: v for k, v in merged.items() if k in decisions
+                }
+                validate_decision_selection(
+                    list(decisions.values()), decision_selection
+                )
             project["branches"][branch_id] = {
                 "id": branch_id,
                 "name": name,
                 "parent_branch_id": parent_branch_id,
                 "parameters_patch": parameters_patch,
-                "parameters": parent["parameters"] | parameters_patch,
+                "parameters": merged,
             }
         return project
 

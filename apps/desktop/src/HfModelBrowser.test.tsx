@@ -504,7 +504,7 @@ describe("Hugging Face model browser", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Library (1)" })).toBeVisible());
     fireEvent.click(screen.getByRole("tab", { name: "Library (1)" }));
     const library = within(await screen.findByRole("region", { name: "Pulled Library" }));
-    fireEvent.click(library.getByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(library.getByRole("button", { name: "Use as base model" }));
     await waitFor(() => expect(onSelectBaseModel).toHaveBeenCalledWith(path));
     fireEvent.click(library.getByRole("button", { name: "Import to Forge Impact" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("impact_import_artifact", { path }));
@@ -664,7 +664,7 @@ describe("Exact GGUF selection", () => {
   it.each([filePath, "missing.gguf"])("never restores cached Q8 for %s", async (target) => {
     mockLibrary([libraryItem(q8)], target);
     await openLinked(target);
-    expect(screen.queryByRole("button", { name: "Use as Base Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as base model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Import to Forge Impact" })).toBeNull();
     expect(screen.queryByText(hfBrowserStrings.en.downloaded)).toBeNull();
     if (target === "missing.gguf") expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
@@ -674,7 +674,7 @@ describe("Exact GGUF selection", () => {
     const exact = libraryItem();
     mockLibrary([libraryItem(q8), exact], filePath);
     await openLinked(filePath);
-    fireEvent.click(screen.getByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use as base model" }));
     await waitFor(() => expect(onSelectBaseModel).toHaveBeenCalledWith(exact.base_model_path));
     fireEvent.click(screen.getByRole("button", { name: "Import to Forge Impact" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("impact_import_artifact", { path: exact.artifact_path }));
@@ -691,14 +691,14 @@ describe("Exact GGUF selection", () => {
       { ...exact, artifact_path: libraryItem(q8).artifact_path },
     ], filePath);
     await openLinked(filePath);
-    expect(screen.queryByRole("button", { name: "Use as Base Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as base model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Import to Forge Impact" })).toBeNull();
   });
 
   it("fails closed when the library changed since display", async () => {
     mockLibrary([libraryItem()], filePath, [libraryItem(q8)]);
     await openLinked(filePath);
-    fireEvent.click(screen.getByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use as base model" }));
     expect(await screen.findByRole("alert")).toBeVisible();
     expect(onSelectBaseModel).not.toHaveBeenCalled();
   });
@@ -712,12 +712,12 @@ describe("Exact GGUF selection", () => {
     const select = screen.getByLabelText("Quantization or safe bundle");
     rows.push(libraryItem());
     fireEvent.click(screen.getByRole("button", { name: /^Download Quant/ }));
-    await screen.findByRole("button", { name: "Use as Base Model" });
+    await screen.findByRole("button", { name: "Use as base model" });
     fireEvent.change(select, { target: { value: "gguf:" + q8 } });
-    expect(screen.queryByRole("button", { name: "Use as Base Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as base model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Import to Forge Impact" })).toBeNull();
     fireEvent.change(select, { target: { value: "gguf:" + filePath } });
-    expect(screen.getByRole("button", { name: "Use as Base Model" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use as base model" })).toBeVisible();
   });
 
   it("redacts provenance and filename previews without changing the path or digest", async () => {
@@ -731,7 +731,7 @@ describe("Exact GGUF selection", () => {
     fireEvent.click(await screen.findByText(hfBrowserStrings.en.provenance));
     expect(document.body.textContent).not.toContain(marker);
     expect(screen.getByText(row.gguf_origin.files[0].sha256)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use as base model" }));
     await waitFor(() => expect(onSelectBaseModel).toHaveBeenCalledWith(row.base_model_path));
   });
 
@@ -747,7 +747,7 @@ describe("Exact GGUF selection", () => {
     });
     renderPanel();
     fireEvent.click(within(await search()).getByRole("button", { name: /sample-gguf/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use as base model" }));
     fireEvent.change(screen.getByLabelText("Quantization or safe bundle"), { target: { value: "gguf:" + q8 } });
     await act(async () => finish());
     expect(onSelectBaseModel).not.toHaveBeenCalled();
@@ -772,11 +772,11 @@ describe("Read-only model library fallbacks", () => {
     const tab = await screen.findByRole("tab", { name: "Library (1)" });
     fireEvent.click(within(await search()).getByRole("button", { name: /sample-gguf/ }));
     await screen.findByRole("region", { name: hfBrowserStrings.en.beforeDownload });
-    expect(screen.queryByRole("button", { name: "Use as Base Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as base model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Import to Forge Impact" })).toBeNull();
     fireEvent.click(tab);
     expect(screen.getByText(gguf.repo_id)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Use as Base Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use as base model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Import to Forge Impact" })).toBeNull();
     expect(onSelectBaseModel).not.toHaveBeenCalled();
     expect(invokeMock).not.toHaveBeenCalledWith("impact_import_artifact", expect.anything());
@@ -1150,7 +1150,7 @@ describe("Offline chat compatibility", () => {
     fireEvent.click(screen.getByText(labels.chatAlternative));
     expect(screen.getByText(/SmolLM2-135M-Instruct-Q4_K_M.gguf/)).toBeVisible();
     expect(onSelectBaseModel).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Use as Base Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use as base model" }));
     await waitFor(() => expect(onSelectBaseModel).toHaveBeenCalledWith(row.base_model_path));
     fireEvent.click(screen.getByRole("button", { name: "Import to Forge Impact" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("impact_import_artifact", { path: row.artifact_path }));

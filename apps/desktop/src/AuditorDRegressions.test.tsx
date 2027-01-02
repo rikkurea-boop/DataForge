@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvalLabPage, ModelStudioPage } from "./StudioPages";
 import { DatasetsPage, ReviewPage } from "./DatasetReviewPages";
-import { ExportPage } from "./D5Pages";
 import { HuggingFaceHubPushPanel } from "./HuggingFaceHubPanel";
 import { BottomPanel } from "./WorkbenchOverlays";
 import type { JobDetail, StudioOverview, StudioRun } from "./desktopIpc";
@@ -125,27 +124,6 @@ describe("Auditor D request ownership", () => {
     fireEvent.click(within(filters).getByRole("button", { name: "Needs review" }));
     expect(screen.getByText("Source newest")).toBeInTheDocument();
   });
-
-  it("locks export selection and pagination until the submitted dataset finishes", async () => {
-    const exporting = deferred();
-    const original = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((command: string, payload?: Record<string, string>) => command === "export_run" ? exporting.promise : original(command, payload));
-    render(<ExportPage ready />);
-    const destination = await screen.findByRole("button", { name: "Choose destination folder" });
-    await waitFor(() => expect(destination).toBeEnabled());
-    fireEvent.click(destination);
-    await screen.findByText("/tmp/out");
-    fireEvent.click(screen.getByRole("button", { name: "Export dataset" }));
-    const other = screen.getByRole("button", { name: /Dataset b/ });
-    expect(other).toBeDisabled();
-    expect(screen.getByRole("button", { name: "More datasets" })).toBeDisabled();
-    fireEvent.click(other);
-    await act(async () => exporting.resolve({ outputName: "dataforge-dataset-aaaaaaaaaaaaaaaa", qualityCeiling: "SILVER", files: ["train.jsonl"] }));
-    expect(screen.getByTestId("export-success-path")).toHaveTextContent("/tmp/out/dataforge-dataset-aaaaaaaaaaaaaaaa");
-    expect(invokeMock).toHaveBeenCalledWith("export_run", { manifestArtifactId: "a", manifestContentHash: "hash-a" });
-    fireEvent.click(other);
-    await waitFor(() => expect(screen.queryByTestId("export-success-path")).not.toBeInTheDocument());
-  });
 });
 
 describe("Auditor D Studio refresh", () => {
@@ -166,7 +144,7 @@ describe("Auditor D Studio refresh", () => {
     expect(screen.queryByRole("option", { name: "Dataset stale (1)" })).not.toBeInTheDocument();
     await act(async () => latest.resolve(overview()));
     await screen.findByRole("option", { name: "Dataset a (1)" });
-    fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Fine-tuning" }));
     fireEvent.click(screen.getByRole("tab", { name: "Fine-Tune Local" }));
     const localCompute = screen.getByRole("tabpanel", { name: "Fine-Tune Local" });
     fireEvent.click(within(localCompute).getByRole("button", { name: "Probe Local Hardware" }));
@@ -250,7 +228,7 @@ describe("Auditor D Studio refresh", () => {
       const colabSetup = within(screen.getByTestId("colab-setup-surface"));
       refresh = colabSetup.getByRole("button", { name: "Save Colab configuration" });
     } else {
-      fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Run history" }));
       const name = control === "Runs cell" ? "Run cell: Project run history" : "Refresh";
       refresh = screen.getByRole("button", { name });
     }
@@ -330,7 +308,7 @@ describe("Auditor D batch diff caching", () => {
       });
       window.location.hash = kind === "steering" ? "#/eval?vector=vector" : "#/eval";
       render(<EvalLabPage ready />);
-      const buttonName = kind === "adapter" ? "Compare Base vs Fine-tuned" : "Run A/B Comparison";
+      const buttonName = kind === "adapter" ? "Compare base and fine-tuned models" : "Run A/B Comparison";
       await waitFor(() => expect(screen.getByRole("button", { name: buttonName })).toBeInTheDocument());
       fireEvent.click(screen.getByLabelText("Batch mode (1 prompt per line, max 16 on one VM)"));
       const prompt = screen.getByPlaceholderText("Enter 1 prompt per line (up to 16 prompts) to benchmark on one Colab VM…");

@@ -112,6 +112,18 @@ _REQUEST_METHODS = frozenset(
         "secrets.status",
         "secrets.set",
         "secrets.delete",
+        "labs.list",
+        "labs.invoke",
+        "pro.multiworker.status",
+        "pro.sandbox.policy_get",
+        "pro.sandbox.audit_list",
+        "pro.sandbox.exec",
+        "benchmark.settings_finder",
+        "benchmark.quant_plan",
+        "benchmark.mlx_eval",
+        "benchmark.moe_cache_eval",
+        "benchmark.pareto_eval",
+        "benchmark.lora_merge",
         "shutdown",
     }
 )
@@ -232,6 +244,18 @@ _PAYLOAD_KEYS = {
     "secrets.status": frozenset({"workspace"}),
     "secrets.set": frozenset({"workspace", "slot", "value"}),
     "secrets.delete": frozenset({"workspace", "slot"}),
+    "labs.list": frozenset(),
+    "labs.invoke": frozenset({"module"}),
+    "pro.multiworker.status": frozenset({"workspace"}),
+    "pro.sandbox.policy_get": frozenset(),
+    "pro.sandbox.audit_list": frozenset(),
+    "pro.sandbox.exec": frozenset({"workspace", "command"}),
+    "benchmark.settings_finder": frozenset(),
+    "benchmark.quant_plan": frozenset(),
+    "benchmark.mlx_eval": frozenset(),
+    "benchmark.moe_cache_eval": frozenset(),
+    "benchmark.pareto_eval": frozenset(),
+    "benchmark.lora_merge": frozenset(),
     "shutdown": frozenset(),
 }
 _FINETUNE_PHASE_ONE_KEYS = frozenset({
@@ -372,6 +396,17 @@ _OPTIONAL_PAYLOAD_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "secrets.status": frozenset({"slot"}),
+    "labs.list": frozenset({"category", "workspace"}),
+    "labs.invoke": frozenset({"workspace", "action", "params"}),
+    "pro.sandbox.policy_get": frozenset({"workspace"}),
+    "pro.sandbox.audit_list": frozenset({"workspace", "limit"}),
+    "pro.sandbox.exec": frozenset({"dry_run", "network_policy"}),
+    "benchmark.settings_finder": frozenset({"workspace", "available_vram_gb", "model_params_b", "objective"}),
+    "benchmark.quant_plan": frozenset({"workspace", "base_model", "available_vram_gb", "target_format", "model_params_b"}),
+    "benchmark.mlx_eval": frozenset({"workspace", "model", "kv_cache", "dry_run"}),
+    "benchmark.moe_cache_eval": frozenset({"workspace", "model", "dry_run", "trace_expert_ids", "expert_size_bytes", "fast_tier_slots", "ram_tier_slots"}),
+    "benchmark.pareto_eval": frozenset({"workspace", "candidates", "dry_run"}),
+    "benchmark.lora_merge": frozenset({"workspace", "method", "adapters", "weights", "dry_run", "steps", "matrices", "task_deltas"}),
 }
 _PATH_FIELDS = frozenset({"workspace", "source", "destination_root", "destination", "path", "source_path"})
 _IDENTIFIER_FIELDS = frozenset({"materialization_id", "job_id"})
@@ -885,7 +920,7 @@ def _validate_request_field(method: str, key: str, item: str) -> None:
     if key == "suffix" and (len(item) > 12 or not item.startswith(".")):
         raise ProtocolFault("DF618")
     if key == "limit":
-        if method in {"studio.eval.results.list", "studio.bundles.list"}:
+        if method in {"studio.eval.results.list", "studio.bundles.list", "pro.sandbox.audit_list"}:
             if not 1 <= _decimal_int(item, 3) <= 200:
                 raise ProtocolFault("DF618")
         elif _decimal_int(item, 2) > (50 if method in {"dataset.page", "studio.hf.search"} else 20):
@@ -1017,6 +1052,19 @@ def parse_request(payload: bytes) -> DesktopRequest:
             if not isinstance(item, dict):
                 raise ProtocolFault("DF618")
             continue
+        if method == "labs.invoke" and key == "params" and (isinstance(item, dict) or item is None):
+            continue
+        if method.startswith(("labs.", "pro.", "benchmark.")):
+            if key in optional_keys and item in ("", None):
+                continue
+            if key in {"candidates", "adapters", "weights", "steps", "matrices", "task_deltas", "trace_expert_ids"} and isinstance(item, (list, dict)):
+                continue
+            if type(item) is bool:
+                request_payload[key] = item = "true" if item else "false"
+            elif isinstance(item, (int, float)):
+                if not math.isfinite(float(item)):
+                    raise ProtocolFault("DF618")
+                request_payload[key] = item = str(item)
         if key == "workspace" and method == "workspace.check" and item is None:
             continue
         optional_empty = _is_optional_empty_field(method, key, request_payload, optional_keys)

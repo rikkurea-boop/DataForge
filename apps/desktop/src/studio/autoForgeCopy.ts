@@ -196,27 +196,27 @@ const en: AutoForgeCopy = {
   stages: {
     dataset_audit: {
       label: "1. Dataset & Base Model",
-      description: "Import or pick a dataset, check splits, and choose the base model & objective.",
+      description: "Pick dataset, split & base model.",
       module: "bundle_dedup + split_guard",
     },
     hardware_preflight: {
-      label: "2. Hardware & GPU Release",
-      description: "Probe hardware, release Local AI GPU memory, and pick Local, SSH GPU, or GPU Cloud (Colab / Kaggle).",
+      label: "2. Hardware & GPU",
+      description: "Local, SSH GPU, or Colab / Kaggle.",
       module: "preflight + training_handoff",
     },
     train: {
       label: "3. Fine-Tune",
-      description: "Set core parameters (or Pro overrides), launch training, and monitor live progress.",
+      description: "Configure & monitor training.",
       module: "resume_contract + service_training",
     },
     export_gguf: {
       label: "4. Export & SHA-256",
-      description: "Export candidate artifact (GGUF / notebook) and verify SHA-256 digest.",
+      description: "Export GGUF & verify SHA-256.",
       module: "finetune_export + training_handoff",
     },
     forge_impact_eval: {
       label: "5. Forge Impact Gate",
-      description: "Compare candidate against baseline using Forge Impact policy and exact SHA binding.",
+      description: "Compare candidate vs. baseline.",
       module: "impact.gate",
     },
   },
@@ -373,27 +373,27 @@ const vi: AutoForgeCopy = {
   stages: {
     dataset_audit: {
       label: "1. Dữ liệu & Mô hình nền",
-      description: "Nhập hoặc chọn bộ dữ liệu, kiểm tra tách tập và chọn mô hình nền & mục tiêu.",
+      description: "Chọn bộ dữ liệu & mô hình nền.",
       module: "bundle_dedup + split_guard",
     },
     hardware_preflight: {
-      label: "2. Phần cứng & Giải phóng GPU",
-      description: "Kiểm tra phần cứng, giải phóng GPU Local AI và chọn Local, SSH GPU hoặc GPU Cloud (Colab / Kaggle).",
+      label: "2. Phần cứng & GPU",
+      description: "Chọn Local, SSH hoặc Cloud GPU.",
       module: "preflight + training_handoff",
     },
     train: {
       label: "3. Huấn luyện",
-      description: "Chỉnh thông số cơ bản (hoặc Pro), chạy tinh chỉnh và theo dõi tiến độ trực tiếp.",
+      description: "Chỉnh tham số & theo dõi tiến độ.",
       module: "resume_contract + service_training",
     },
     export_gguf: {
       label: "4. Xuất & SHA-256",
-      description: "Xuất mô hình ứng viên (GGUF / notebook) và xác minh mã băm SHA-256.",
+      description: "Xuất GGUF & xác minh SHA-256.",
       module: "finetune_export + training_handoff",
     },
     forge_impact_eval: {
       label: "5. Kiểm định Forge Impact",
-      description: "So sánh ứng viên với mô hình gốc theo chính sách Forge Impact và SHA-256.",
+      description: "So sánh ứng viên với mô hình gốc.",
       module: "impact.gate",
     },
   },

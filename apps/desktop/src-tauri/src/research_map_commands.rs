@@ -22,6 +22,14 @@ pub(super) enum Request {
     },
     SkillExport {
         out_dir: String,
+        #[serde(default)]
+        overwrite: Option<bool>,
+    },
+    AutonomyGet,
+    AutonomySet {
+        mode: String,
+        actor: String,
+        max_timeout_s: Option<f64>,
     },
     Simulate {
         algorithm_id: Option<String>,
@@ -154,6 +162,7 @@ pub(super) async fn research_map(
             | Request::UpgradeV2 { .. }
             | Request::ApproveBundle { .. }
             | Request::VerifyRun { .. }
+            | Request::AutonomySet { .. }
             | Request::HypothesisAdd { .. }
             | Request::NegativeResultAdd { .. }
             | Request::StudioHandoff { .. }
@@ -194,12 +203,29 @@ pub(super) async fn research_map(
                 ],
                 &[],
             ),
-            Request::SkillExport { out_dir } => workbench_cli_args(
+            Request::SkillExport { out_dir, overwrite } => workbench_cli_args(
                 cmd,
                 "skill-export",
                 ws,
                 [project],
                 [("--out-dir", Some(out_dir))],
+                &[("--overwrite", overwrite)],
+            ),
+            Request::AutonomyGet => workbench_cli_args(cmd, "autonomy-get", ws, [], [], &[]),
+            Request::AutonomySet {
+                mode,
+                actor,
+                max_timeout_s,
+            } => workbench_cli_args(
+                cmd,
+                "autonomy-set",
+                ws,
+                [],
+                [
+                    ("--mode", Some(mode)),
+                    ("--actor", Some(actor)),
+                    ("--max-timeout-s", max_timeout_s.map(|v| v.to_string())),
+                ],
                 &[],
             ),
             Request::Simulate {

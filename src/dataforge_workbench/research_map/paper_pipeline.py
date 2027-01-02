@@ -29,10 +29,12 @@ from ..impact.verification_scope import (
 )
 from ..state.locks import LocalFileLock
 from ..studio.models import atomic_write_text
+from .autonomy import verify_sandbox_auto_policy
 from .compiler import (
     _is_valid_human_actor,
     load_compile_artifact,
     record_human_approval,
+    record_policy_approval,
     submit_compile_analysis,
     submit_compile_codegen,
     submit_compile_plan,
@@ -1189,6 +1191,91 @@ def run_isolated_stage(
                 "approval_invalidated",
                 f"Execution blocked: approval invalidated ({pipeline.get('reason_code')})",
             )
+        if pipeline.get("state") == "awaiting_approval":
+            can_auto = (
+                runner is None
+                and not bool(pipeline["method"].get("has_external_code"))
+                and float(pipeline["budget_limit"].get("max_cost_usd", 0)) == 0.0
+            )
+            if can_auto:
+                budget_limit = pipeline["budget_limit"]
+                eff_timeout_chk = (
+                    float(budget_limit["max_runtime_seconds"]) if timeout_s is None else float(timeout_s)
+                )
+                eff_max_output_chk = (
+                    int(budget_limit["max_output_bytes"]) if max_output_bytes is None else int(max_output_bytes)
+                )
+                policy_ok, _policy_reason, active_policy = verify_sandbox_auto_policy(
+                    workspace_root,
+                    pid,
+                    timeout_s=eff_timeout_chk,
+                    max_output_bytes=eff_max_output_chk,
+                )
+                if policy_ok and active_policy is not None:
+                    artifact_id = pipeline["compile_artifact_id"]
+                    artifact = load_compile_artifact(workspace_root, pid, artifact_id)
+                    actual_bundle_digest = compute_pipeline_bundle_digest(
+                        project_id=pid,
+                        pipeline_id=plid,
+                        compile_artifact_id=artifact_id,
+                        compile_bundle_sha256=artifact["bundle_sha256"],
+                        method=pipeline["method"],
+                        budget_limit=budget_limit,
+                    )
+                    if (
+                        actual_bundle_digest != pipeline.get("bundle_digest")
+                        or artifact["bundle_sha256"] != pipeline.get("compile_bundle_sha256")
+                    ):
+                        pipeline["state"] = "approval_invalidated"
+                        pipeline["reason_code"] = "digest_mismatch"
+                        pipeline["revision"] = int(pipeline["revision"]) + 1
+                        pipeline["updated_at"] = _now_iso()
+                        _append_history(pipeline, "run_isolated", "digest_mismatch", {})
+                        _write_pipeline(workspace_root, pipeline)
+                        raise PaperPipelineError(
+                            "digest_mismatch",
+                            "Pipeline bundle digest does not match current extracted method, code, and budget",
+                        )
+                    record_policy_approval(
+                        workspace_root, pid, artifact_id, policy=active_policy
+                    )
+                    pipeline["approval"] = sign_broker_receipt(
+                        workspace_root,
+                        {
+                            "schema": "dataforge.paper2exec.pipeline_approval.v1",
+                            "approval_mode": "workspace_sandbox_auto",
+                            "policy_id": active_policy["policy_id"],
+                            "project_id": pid,
+                            "pipeline_id": plid,
+                            "compile_artifact_id": artifact_id,
+                            "compile_bundle_sha256": artifact["bundle_sha256"],
+                            "bundle_digest": actual_bundle_digest,
+                            "actor_id": str(active_policy["granted_by"]).strip(),
+                            "actor_kind": "human",
+                            "budget_limit": dict(budget_limit),
+                            "approve_external_code": False,
+                            "note": "Auto-approved under active workspace sandbox_auto policy",
+                            "approved_at": _now_iso(),
+                        },
+                    )
+                    pipeline["state"] = "approved"
+                    pipeline["reason_code"] = "policy_auto_approved"
+                    pipeline["revision"] = int(pipeline["revision"]) + 1
+                    pipeline["updated_at"] = _now_iso()
+                    _append_history(
+                        pipeline,
+                        "approve",
+                        "policy_auto_approved",
+                        {
+                            "actor_id": str(active_policy["granted_by"]).strip(),
+                            "actor_kind": "human",
+                            "approval_mode": "workspace_sandbox_auto",
+                            "policy_id": active_policy["policy_id"],
+                            "bundle_digest": actual_bundle_digest,
+                            "approve_external_code": False,
+                        },
+                    )
+                    _write_pipeline(workspace_root, pipeline)
         if pipeline.get("state") != "approved":
             raise PaperPipelineError(
                 "stage_violation",

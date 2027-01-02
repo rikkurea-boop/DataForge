@@ -9,6 +9,14 @@
     />
     <meta name="theme-color" content="#f3f5f7" />
     <title>DataForge</title>
+    <script>
+      try {
+        var t = window.localStorage.getItem("dataforge.desktop.theme.v2");
+        document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

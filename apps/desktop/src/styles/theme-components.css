@@ -1,0 +1,128 @@
+html,
+body {
+  background: var(--bg-main);
+  color: var(--text);
+}
+
+/* Segmented Toggle (dùng chung cho Đơn giản/Chuyên sâu & Sáng/Tối) */
+.df-seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  gap: 2px;
+}
+
+.df-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.df-seg-btn:hover {
+  color: var(--text);
+}
+
+.df-seg-btn.is-active {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* Cards, Inputs & Buttons */
+.df-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.df-btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  font-weight: 600;
+}
+.df-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.df-btn-secondary {
+  background: var(--bg-surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-weight: 500;
+}
+.df-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.df-input {
+  background: var(--bg-main);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+.df-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Fork Tree Dotted-Grid Canvas (Sáng & Tối tự động) */
+.fork-dot-grid {
+  background-color: var(--fork-grid-bg);
+  background-image: radial-gradient(var(--fork-grid-dot) 1.25px, transparent 1.25px);
+  background-size: 18px 18px;
+}
+
+.fork-dot-grid svg path {
+  stroke: var(--fork-edge);
+}
+
+/* Semantic Badges */
+.df-badge-accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
+}
+.df-badge-success {
+  background: var(--success-bg);
+  color: var(--success-text);
+  border: 1px solid var(--success-border);
+}
+.df-badge-warning {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border: 1px solid var(--warning-border);
+}
+.df-badge-danger {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
+}
+
+/* Scrollbar đồng bộ Dark/Light */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+}

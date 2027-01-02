@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ReviewPage } from "./DatasetReviewPages";
-import { ExportPage, SearchPage } from "./D5Pages";
 import { WeightInspectorSection } from "./WeightVectorInspector";
 import { BottomPanel, CommandPalette, ToastViewport } from "./WorkbenchOverlays";
 import { ModelStudioPage } from "./StudioPages";
@@ -169,104 +168,6 @@ describe("Team 2B review bindings and pagination", () => {
   });
 });
 
-describe("Team 2B dataset and search races", () => {
-  it.each([{ Page: SearchPage, name: "Search" }, { Page: ExportPage, name: "Export" }])("only publishes the latest dataset load ($name)", async ({ Page }) => {
-    const old = deferred(); let calls = 0;
-    const selector = Page === SearchPage ? "option" : ".d5-export-dataset strong";
-    const suffix = Page === SearchPage ? " · Verified" : "";
-    const fallback = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((c, p) => c === "dataset_list" ? ++calls === 1 ? old.promise : Promise.resolve(datasetPage("new")) : fallback(c, p));
-    render(<Page ready />);
-    act(() => refresh(["datasets"]));
-    await screen.findByText(`new${suffix}`, { selector });
-    await act(async () => old.resolve(datasetPage("old")));
-    expect(screen.getByText(`new${suffix}`, { selector })).toBeInTheDocument();
-    expect(screen.queryByText(`old${suffix}`, { selector })).not.toBeInTheDocument();
-  });
-
-  it("changes pagination history only after successful navigation", async () => {
-    const firstPage = deferred<ReturnType<typeof datasetPage>>();
-    let fail = true;
-    const fallback = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((c, p) => {
-      if (c === "dataset_list") {
-        if (!p.cursor) return firstPage.promise;
-        if (fail) return Promise.reject(new Error("failed page"));
-        return Promise.resolve(datasetPage("b"));
-      }
-      return fallback(c, p);
-    });
-    render(<SearchPage ready />);
-    const more = screen.getByRole("button", { name: "More datasets" });
-    const previous = screen.getByRole("button", { name: "Previous datasets" });
-    expect(screen.getByRole("option", { name: "No processed datasets are available yet." })).toBeInTheDocument();
-    expect(more).toBeDisabled();
-    await act(async () => firstPage.resolve(datasetPage("a", "next")));
-    await screen.findByRole("option", { name: "a · Verified" });
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
-    await screen.findByRole("alert");
-    expect(invokeMock).toHaveBeenCalledWith("dataset_list", { limit: "20", cursor: "next" });
-    expect(previous).toBeDisabled();
-    expect(screen.getByRole("option", { name: "a · Verified" })).toBeInTheDocument();
-    fail = false;
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
-    await screen.findByRole("option", { name: "b · Verified" });
-    expect(previous).toBeEnabled();
-    expect(more).toBeDisabled();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    invokeMock.mockImplementation((c, p) => c === "dataset_list" ? Promise.reject(new Error("failed back")) : fallback(c, p));
-    fireEvent.click(previous);
-    await screen.findByRole("alert");
-    expect(invokeMock).toHaveBeenLastCalledWith("dataset_list", { limit: "20", cursor: "" });
-    expect(previous).toBeEnabled();
-    expect(screen.getByRole("option", { name: "b · Verified" })).toBeInTheDocument();
-    invokeMock.mockImplementation((c, p) => c === "dataset_list" && p.cursor === ""
-      ? Promise.resolve(datasetPage("a", "next"))
-      : fallback(c, p));
-    fireEvent.click(previous);
-    await screen.findByRole("option", { name: "a · Verified" });
-    expect(invokeMock).toHaveBeenLastCalledWith("dataset_list", { limit: "20", cursor: "" });
-    expect(previous).toBeDisabled();
-    expect(more).toBeEnabled();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("preserves an in-flight search across language and dataset object refreshes", async () => {
-    const result = deferred();
-    const refreshed = deferred<ReturnType<typeof datasetPage>>();
-    let datasetLoads = 0;
-    const fallback = invokeMock.getMockImplementation()!;
-    invokeMock.mockImplementation((c, p) => {
-      if (c === "search_query") return result.promise;
-      if (c === "dataset_list" && ++datasetLoads === 2) return refreshed.promise;
-      return fallback(c, p);
-    });
-    render(<LanguageProvider><LanguageSwitch /><SearchPage ready /></LanguageProvider>);
-    await screen.findByRole("option", { name: "a · Verified" });
-    vi.useFakeTimers();
-    const viLabels = translationCatalogs().vi;
-    fireEvent.change(screen.getByLabelText("Words to find"), { target: { value: "alpha" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
-    act(() => refresh(["datasets"]));
-    expect(datasetLoads).toBe(2);
-    await act(async () => refreshed.resolve({
-      ...datasetPage("a"),
-      datasets: [{ ...dataset("a"), displayName: "Refreshed a" }],
-    }));
-    expect(screen.getByRole("option", { name: `Refreshed a · ${viLabels["export.verified"]}` })).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(221); });
-    expect(screen.getByRole("button", { name: viLabels["search.searching"] })).toBeDisabled();
-    await act(async () => result.resolve({ ...dataset("a"), datasetId: "a", results: [], page: { end: true, nextCursor: "" } }));
-    expect(screen.getByRole("button", { name: viLabels["search.search"] })).toBeEnabled();
-    expect(invokeMock.mock.calls.filter(([c]) => c === "search_query")).toHaveLength(1);
-    expect(document.querySelector(".d5-results")).toBeInTheDocument();
-  });
-});
-
 const weights = (id: string) => ({
   run_id: id, source_path: `${id}.zip`, tensor_file: "adapter.safetensors", file_bytes: 100,
   architecture_summary: `Decoder ${id}`, total_tensors: 1, total_params: 4, dtype_counts: {}, metadata: {},
@@ -386,23 +287,25 @@ describe("Team 2B clipboard feedback", () => {
     if (kind === "quickstart") {
       window.location.hash = "#/settings"; render(<App />);
       await waitFor(() => expect(screen.getByRole("button", { name: "Switch workspace" })).toHaveTextContent("workspace"));
+      fireEvent.click(screen.getByRole("tab", { name: /HF · MCP/ }));
+      fireEvent.click(screen.getByText("Cấu hình JSON thủ công", { selector: "summary" }));
     }
-    const label = { log: "Copy log", output: "Copy", preset: "Copy JSON", quickstart: "Copy Agent CLI command" }[kind];
+    const label = { log: "Copy log", output: "Copy", preset: "Copy JSON", quickstart: "Sao chép JSON" }[kind];
     const button = await screen.findByRole("button", { name: label });
     fireEvent.click(button);
     expect(writeText).toHaveBeenCalledOnce();
     expect(getToasts()).toHaveLength(0);
     await act(async () => copy.resolve());
     expect(getToasts()).toHaveLength(1);
-    const count = getToasts().length;
+    const count = getToasts().filter(toast => toast.kind !== "error").length;
     writeText.mockRejectedValueOnce(new Error("denied"));
     fireEvent.click(button);
     await act(async () => {});
-    expect(getToasts()).toHaveLength(count);
+    expect(getToasts().filter(toast => toast.kind !== "error")).toHaveLength(count);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     fireEvent.click(button);
     await act(async () => {});
-    expect(getToasts()).toHaveLength(count);
+    expect(getToasts().filter(toast => toast.kind !== "error")).toHaveLength(count);
   });
 });
 
@@ -421,23 +324,18 @@ it("resolves the current locale when the outer boundary catches a later crash", 
 });
 
 describe("Team 2B shell navigation and recovery", () => {
-  it("normalizes split panes on sidebar and direct hash navigation", async () => {
+  it("marks active routes on sidebar and direct hash navigation", async () => {
     window.location.hash = "#/sources";
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Data" });
-    fireEvent.click(screen.getByRole("button", { name: "Toggle Split View" }));
-    const secondary = await screen.findByTestId("split-secondary-pane");
-    const selector = within(secondary).getByRole("combobox", { name: "Toggle Split View" });
-    fireEvent.change(selector, { target: { value: "eval" } });
-    expect(selector).toHaveValue("eval");
+
     fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Eval Lab" }));
     await screen.findByRole("heading", { level: 1, name: "Eval Lab" });
-    expect(selector).toHaveValue("studio");
-    fireEvent.change(selector, { target: { value: "data" } });
-    expect(selector).toHaveValue("data");
+    expect(screen.getByRole("link", { name: "Eval Lab" })).toHaveAttribute("aria-current", "page");
+
     act(() => { window.location.hash = "#/jobs"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
     await screen.findByRole("heading", { level: 1, name: "Data" });
-    expect(selector).toHaveValue("studio");
+    expect(screen.getByRole("link", { name: "Data" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("import-jobs-progress")).toBeInTheDocument();
   });
 
@@ -471,7 +369,7 @@ describe("Team 2B shell navigation and recovery", () => {
       : c === "dataset_get" ? new Promise(() => {}) : fallback(c, p));
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("workspace-folder-btn")).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Command Palette" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick search" }));
     const option = await screen.findByRole("option", { name: new RegExp(manifestId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
     fireEvent.click(option);
     expect(window.location.hash).toBe(`#/datasets?dataset=${encodeURIComponent(manifestId)}`);

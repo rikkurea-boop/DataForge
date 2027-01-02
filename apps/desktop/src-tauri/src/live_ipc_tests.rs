@@ -709,7 +709,7 @@ fn schema_lists_all_routes_and_all_rpc_methods() {
     let doc = schema_document();
     let methods = doc["methods"].as_array().unwrap();
     assert_eq!(methods.len(), RPC_METHODS.len());
-    assert_eq!(methods.len(), 96);
+    assert_eq!(methods.len(), 108);
     assert!(is_valid_route("local-ai"));
     assert!(doc["routes"].as_array().unwrap().iter().any(|route| route == "impact"));
     let bake = find_method_spec("studio.weights.stream_bake").unwrap();
@@ -759,10 +759,28 @@ fn schema_lists_all_routes_and_all_rpc_methods() {
     let ft = find_method_spec("studio.finetune.launch").unwrap();
     let revision = ft.params.iter().find(|p| p.name == "model_revision").unwrap();
     assert_eq!((revision.param_type, revision.required, revision.default), ("string", false, None));
+    let labs_and_pro = [
+        "benchmark.lora_merge",
+        "benchmark.mlx_eval",
+        "benchmark.moe_cache_eval",
+        "benchmark.pareto_eval",
+        "benchmark.quant_plan",
+        "benchmark.settings_finder",
+        "labs.invoke",
+        "labs.list",
+        "pro.multiworker.status",
+        "pro.sandbox.audit_list",
+        "pro.sandbox.exec",
+        "pro.sandbox.policy_get",
+    ];
+    for name in labs_and_pro {
+        let spec = find_method_spec(name).unwrap();
+        assert_eq!(spec.destructive, name == "pro.sandbox.exec");
+    }
     let mut legacy = Vec::new();
     for method in full["methods"].as_array().unwrap() {
         let name = method["method"].as_str().unwrap();
-        if added.contains(&name) {
+        if added.contains(&name) || labs_and_pro.contains(&name) {
             continue;
         }
         assert!(method.get("readOnly").is_none());

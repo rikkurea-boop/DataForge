@@ -1,0 +1,1233 @@
+/* =========================================================================
+   DataForge UI v4 — Unified Inner Pages Design System
+   Syncs all 9 inner pages (Model Studio, AutoForge, Converter, Eval Lab,
+   Paper2Exec, Data Hub, Home, Local AI, Model Hub, Pro Labs, Forge Impact)
+   with dataforge_ui_prototype_v4.html in both Light & Indigo-Obsidian Dark.
+   Zero TUI brackets, zero nested double boxes, crisp cards & pill tabs.
+   ========================================================================= */
+
+/* 1. Shared Page Container & Typography */
+.df3-workspace .page-scroll,
+.df3-workspace > .studio-stack,
+.df3-workspace > .data-hub-shell,
+.df3-workspace > .home-content,
+.df3-workspace > .home-content-simple,
+.df3-workspace > .impact-route-wrap {
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 20px 26px 44px;
+}
+
+.df3-workspace .page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.df3-workspace .page-heading h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text, var(--text-primary));
+}
+
+/* 2. Unified Form Controls, Buttons & Badges */
+.df3-workspace .primary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.df3-workspace .primary-action:hover:not(:disabled) {
+  background: var(--accent-hover, var(--accent-strong));
+  border-color: var(--accent-hover, var(--accent-strong));
+  opacity: 1;
+}
+
+.df3-workspace .secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong, var(--line-strong));
+  background: var(--bg-surface, var(--surface));
+  color: var(--text, var(--text-primary));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.df3-workspace .secondary-action:hover:not(:disabled) {
+  background: var(--bg-hover, var(--surface-hover));
+  border-color: var(--accent-border);
+}
+
+.df3-workspace :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select,
+  textarea
+) {
+  background: var(--bg-main, var(--surface-subtle));
+  color: var(--text, var(--text-primary));
+  border: 1px solid var(--border-strong, var(--line-strong));
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 13px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.df3-workspace :is(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]),
+  select,
+  textarea
+):focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.df3-workspace .d5-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-muted, var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 3. Model Studio & Eval Lab — Pill Tabs + Clean 1-Level Cards */
+.studio-notebook-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: var(--bg-surface, var(--surface));
+  border: 1px solid var(--border, var(--line));
+  border-radius: 12px;
+  box-shadow: var(--card-shadow);
+}
+
+.studio-notebook-bar .notebook-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-notebook-bar .notebook-tab {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.studio-notebook-bar .notebook-tab:hover {
+  background: var(--bg-hover, var(--surface-hover));
+  color: var(--text, var(--text-primary));
+}
+
+.studio-notebook-bar .notebook-tab.active,
+.studio-notebook-bar .notebook-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+
+.studio-notebook-bar .notebook-runtime-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.studio-notebook-bar .notebook-action-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, var(--line));
+  background: var(--bg-surface, var(--surface));
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.studio-notebook-bar .notebook-action-btn:hover {
+  background: var(--bg-hover, var(--surface-hover));
+  color: var(--text, var(--text-primary));
+}
+
+.studio-notebook-bar .notebook-gear-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-muted, var(--text-secondary));
+}
+
+.studio-notebook-bar .notebook-gear-btn:hover,
+.studio-notebook-bar .notebook-gear-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text, var(--accent-strong));
+}
+
+/* ColabCell -> Clean Card */
+.colab-cell {
+  display: block;
+  background: var(--bg-surface, var(--surface));
+  border: 1px solid var(--border, var(--line));
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  transition: border-color 150ms ease;
+}
+
+.colab-cell:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: var(--card-shadow);
+}
+
+.colab-cell-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  background: var(--bg-subtle, var(--surface-subtle));
+  border-bottom: 1px solid var(--border-soft, var(--line-soft));
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text, var(--text-primary));
+}
+
+.colab-cell.is-collapsed .colab-cell-strip {
+  border-bottom: 0;
+}
+
+.colab-cell-strip .colab-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.colab-cell-title {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text, var(--text-primary));
+}
+
+.colab-status-badge.is-done {
+  background: var(--success-bg, var(--success-soft));
+  color: var(--success-text, var(--success-strong));
+  border-color: var(--success-border, transparent);
+}
+
+.colab-status-badge.is-active {
+  background: var(--warning-bg, var(--warning-soft));
+  color: var(--warning-text, var(--warning-strong));
+  border-color: var(--warning-border, transparent);
+}
+
+.colab-cell-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.colab-cell-body {
+  padding: 18px 20px;
+}
+
+.colab-cell.is-collapsed .colab-cell-body {
+  padding: 0;
+}
+
+/* Eliminate nested double boxes inside ColabCell */
+.colab-cell .colab-cell-body :is(
+  .d5-panel,
+  .ft-card,
+  .ft-compute-wrap,
+  .ft-multimodal-card,
+  .eval-card,
+  .studio-empty-guide,
+  .hf-explorer-shell,
+  .colab-setup-surface,
+  .wvi-surgery,
+  section.ft-tui-section,
+  .eval-tui-section
+) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin-top: 0;
+  padding: 0;
+}
+
+.colab-cell .colab-cell-body :is(.ft-tui-legend, .eval-tui-legend) {
+  margin: 0 0 8px;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text, var(--text-primary));
+}
+
+/* Fine-Tuning Compute Tabs & Launch Bar */
+.ft-compute-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ft-compute-tab {
+  padding: 12px 14px;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 12px;
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text, var(--text-primary));
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ft-compute-tab:hover:not(:disabled, .is-active) {
+  border-color: var(--accent-border);
+  background: var(--bg-hover, var(--surface-hover));
+}
+
+.ft-compute-tab.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+}
+
+.ft-launch-bar {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+}
+
+/* 4. AutoForge & Model Converter Dark/Light Harmony */
+.af3-card {
+  background: var(--bg-surface, var(--surface));
+  border-color: var(--border, var(--line));
+  box-shadow: var(--card-shadow);
+}
+
+.af3-picker-card,
+.af3-stage-btn,
+.af3-format-chip {
+  background: var(--bg-subtle, var(--surface-subtle));
+  border-color: var(--border, var(--line));
+  color: var(--text, var(--text-primary));
+}
+
+.af3-drawer {
+  background: var(--bg-surface, var(--surface));
+  border-color: var(--border-strong, var(--line-strong));
+}
+
+.af3-task-chip {
+  background: var(--bg-main, var(--surface));
+  border-color: var(--border, var(--line));
+  color: var(--text-secondary);
+}
+
+.autoforge-gpu-bar {
+  border-radius: 12px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+}
+
+.autoforge-colab-oneclick {
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+
+/* 5. Model Hub & Fork Tree (Dark + Light) */
+.mh3-fork-surface {
+  background-color: var(--fork-grid-bg, var(--bg-subtle));
+  background-image: radial-gradient(var(--fork-grid-dot, var(--border-strong)) 1.25px, transparent 1.25px);
+  background-size: 18px 18px;
+  border-color: var(--border, var(--line));
+}
+
+.hf-list-pane.hf-tui-list {
+  background: var(--bg-subtle, var(--surface-subtle));
+  border-right: 1px solid var(--border-soft, var(--line-soft));
+  border-radius: 12px 0 0 12px;
+  padding: 10px;
+}
+
+.hf-list-item {
+  border-radius: 9px;
+  border-bottom: 0;
+  padding: 9px 10px;
+}
+
+.hf-list-item.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.hf-detail-pane-wrap {
+  border-left: 0;
+}
+
+.hf-tui-detail > :is(.hf-download-card, .hf-details-card, .hf-readme-card) {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 12px;
+  background: var(--bg-surface, var(--surface));
+  padding: 16px;
+}
+
+.hf-download-card > .hf-section-head,
+.hf-details-card > h4,
+.hf-readme-card > h4 {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-muted, var(--text-secondary));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* 6. Data Hub */
+.data-hub-tabs,
+.datasets-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  margin-bottom: 12px;
+}
+
+.data-hub-tab,
+.datasets-mode-pill {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted, var(--text-secondary));
+}
+
+.data-hub-tab.is-active,
+.datasets-mode-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text, var(--accent-strong));
+  font-weight: 600;
+}
+
+.data-tui-main,
+.data-tui-config,
+.data-toolbar,
+.data-list,
+.data-detail {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 14px;
+  background: var(--bg-surface, var(--surface));
+  box-shadow: var(--card-shadow);
+  padding: 18px;
+}
+
+.data-tui-legend {
+  margin: 0 0 8px;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text, var(--text-primary));
+}
+
+.import-open-dropzone {
+  border-radius: 12px;
+  border: 1.5px dashed var(--border-strong, var(--line-strong));
+  background: var(--bg-subtle, var(--surface-subtle));
+}
+
+.import-open-dropzone:hover:not(:disabled),
+.import-open-dropzone.is-drag-over:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 7. Paper2Exec (Research Lab) */
+.research-lab {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 20px 26px 44px;
+  background: transparent;
+}
+
+.research-lab .paper2exec-card {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 14px;
+  background: var(--bg-surface, var(--surface));
+  box-shadow: var(--card-shadow);
+  padding: 18px 20px;
+}
+
+.paper2exec-status-pill[data-state="VERIFIED"] {
+  background: var(--success-bg, var(--success-soft));
+  color: var(--success-text, var(--success-strong));
+  border-color: var(--success-border, transparent);
+}
+
+.paper2exec-status-pill[data-state="SPEC_LOCKED"] {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+  border-color: var(--accent-border);
+}
+
+.paper2exec-status-pill[data-state="UNVERIFIED"],
+.paper2exec-status-pill[data-state="STALE_OR_FAILED"] {
+  background: var(--warning-bg, var(--warning-soft));
+  color: var(--warning-text, var(--warning-strong));
+  border-color: var(--warning-border, transparent);
+}
+
+/* 8. Home & Onboarding */
+.ux-action-tile,
+.ux-section-surface,
+.ux-metric-cell,
+.workflow-card,
+.project-library-item,
+.onboarding-surface {
+  border-color: var(--border, var(--line));
+  background: var(--bg-surface, var(--surface));
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
+}
+
+.ux-action-tile:hover,
+.workflow-card:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-subtle, var(--surface-elevated));
+}
+
+/* 9. Local AI Chat Workspace */
+.ai-page.ai-tui-layout {
+  background: var(--bg-main, var(--canvas));
+}
+
+.ai-tui-rail {
+  background: var(--bg-sidebar, var(--sidebar));
+  border-right: 1px solid var(--border, var(--line));
+}
+
+.ai-tui-main {
+  background: var(--bg-main, var(--canvas));
+}
+
+.ai-tui-main .ai-composer {
+  border-radius: 14px;
+  border: 1px solid var(--border-strong, var(--line));
+  background: var(--bg-surface, var(--surface));
+  padding: 10px 12px;
+  box-shadow: var(--card-shadow);
+}
+
+.ai-user {
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--text, var(--text-primary));
+}
+
+.ai-reply {
+  border-left: 2px solid var(--accent-border);
+  padding-left: 14px;
+}
+
+/* 10. Pro Labs & Forge Impact */
+.prolabs-card {
+  border-radius: 14px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-surface, var(--surface));
+  box-shadow: var(--card-shadow);
+}
+
+.impact-page .impact-step,
+.impact-page .d5-panel {
+  border-radius: 14px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-surface, var(--surface));
+  padding: 16px 18px;
+}
+
+.impact-page .wvi-kpi-card,
+.impact-output,
+.impact-verdict {
+  border-radius: 10px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+}
+
+/* 11. Tables across all inner pages */
+.record-table th,
+.eval-batch-table th,
+.wvi-heatmap-table th {
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-muted, var(--text-secondary));
+  border-bottom: 1px solid var(--border, var(--line));
+}
+
+.record-table tbody tr:hover,
+.eval-batch-table tbody tr:hover {
+  background: var(--bg-hover, var(--surface-hover));
+}
+
+/* ==========================================================================
+   10. BOTTOM STATUS BAR (FOOTER) — Synced with macOS Light & Indigo Dark
+   ========================================================================== */
+.df3-statusbar.statusbar {
+  position: relative;
+  flex: 0 0 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  z-index: 5;
+}
+
+.df3-statusbar .statusbar-workspace {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.df3-statusbar .statusbar-workspace.is-valid {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.df3-statusbar .statusbar-panel-toggle,
+.df3-statusbar .statusbar-item,
+.df3-statusbar .statusbar-version-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.df3-statusbar .statusbar-panel-toggle.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.df3-statusbar .statusbar-update-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   11. AUTOFORGE 1-LEVEL CARDS & 5-COLUMN HORIZONTAL STEPPER GRID
+   ========================================================================== */
+.af3-wizard-root {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 20px;
+}
+
+.colab-cell .af3-wizard-root {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.af3-plan-summary {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+}
+
+.autoforge-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 1080px) {
+  .autoforge-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.autoforge-inline-panel {
+  margin-top: 6px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg-subtle);
+}
+
+/* ==========================================================================
+   12. PRO LABS LIVE BACKEND DIAGNOSTICS STRIP
+   ========================================================================== */
+.prolabs-live-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.prolabs-live-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.prolabs-live-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prolabs-live-tile strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prolabs-live-tile small {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .prolabs-live-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   13. GLOBAL CARD OVERFLOW GUARDRAILS
+   ========================================================================== */
+.prolabs-card,
+.af3-picker-card,
+.autoforge-stage-card,
+.us-tile,
+.ux-metric-cell,
+.project-library-item {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.af3-picker-value,
+.af3-picker-meta,
+.us-meta,
+.home-kpi-sub {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   14. RUN HISTORY TABLE & FORK HARMONY (v4 Prototype 1:1)
+   ========================================================================== */
+.rh-header-bar {
+  margin-bottom: 10px;
+}
+
+.rh-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rh-title-group .ft-tui-legend {
+  margin: 0 !important;
+}
+
+.rh-fork-trigger {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent-border) !important;
+  color: var(--accent-text, var(--accent-strong)) !important;
+  font-weight: 600 !important;
+}
+
+.rh-fork-trigger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  border-color: var(--accent) !important;
+}
+
+.rh-search-row {
+  margin-bottom: 12px;
+}
+
+.rh-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+}
+
+.rh-table-head {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.15fr) minmax(185px, 1.15fr) minmax(190px, 1.4fr) 215px;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  border: 1px solid var(--border, var(--line));
+  border-bottom: 0;
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rh-head-actions {
+  text-align: right;
+}
+
+.studio-run-list.rh-table-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 0 0 10px 10px;
+  overflow: hidden;
+  background: var(--bg-surface, var(--surface));
+}
+
+.studio-run-item.rh-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  box-sizing: border-box;
+  gap: 8px;
+  padding: 11px 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border-soft, var(--line-soft));
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.studio-run-item.rh-row:last-child {
+  border-bottom: 0;
+}
+
+.studio-run-item.rh-row:hover {
+  background: var(--bg-hover, var(--surface-hover));
+}
+
+.rh-row-main {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.15fr) minmax(185px, 1.15fr) minmax(190px, 1.4fr) 215px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.rh-col-id,
+.rh-col-status,
+.rh-col-model,
+.rh-col-actions {
+  min-width: 0;
+}
+
+.rh-run-id {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, var(--text-primary));
+}
+
+.rh-col-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rh-kind-pill,
+.rh-status-pill,
+.rh-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  color: var(--text-secondary);
+}
+
+.rh-kind-pill {
+  font-family: var(--font-mono);
+}
+
+.rh-status-pill.is-ok {
+  background: var(--success-bg, var(--success-soft));
+  color: var(--success-text, var(--success-strong));
+  border-color: var(--success-border, transparent);
+}
+
+.rh-status-pill.is-err {
+  background: var(--danger-bg, rgba(239, 68, 68, 0.12));
+  color: var(--danger-text, var(--danger-strong));
+  border-color: var(--danger-border, rgba(239, 68, 68, 0.3));
+}
+
+.rh-status-pill.is-run {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent-strong));
+  border-color: var(--accent-border);
+}
+
+.rh-col-model {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rh-model-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text, var(--text-primary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rh-run-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted, var(--text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rh-col-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rh-btn {
+  min-height: 28px !important;
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  border-radius: 7px !important;
+  white-space: nowrap;
+}
+
+.rh-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 34%, transparent);
+  background: color-mix(in srgb, var(--danger-strong) 8%, transparent);
+  color: var(--danger-text, var(--danger-strong));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rh-error-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rh-error-toggle {
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 36%, transparent);
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rh-error-toggle:hover {
+  background: color-mix(in srgb, var(--danger-strong) 14%, transparent);
+}
+
+.rh-inline-alert {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.studio-run-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+  font-size: 12px;
+}
+
+.rh-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.rh-evidence-data code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.studio-run-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rh-setting-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft, var(--line-soft));
+  background: var(--bg-surface, var(--surface));
+  font-size: 11.5px;
+}
+
+.rh-setting-chip span {
+  color: var(--text-muted, var(--text-secondary));
+}
+
+.rh-setting-chip code {
+  font-family: var(--font-mono);
+  color: var(--text, var(--text-primary));
+}
+
+.rh-evidence-paths,
+.rh-evidence-error,
+.rh-evidence-telemetry,
+.rh-evidence-eval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft, var(--line-soft));
+}
+
+.rh-evidence-paths .studio-path {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.rh-error-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 28%, transparent);
+  background: var(--bg-surface, var(--surface));
+  color: var(--danger-text, var(--danger-strong));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.rh-evidence-eval p {
+  margin: 0;
+}
+
+.rh-more-row {
+  margin-top: 10px;
+  display: flex;
+  justify-content: center;
+}
+
+.run-compare-section {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.run-compare-trigger {
+  width: auto;
+}
+
+.run-compare-card {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border, var(--line));
+  background: var(--bg-subtle, var(--surface-subtle));
+}
+
+@media (max-width: 960px) {
+  .rh-table-head {
+    display: none;
+  }
+  .studio-run-list.rh-table-list {
+    border-radius: 10px;
+  }
+  .rh-row-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .rh-col-actions {
+    justify-content: flex-start;
+  }
+}
+
+/* Eval Lab adapter list path truncation */
+.eval-lab .studio-run-list .studio-run-item .studio-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}

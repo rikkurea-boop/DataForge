@@ -1,6 +1,97 @@
 {
-  "method_count": 97,
+  "method_count": 109,
   "methods": [
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "benchmark.lora_merge",
+      "mutates": true,
+      "optional_keys": [
+        "adapters",
+        "dry_run",
+        "matrices",
+        "method",
+        "steps",
+        "task_deltas",
+        "weights",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "benchmark.mlx_eval",
+      "mutates": false,
+      "optional_keys": [
+        "dry_run",
+        "kv_cache",
+        "model",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "benchmark.moe_cache_eval",
+      "mutates": false,
+      "optional_keys": [
+        "dry_run",
+        "expert_size_bytes",
+        "fast_tier_slots",
+        "model",
+        "ram_tier_slots",
+        "trace_expert_ids",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "benchmark.pareto_eval",
+      "mutates": false,
+      "optional_keys": [
+        "candidates",
+        "dry_run",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "benchmark.quant_plan",
+      "mutates": false,
+      "optional_keys": [
+        "available_vram_gb",
+        "base_model",
+        "model_params_b",
+        "target_format",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "benchmark.settings_finder",
+      "mutates": false,
+      "optional_keys": [
+        "available_vram_gb",
+        "model_params_b",
+        "objective",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
     {
       "internal_sidecar_only": false,
       "lane": "write",
@@ -239,6 +330,33 @@
     {
       "internal_sidecar_only": false,
       "lane": "write",
+      "method": "labs.invoke",
+      "mutates": true,
+      "optional_keys": [
+        "action",
+        "params",
+        "workspace"
+      ],
+      "required_keys": [
+        "module"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "labs.list",
+      "mutates": false,
+      "optional_keys": [
+        "category",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
       "method": "plugin.capability.install",
       "mutates": true,
       "optional_keys": [],
@@ -356,6 +474,55 @@
         "revision"
       ],
       "requires_workspace": false
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "pro.multiworker.status",
+      "mutates": false,
+      "optional_keys": [],
+      "required_keys": [
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "pro.sandbox.audit_list",
+      "mutates": false,
+      "optional_keys": [
+        "limit",
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "write",
+      "method": "pro.sandbox.exec",
+      "mutates": true,
+      "optional_keys": [
+        "dry_run",
+        "network_policy"
+      ],
+      "required_keys": [
+        "command",
+        "workspace"
+      ],
+      "requires_workspace": true
+    },
+    {
+      "internal_sidecar_only": false,
+      "lane": "read",
+      "method": "pro.sandbox.policy_get",
+      "mutates": false,
+      "optional_keys": [
+        "workspace"
+      ],
+      "required_keys": [],
+      "requires_workspace": true
     },
     {
       "internal_sidecar_only": false,

@@ -484,3 +484,315 @@ def test_fractional_competition_and_generic_routing():
     )
     assert result["symbol_code_map"]["n_i"] == "group_sizes"
     assert result["loss"] == 2.5 and result["macro"] == 2
+
+
+def test_store_and_cli_branch_enforce_decision_constraints(tmp_path, capsys):
+    store = rm.ResearchMapStore(tmp_path)
+    proj = store.create_project(rm.no_code_example())
+    pid = proj["id"]
+    rm.upsert_decision(
+        tmp_path,
+        pid,
+        {
+            "id": "loop_count",
+            "label": "Loop count",
+            "choices": [1, 2, 4],
+            "default_choice": 2,
+        },
+    )
+    rm.upsert_decision(
+        tmp_path,
+        pid,
+        {
+            "id": "kv_cache_policy",
+            "label": "KV cache policy",
+            "choices": ["last_loop", "per_loop"],
+            "default_choice": "last_loop",
+        },
+    )
+    rm.upsert_decision(
+        tmp_path,
+        pid,
+        {
+            "id": "self_speculative",
+            "label": "Self-speculative decoding",
+            "choices": [False, True],
+            "default_choice": False,
+            "constraints": [
+                "(not self_speculative) or (loop_count == 4 and kv_cache_policy == 'per_loop')"
+            ],
+        },
+    )
+
+    with pytest.raises(ValueError, match="Invalid selection for self_speculative"):
+        store.create_branch(
+            pid,
+            "main",
+            "invalid-spec-k2",
+            "Invalid",
+            {"loop_count": 2, "kv_cache_policy": "last_loop", "self_speculative": True},
+        )
+    assert "invalid-spec-k2" not in store.load_project(pid)["branches"]
+
+    rc = main(
+        [
+            "research-map",
+            "branch",
+            pid,
+            "--workspace",
+            str(tmp_path),
+            "--parent",
+            "main",
+            "--branch-id",
+            "cli-invalid",
+            "--name",
+            "Invalid CLI",
+            "--params",
+            json.dumps(
+                {"loop_count": 2, "kv_cache_policy": "last_loop", "self_speculative": True}
+            ),
+            "--json",
+        ]
+    )
+    err_payload = json.loads(capsys.readouterr().out)
+    assert rc == 2
+    assert "Invalid selection for self_speculative" in err_payload["error"]
+    assert "cli-invalid" not in store.load_project(pid)["branches"]
+
+    valid = store.create_branch(
+        pid,
+        "main",
+        "valid-spec-k4",
+        "Valid k4",
+        {"loop_count": 4, "kv_cache_policy": "per_loop", "self_speculative": True},
+    )
+    assert "valid-spec-k4" in valid["branches"]
+
+    # Inherited constraint check: overriding only loop_count from valid-spec-k4 must fail.
+    with pytest.raises(ValueError, match="Invalid selection for self_speculative"):
+        store.create_branch(
+            pid,
+            "valid-spec-k4",
+            "inherited-invalid",
+            "Inherited invalid",
+            {"loop_count": 2},
+        )
+    assert "inherited-invalid" not in store.load_project(pid)["branches"]
+
+
+def test_paper2skill_reference_test_imports_run_standalone(tmp_path, project):
+    import subprocess
+    import sys
+
+    store = rm.ResearchMapStore(tmp_path)
+    pid = project["id"]
+    store.upgrade_project_to_v2(pid, "algo.deterministic")
+
+    comp_dir = store._path(pid, ".compile")
+    comp_dir.mkdir(parents=True, exist_ok=True)
+    (comp_dir / "dory2-multisource-deploy-v2.json").write_text(
+        json.dumps(
+            {
+                "artifact_id": "dory2-multisource-deploy-v2",
+                "state": "awaiting_approval",
+                "bundle_sha256": "deadbeef",
+                "plan": {"goal": "Combine arXiv math."},
+                "script_text": (
+                    "def effective_depth(k: int) -> int:\n"
+                    "    return 28 + 24 * k\n"
+                ),
+                "test_text": (
+                    '"""Aliased import test."""\n'
+                    "from __future__ import annotations\n\n"
+                    "from dory2_multisource_deploy import effective_depth\n\n"
+                    "def test_depth():\n"
+                    "    assert effective_depth(2) == 76\n"
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (comp_dir / "modular-rag-router.json").write_text(
+        json.dumps(
+            {
+                "artifact_id": "modular-rag-router",
+                "state": "verified",
+                "bundle_sha256": "cafebabe",
+                "plan": {"summary": "Hybrid router."},
+                "script_text": (
+                    "def rrf_score(rank: int) -> float:\n"
+                    "    return 1.0 / (60 + rank)\n"
+                ),
+                "test_text": (
+                    "from modular_rag_router import rrf_score\n\n"
+                    "def test_rrf():\n"
+                    "    assert rrf_score(0) > 0\n"
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = tmp_path / "exported_skill"
+    result = rm.export_paper2skill(tmp_path, pid, out)
+    assert "references/dory2_multisource_deploy_v2.py" in result["files"]
+    assert "references/test_dory2_multisource_deploy_v2.py" in result["files"]
+    assert "references/modular_rag_router.py" in result["files"]
+    assert "references/test_modular_rag_router.py" in result["files"]
+
+    for test_name in (
+        "test_dory2_multisource_deploy_v2.py",
+        "test_modular_rag_router.py",
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", str(out / "references" / test_name)],
+            cwd=tmp_path,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, f"{test_name} failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_paper2skill_scalar_decisions_and_goal_and_description(tmp_path, project):
+    long_title = (
+        "Dory2.0 4B: A Looped Language Model That Teaches Itself "
+        "With Multi-Source Evidence Contracts and Benchmarks (arXiv:2612.47240)"
+    )
+    project["map"]["title"] = long_title
+    project["decisions"] = {
+        "loop_count": {
+            "id": "loop_count",
+            "label": "Inference loop count (k) per token",
+            "default_choice": 2,
+            "choices": [1, 2, 3, 4],
+            "rationale": "Sweet spot.",
+        },
+        "self_speculative": {
+            "id": "self_speculative",
+            "label": "Enable self-speculative decoding",
+            "default_choice": False,
+            "choices": [False, True],
+            "rationale": "Requires vLLM.",
+        },
+    }
+    bundle = rm.build_paper2skill_bundle(
+        project,
+        compile_artifacts=[
+            {
+                "artifact_id": "dory2-multisource-deploy-v2",
+                "state": "awaiting_approval",
+                "bundle_sha256": "abc",
+                "plan": {"goal": "Combine arXiv math."},
+                "script_text": "def f(): return 1\n",
+            }
+        ],
+    )
+    skill_md = bundle["SKILL.md"]
+    assert "| `2` | `1`, `2`, `3`, `4` |" in skill_md
+    assert "| `False` | `False`, `True` |" in skill_md
+    assert "| `` |" not in skill_md
+    assert "- **Summary:** Combine arXiv math." in skill_md
+    desc_line = next(
+        line for line in skill_md.splitlines() if line.startswith("description:")
+    )
+    assert desc_line.endswith('verified reference operators."')
+
+
+def test_paper2skill_citations_sections_source_ids_and_redaction(tmp_path, project):
+    project["map"]["sources"] = [
+        {
+            "id": "ref-1",
+            "title": "Dory2.0 Paper",
+            "url": "https://github.com/NVIDIA-NeMo/RL}}",
+        },
+        {
+            "id": "ref-2",
+            "title": "Dory2.0 Paper",
+            "url": "https://huggingface.co/Qwen/Qwen3.5-4B}",
+        },
+        {
+            "id": "ref-3",
+            "title": "Dory2.0 Paper",
+            "url": "",
+        },
+        {
+            "id": "ref-4",
+            "title": "Dory2.0 Paper",
+            "url": "not-a-url",
+        },
+        {
+            "id": "ref-5",
+            "title": "Empty Stub",
+            "url": "",
+        },
+        {
+            "id": "ref-6",
+            "title": "Empty Stub",
+            "url": "",
+        },
+        {
+            "id": "ref-7",
+            "title": "Secret Leak",
+            "url": "https://github.com/org/.secrets/repo",
+            "notes": ".secrets",
+        },
+        {
+            "id": "ref-8",
+            "title": "Path /Users/alice/secret Leak",
+            "url": "https://github.com/org/repo",
+        },
+    ]
+    bundle = rm.build_paper2skill_bundle(
+        project,
+        fidelity_records=[
+            {
+                "claim_id": "claim_arch",
+                "math_anchors": [
+                    {
+                        "id": "eq-gdp",
+                        "raw_tex": "o_t = S^T q_t",
+                        "normalized_text": "o_t = S^T q_t",
+                        "evidence_ids": ["ev-1", "ev-2", "ev-3"],
+                    }
+                ],
+                "evidence_spans": [
+                    {
+                        "id": "ev-1",
+                        "source_id": "arXiv:2612.47240v1",
+                        "section": "Section 2.1 & Figure 2(b)",
+                        "page": 4,
+                    },
+                    {
+                        "id": "ev-2",
+                        "source_id": "research.nvidia.com/labs/nemotron/dory2.0/",
+                        "section": "Long-context & RLVR",
+                    },
+                    {
+                        "id": "ev-3",
+                        "source_id": "hf:nvidia/Dory2/config.json",
+                        "section": "Model Configuration",
+                    },
+                ],
+            }
+        ],
+    )
+    skill_md = bundle["SKILL.md"]
+    manifest = json.loads(bundle["paper2skill.manifest.json"])
+    cites = manifest["citations"]
+    urls = {c.get("url") for c in cites if c.get("url")}
+    ids = {c.get("id") for c in cites}
+
+    assert "Section 2.1 & Figure 2(b)" in skill_md
+    assert "arXiv:2612.47240v1" in ids
+    assert "research.nvidia.com/labs/nemotron/dory2.0/" in ids
+    assert "hf:nvidia/Dory2/config.json" in ids
+    assert "https://github.com/NVIDIA-NeMo/RL" in urls
+    assert "https://huggingface.co/Qwen/Qwen3.5-4B" in urls
+    # Duplicate empty stubs collapsed to at most 1 for "Empty Stub" and 0 for "Dory2.0 Paper" (has richer rows).
+    assert sum(1 for c in cites if c.get("title") == "Empty Stub") == 1
+    assert sum(1 for c in cites if c.get("title") == "Dory2.0 Paper" and not c.get("url")) == 0
+    assert ".secrets" not in skill_md
+    assert "/Users/alice/secret" not in skill_md
+    assert ".secrets" not in bundle["paper2skill.manifest.json"]
+    assert "/Users/alice/secret" not in bundle["paper2skill.manifest.json"]

@@ -10,6 +10,7 @@ pub(crate) const RESEARCH_ACTIONS: &[&str] = &[
     "session_register",
     "session_heartbeat",
     "capabilities",
+    "autonomy_status",
     "project_list",
     "project_get",
     "evidence_submit",
@@ -41,12 +42,14 @@ pub(crate) const RESEARCH_ACTIONS: &[&str] = &[
     "compat_get",
     "compat_analyze",
     "compat_constraints",
+    "project_ingest",
+    "upgrade_v2",
 ];
 
 pub(crate) fn research_tool_definitions() -> Value {
     json!([{
         "name": RESEARCH_TOOL_NAME,
-        "description": "Inspect and update Paper2Exec projects. Register with payload.agent_name, then send session_id heartbeats. For contract_submit use claim_id and record, for evidence_submit use claim_id and evidence_spans. For research_tool send project_id and payload.operation=catalog to discover operations, then payload.operation and payload.inputs. Use fork_history with the workspace project_id, fork_inspect with payload.checkpoint_id, fork_branch with payload.checkpoint_id, new_branch_name and fencing_token. Human approval, model serving and receipt signing are forbidden.",
+        "description": "Inspect and update Paper2Exec projects. Register with payload.agent_name, then send session_id heartbeats. Check autonomy_status to see whether human-granted sandbox_auto is active; when active, verification_request auto-approves within policy, runs offline sandbox tests, signs receipts, and promotes eligible claims. skill_export accepts optional payload.overwrite=true. Use project_ingest with project_id and payload.source (optional title, repo, text) to create a project, and upgrade_v2 with optional payload.profile to enable v2 contracts. For contract_submit use claim_id and record, for evidence_submit use claim_id and evidence_spans. For research_tool send project_id and payload.operation=catalog to discover operations, then payload.operation and payload.inputs. Use fork_history with the workspace project_id, fork_inspect with payload.checkpoint_id, fork_branch with payload.checkpoint_id, new_branch_name and fencing_token. Human approval, model serving and receipt signing are forbidden.",
         "inputSchema": {
             "type": "object", "additionalProperties": false, "required": ["action"],
             "properties": {
@@ -98,7 +101,7 @@ pub(crate) fn handle_research_tool_call(
         Ok::<Value, String>(output)
     };
     let action = args["action"].as_str().ok_or("Missing research action")?;
-    if matches!(action, "approve_bundle" | "sign_receipt" | "broker_sign") {
+    if matches!(action, "approve_bundle" | "sign_receipt" | "broker_sign" | "autonomy_set") {
         return Err("Human-only approval or broker signing is forbidden".into());
     }
     if !RESEARCH_ACTIONS.contains(&action) {
@@ -265,7 +268,26 @@ pub(crate) fn handle_research_tool_call(
         }
         return public_result(&argv);
     }
+    if action == "project_ingest" {
+        let pid = project.ok_or("Missing project_id")?;
+        let source = field("source")?;
+        let mut argv = base("ingest");
+        argv.push(source);
+        argv.extend(["--project-id".into(), pid.into()]);
+        if payload.get("title").is_some() {
+            argv.extend(["--title".into(), field("title")?]);
+        }
+        if payload.get("repo").is_some() {
+            argv.extend(["--repo".into(), field("repo")?]);
+        }
+        if let Some(raw_text) = payload.get("text") {
+            let text = raw_text.as_str().ok_or("Missing or invalid text")?;
+            argv.push(format!("--text={text}"));
+        }
+        return public_result(&argv);
+    }
     let cmd = match action {
+        "autonomy_status" => "autonomy-get",
         "project_list" => "list-projects",
         "project_get" | "run_get" => "inspect",
         "contract_submit" | "evidence_submit" => "fidelity-put",
@@ -277,7 +299,7 @@ pub(crate) fn handle_research_tool_call(
         _ => action,
     };
     let mut argv = base(&cmd.replace('_', "-"));
-    if action != "project_list" && action != "batch_list" {
+    if action != "project_list" && action != "batch_list" && action != "autonomy_status" {
         argv.push(project.ok_or("Missing project_id")?.into());
     }
     if action == "run_get" {
@@ -293,7 +315,7 @@ pub(crate) fn handle_research_tool_call(
         return Err("revision_propose requires expected_revision".into());
     }
     let flags: &[&str] = match action {
-        "project_list" | "project_get" | "batch_list" | "batch_get" | "compat_get" => &[],
+        "project_list" | "project_get" | "batch_list" | "batch_get" | "compat_get" | "upgrade_v2" | "autonomy_status" => &[],
         "compat_analyze" => {
             if !payload["methods"].is_array() {
                 return Err("compat_analyze requires payload.methods array".into());
@@ -408,8 +430,36 @@ pub(crate) fn handle_research_tool_call(
     if matches!(action, "compile_analysis" | "compile_codegen") {
         argv.extend(["--payload".into(), payload.to_string()]);
     }
+    if action == "skill_export" {
+        if let Some(val) = payload.get("overwrite") {
+            match val.as_bool() {
+                Some(true) => argv.push("--overwrite".into()),
+                Some(false) => (),
+                None => return Err("overwrite must be a boolean".into()),
+            }
+        }
+    }
+    if action == "verification_request" {
+        if let Some(val) = payload.get("timeout_s") {
+            let t = val
+                .as_f64()
+                .filter(|n| n.is_finite() && (1.0..=120.0).contains(n))
+                .ok_or("timeout_s must be a finite number between 1 and 120")?;
+            argv.extend(["--timeout-s".into(), t.to_string()]);
+        }
+    }
     if action == "implementation_get" && payload.get("artifact_id").is_some() {
         argv.extend(["--artifact-id".into(), field("artifact_id")?]);
+    }
+    if action == "upgrade_v2" && payload.get("profile").is_some() {
+        let profile = field("profile")?;
+        if !matches!(
+            profile.as_str(),
+            "algo.deterministic" | "ml.train_merge" | "eval.benchmark"
+        ) {
+            return Err("Invalid verification profile".into());
+        }
+        argv.extend(["--profile".into(), profile]);
     }
     for (a, key) in [
         ("preview", "compare_to"),
@@ -480,7 +530,7 @@ mod tests {
     }
     #[test]
     fn forbidden_actions() {
-        for action in ["approve_bundle", "sign_receipt", "broker_sign"] {
+        for action in ["approve_bundle", "sign_receipt", "broker_sign", "autonomy_set"] {
             assert!(handle_research_tool_call(
                 Path::new("."),
                 &json!({"action":action}),
@@ -489,6 +539,58 @@ mod tests {
             .unwrap_err()
             .contains("forbidden"));
         }
+    }
+
+    #[test]
+    fn autonomy_status_and_export_overwrite_and_verify_timeout_route() {
+        let reply = handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "autonomy_status"}),
+            |argv| {
+                assert_eq!(argv, ["research-map", "autonomy-get", "--workspace", ".", "--json"]);
+                Ok(json!({"mode": "sandbox_auto", "active": true, "broker_signature": {"mac": "hidden"}}))
+            },
+        )
+        .unwrap();
+        assert_eq!(reply, json!({"mode": "sandbox_auto", "active": true}));
+
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "skill_export", "project_id": "p1", "payload": {"out_dir": "/tmp/s", "overwrite": true}}),
+            |argv| {
+                assert_eq!(
+                    argv,
+                    ["research-map", "skill-export", "--workspace", ".", "--json", "p1", "--out-dir", "/tmp/s", "--overwrite"]
+                );
+                Ok(json!({"files": {}}))
+            },
+        )
+        .unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "skill_export", "project_id": "p1", "payload": {"out_dir": "/tmp/s", "overwrite": "yes"}}),
+            |_| panic!(),
+        )
+        .is_err());
+
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "verification_request", "project_id": "p1", "payload": {"artifact_id": "a1", "timeout_s": 45}}),
+            |argv| {
+                assert_eq!(
+                    argv,
+                    ["research-map", "verify-run", "--workspace", ".", "--json", "p1", "--artifact-id", "a1", "--timeout-s", "45"]
+                );
+                Ok(json!({"verified": true}))
+            },
+        )
+        .unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "verification_request", "project_id": "p1", "payload": {"artifact_id": "a1", "timeout_s": 999}}),
+            |_| panic!(),
+        )
+        .is_err());
     }
     #[test]
     fn reject_secrets_and_signatures() {
@@ -667,6 +769,94 @@ mod tests {
     }
 
     #[test]
+    fn project_ingest_and_upgrade_v2_route_and_validate() {
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({
+                "action": "project_ingest",
+                "project_id": "p1",
+                "payload": {
+                    "source": "/tmp/paper.pdf",
+                    "title": "Paper",
+                    "text": "- bullet"
+                }
+            }),
+            |argv| {
+                assert_eq!(
+                    argv,
+                    [
+                        "research-map",
+                        "ingest",
+                        "--workspace",
+                        ".",
+                        "--json",
+                        "/tmp/paper.pdf",
+                        "--project-id",
+                        "p1",
+                        "--title",
+                        "Paper",
+                        "--text=- bullet",
+                    ]
+                );
+                Ok(json!({"id": "p1", "store_version": "1.0"}))
+            },
+        )
+        .unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "project_ingest", "project_id": "p1", "payload": {}}),
+            |_| panic!(),
+        )
+        .is_err());
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "project_ingest", "project_id": "p1", "payload": {"source": ".secrets/a.pdf"}}),
+            |_| panic!(),
+        )
+        .is_err());
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "project_ingest", "project_id": "p1", "expected_revision": 1, "payload": {"source": "/tmp/a.pdf"}}),
+            |_| panic!(),
+        )
+        .is_err());
+
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "upgrade_v2", "project_id": "p1"}),
+            |argv| {
+                assert_eq!(argv, ["research-map", "upgrade-v2", "--workspace", ".", "--json", "p1"]);
+                Ok(json!({"id": "p1", "store_version": "2.0"}))
+            },
+        )
+        .unwrap();
+        handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "upgrade_v2", "project_id": "p1", "payload": {"profile": "ml.train_merge"}}),
+            |argv| {
+                assert_eq!(
+                    argv,
+                    ["research-map", "upgrade-v2", "--workspace", ".", "--json", "p1", "--profile", "ml.train_merge"]
+                );
+                Ok(json!({"id": "p1", "store_version": "2.0"}))
+            },
+        )
+        .unwrap();
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "upgrade_v2", "project_id": "p1", "payload": {"profile": "invalid"}}),
+            |_| panic!(),
+        )
+        .is_err());
+        assert!(handle_research_tool_call(
+            Path::new("."),
+            &json!({"action": "upgrade_v2", "project_id": "p1", "expected_revision": 1}),
+            |_| panic!(),
+        )
+        .is_err());
+    }
+
+    #[test]
     fn df123_missing_invalid_and_mismatched_project_ids_fail_closed() {
         for action in [
             "evidence_submit",
@@ -677,6 +867,8 @@ mod tests {
             "fork_branch",
             "research_tool",
             "compat_analyze",
+            "project_ingest",
+            "upgrade_v2",
         ] {
             let err = handle_research_tool_call(
                 Path::new("."),

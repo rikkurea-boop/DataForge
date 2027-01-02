@@ -56,7 +56,7 @@ it("omits defaults, rejects invalid indices and limits head surgery to o_proj", 
     head_surgery: { num_heads: 4, protected_heads: [1, 3] }, target_submodules: ["self_attn.o_proj"] });
   expect(screen.getByLabelText(/SAE Multi/)).toBeDisabled();
   invoke.mockResolvedValueOnce({ output_dir: "/out/guarded" });
-  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning Surgery" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning edits" }));
   await screen.findByText(/Saved.*guarded/);
   expect(invoke).toHaveBeenLastCalledWith("studio_weights_stream_bake", expect.objectContaining({
     preserveNorm: true, vectorId: "vec", targetSubmodules: '["self_attn.o_proj"]',
@@ -83,7 +83,7 @@ it("requires matching nonzero SAE directions and excludes the single vector", as
   expect(payload().subspace_directions).toEqual([[1,0],[0,1]]);
   expect(payload()).not.toHaveProperty("vector_id");
   invoke.mockResolvedValueOnce({ output_dir: "/out/sae" });
-  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning Surgery" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning edits" }));
   await screen.findByText(/Saved.*sae/);
   expect(invoke).toHaveBeenLastCalledWith("studio_weights_stream_bake", expect.objectContaining({
     subspaceDirections: "[[1,0],[0,1]]", preserveNorm: false,
@@ -115,12 +115,12 @@ it("keeps interrupted training out of active polling", () => {
 
 it("shows all three steps and keeps unsupported guards out of desktop edits", async () => {
   await inspect([]);
-  for (const step of ["Step 1: Choose Goal", "Step 2: View & Tune Visually", "Step 3: Apply & Guard"]) {
+  for (const step of ["Step 1: Choose Goal", "Step 2: View & Tune Visually", "Step 3 · Apply and check safeguards"]) {
     expect(screen.getByText(step)).toBeVisible();
   }
-  const advanced = screen.getByText("Advanced Options & API JSON").closest("details")!;
+  const advanced = screen.getByText("Advanced options and API JSON").closest("details")!;
   expect(advanced.open).toBe(false);
-  const apply = screen.getByRole("button", { name: "Apply ViewTuning Surgery" });
+  const apply = screen.getByRole("button", { name: "Apply ViewTuning edits" });
   expect(apply).toBeDisabled();
   change(/Vector ID/, "vec");
   fireEvent.click(screen.getByRole("button", { name: /Behavior Steering/ }));
@@ -148,7 +148,7 @@ it("sends the selected vector, alpha and output to desktop and refreshes on succ
   change(/Output Name/, " tuned ");
   expect(payload()).toMatchObject({ alpha: 1.35, output_name: "tuned" });
   invoke.mockResolvedValueOnce({ output_dir: "/out/tuned" });
-  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning Surgery" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning edits" }));
   await screen.findByText(/Saved.*\/out\/tuned/);
   expect(invoke).toHaveBeenLastCalledWith("studio_weights_stream_bake", {
     sourcePath: "/model", preserveNorm: false, mode: "orthogonalize", vectorId: "vec", alpha: "1.35",
@@ -160,12 +160,12 @@ it("sends the selected vector, alpha and output to desktop and refreshes on succ
 it("applies layer scale without a vector and reports IPC failure", async () => {
   const refresh = vi.fn();
   await inspect([], refresh);
-  fireEvent.click(screen.getByText("Advanced Options & API JSON"));
+  fireEvent.click(screen.getByText("Advanced options and API JSON"));
   fireEvent.click(screen.getByLabelText(/Scale layer weights/));
   change(/^Layer scale$/, "0.85");
   expect(payload()).toMatchObject({ mode: "layer_scale", layer_scale: 0.85 });
   invoke.mockRejectedValueOnce(new Error("failed"));
-  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning Surgery" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply ViewTuning edits" }));
   await screen.findByRole("alert");
   expect(invoke).toHaveBeenLastCalledWith("studio_weights_stream_bake", {
     sourcePath: "/model", preserveNorm: false, mode: "layer_scale", layerScale: "0.85",

@@ -141,13 +141,13 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
     await screen.findByRole("option", { name: "Demo DS (4)" });
-    const fineTune = screen.getByRole("tab", { name: "Fine-Tune" });
+    const fineTune = screen.getByRole("tab", { name: "Fine-tuning" });
     expect(fineTune).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
     const studioStack = container.querySelector(".studio-stack");
     expect(studioStack).not.toHaveClass("is-model-hub");
-    fireEvent.click(screen.getByRole("button", { name: "Browse HF Hub" }));
-    expect(screen.getByRole("tab", { name: "Model Hub" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Search Hugging Face Hub" }));
+    expect(screen.getByRole("tab", { name: "Model hub" })).toHaveAttribute("aria-selected", "true");
     expect(studioStack).toHaveClass("is-model-hub");
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
     await screen.findByTestId("hf-hub-search-pull");
@@ -318,11 +318,11 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
   it("opens the Rubrics tab and preserves rules and samples when switching tabs", async () => {
     render(<LanguageProvider><EvalLabPage ready /></LanguageProvider>);
 
-    expect(screen.getByRole("tab", { name: "Adapter Eval" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Evaluate adapter" })).toHaveAttribute("aria-selected", "true");
     expect(invokeMock).not.toHaveBeenCalledWith("studio_eval_results_list", { limit: 20 });
-    const rubrics = screen.getByRole("tab", { name: "Rubric Scoring" });
+    const rubrics = screen.getByRole("tab", { name: "Score with a rubric" });
     fireEvent.click(rubrics);
-    const cell = screen.getByRole("region", { name: "Rubric Scoring" });
+    const cell = screen.getByRole("region", { name: "Score with a rubric" });
     expect(await within(cell).findByRole("heading", { name: "Rubric & Adapter Eval" })).toBeVisible();
     expect(screen.getByText("No Studio runs are available.")).toBeVisible();
     expect(await screen.findByText("No saved evaluations.")).toBeVisible();
@@ -330,7 +330,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const samples = '{"prompt":"Example","output":"ok"}';
     fireEvent.change(sampleEditor, { target: { value: samples } });
     fireEvent.change(screen.getByLabelText("Rule ID"), { target: { value: "my-rubric" } });
-    fireEvent.click(screen.getByRole("tab", { name: "Adapter Eval" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Evaluate adapter" }));
     expect(sampleEditor).not.toBeVisible();
     fireEvent.click(rubrics);
     expect(sampleEditor).toBeVisible();
@@ -352,7 +352,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       return original(command);
     });
     render(<EvalLabPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "Rubric Scoring" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Score with a rubric" }));
     await screen.findByText("No saved evaluations.");
 
     await act(async () => notifyAgentPageSubscribers({
@@ -372,7 +372,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       eval_id: "new", overall_score: 88, pass_rate: 1, passed_count: 1, sample_count: 1, samples: [],
     } : original(command));
     render(<EvalLabPage ready />);
-    fireEvent.click(screen.getByRole("tab", { name: "Rubric Scoring" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Score with a rubric" }));
     fireEvent.click(screen.getByRole("button", { name: "Load Sample Template" }));
     const samples = screen.getByLabelText<HTMLTextAreaElement>("Samples (JSON or JSON Lines)");
     const input = samples.value;
@@ -401,7 +401,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.queryByRole("spinbutton", { name: "Beta" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Training objective" }), { target: { value: "dpo" } });
     expect(screen.getByRole("spinbutton", { name: "Beta" })).toHaveValue(0.1);
-    expect(screen.getByRole("combobox", { name: "Preference source" })).toHaveValue("pairs");
+    expect(screen.getByRole("combobox", { name: "Preference data source" })).toHaveValue("pairs");
     fireEvent.change(screen.getByRole("textbox", { name: "Pair trait filter" }), { target: { value: " concise " } });
     fireEvent.click(screen.getByRole("button", { name: "Export Preference JSONL & Run QA" }));
 
@@ -412,7 +412,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.getByText("2 pairs with empty fields")).toBeVisible();
     expect(screen.getByText("3 duplicate prompts")).toBeVisible();
     expect(screen.getByText("4 response length ratio warnings")).toBeVisible();
-    const source = screen.getByRole("combobox", { name: "Preference source" });
+    const source = screen.getByRole("combobox", { name: "Preference data source" });
     fireEvent.change(source, { target: { value: "dataset" } });
     expect(screen.queryByRole("button", { name: "Export Preference JSONL & Run QA" })).not.toBeInTheDocument();
     expect(screen.queryByText(sha256)).not.toBeInTheDocument();
@@ -447,7 +447,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Training objective" }), { target: { value: "dpo" } });
     expect(launch).toBeEnabled();
     expect(cellRun).toBeEnabled();
-    const source = screen.getByRole("combobox", { name: "Preference source" });
+    const source = screen.getByRole("combobox", { name: "Preference data source" });
     fireEvent.change(source, { target: { value: "dataset" } });
     expect(launch).toBeDisabled();
     fireEvent.change(source, { target: { value: "pairs" } });
@@ -485,7 +485,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     await screen.findByRole("option", { name: "Demo DS (4)" });
     const objective = screen.getByRole("combobox", { name: "Training objective" });
     fireEvent.change(objective, { target: { value: "dpo" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Preference source" }), { target: { value: "dataset" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Preference data source" }), { target: { value: "dataset" } });
     fireEvent.click(screen.getByText(/^Advanced training options/));
     const checkpoint = screen.getByRole("textbox", { name: "Resume from checkpoint" });
     fireEvent.change(checkpoint, { target: { value: "checkpoints/step-20" } });
@@ -675,7 +675,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     fireEvent.change(screen.getByLabelText(/Steering strength α/), { target: { value: "20" } });
     fireEvent.change(textarea, { target: { value: "Explain LoRA" } });
     fireEvent.click(screen.getByRole("button", { name: "Run A/B Comparison" }));
-    await waitFor(() => expect(screen.getByText("Side-by-Side Behavioral Comparison")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Compare model behavior side by side")).toBeInTheDocument());
     expect(invokeMock).toHaveBeenCalledWith(
       "studio_steering_compare",
       expect.objectContaining({
@@ -772,16 +772,16 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(gear).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Model Hub" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Model hub" }));
     expect(screen.queryByTestId("colab-resource-strip")).not.toBeInTheDocument();
     fireEvent.click(gear);
-    expect(screen.getByRole("tab", { name: "Fine-Tune" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Fine-tuning" })).toHaveAttribute("aria-selected", "true");
     expect(gear).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("colab-resource-strip")).toBeVisible();
     const fineTune = within(screen.getByRole("region", { name: "Unsloth LoRA Fine-Tune" }));
     const setup = within(fineTune.getByTestId("colab-setup-surface"));
     expect(setup.getByRole("combobox", { name: "Colab GPU runtime spec" })).toHaveValue("gpu_t4");
-    expect(setup.getByRole("combobox", { name: "Idle auto-disconnect" })).toBeVisible();
+    expect(setup.getByRole("combobox", { name: "Disconnect automatically when idle" })).toBeVisible();
     expect(setup.getByRole("checkbox", { name: /Auto-fallback to eligible Colab GPUs/ })).toBeVisible();
     expect(setup.getByRole("combobox", { name: "Colab GPU fallback order" })).toBeVisible();
     expect(setup.getByRole("button", { name: "Save Colab configuration" })).toBeVisible();
@@ -1051,7 +1051,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         "Enter a prompt or source text to compare Base vs Fine-tuned LoRA output…",
       );
       fireEvent.change(promptBox, { target: { value: "ありがとう" } });
-      fireEvent.click(screen.getByRole("button", { name: "Compare Base vs Fine-tuned" }));
+      fireEvent.click(screen.getByRole("button", { name: "Compare base and fine-tuned models" }));
       await waitFor(() => expect(screen.getByText("Base vs Fine-Tuned LoRA Comparison")).toBeInTheDocument());
       expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "Cảm ơn (gốc)")).toBeInTheDocument();
       expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "Cảm ơn bạn nhiều lắm!")).toBeInTheDocument();
@@ -1370,7 +1370,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
 
     fireEvent.click(await screen.findByRole("tab", { name: "A/B Compare" }));
-    expect(await screen.findByRole("img", { name: "Magnitude Waveform (64 buckets)" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Magnitude distribution (64 bins)" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Vector Value Histogram" })).toBeInTheDocument();
     expect(screen.getByText("Raw diff norm")).toBeInTheDocument();
     expect(screen.getByText("6.4200")).toBeInTheDocument();
@@ -1382,7 +1382,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.getByLabelText("Clamp abs value max")).toHaveAttribute("placeholder", "Optional (e.g. 0.05)");
 
     fireEvent.click(screen.getByRole("button", { name: /#1.*\+0\.9500/ }));
-    expect(screen.getByText("1 neurons muted")).toBeInTheDocument();
+    expect(screen.getByText("Neurons disabled · 1")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "L2-normalize output vector" }));
     fireEvent.click(screen.getByRole("button", { name: "Save Edited Vector" }));
 
@@ -1773,9 +1773,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       </LanguageProvider>,
     );
     expect(await screen.findByRole("link", { name: "Open Model Studio →" })).toHaveAttribute("href", "#/studio");
-    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Run history" }));
     const runsRegion = await screen.findByRole("region", { name: "Project run history" });
-    expect(runsRegion.querySelector(".colab-index")).toHaveTextContent("[3]");
+    fireEvent.click(within(runsRegion).getAllByRole("button", { name: "Data, settings and evaluations" })[0]);
     const refreshButtons = await screen.findAllByRole("button", { name: "Refresh" });
     expect(refreshButtons.some((btn) => runsRegion.contains(btn))).toBe(true);
     expect(screen.getAllByText("GPU auto-shutdown").length).toBeGreaterThan(0);
@@ -1784,7 +1784,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.getByText("Resumed from checkpoint-5")).toBeInTheDocument();
     expect(screen.getByText(/Live telemetry \(1 events · latest: train_step\)/)).toBeInTheDocument();
     expect(screen.getByText(/\[train_step\] step=5 · epoch=0\.5 · loss=1\.12/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Steer in Eval Lab →" })).toHaveAttribute("href", "#/eval?vector=vec-2");
+    expect(screen.getByRole("link", { name: "Test steering in Eval Lab" })).toHaveAttribute("href", "#/eval?vector=vec-2");
     firstRender.unmount();
 
     // EvalLabPage ?vector=vec-2 selection, Batch evaluation table, and Standalone Model Export
@@ -1816,11 +1816,11 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
 
     fireEvent.click(screen.getByRole("tab", { name: "Model Export" }));
-    fireEvent.change(screen.getByLabelText("Steering vector to bake (optional)"), { target: { value: "vec-2" } });
+    fireEvent.change(screen.getByLabelText("Steering vector to embed in the weights (optional)"), { target: { value: "vec-2" } });
     fireEvent.change(screen.getByLabelText("Output model slug (optional)"), { target: { value: "qwen3-vi" } });
-    fireEvent.click(screen.getByRole("button", { name: "Export Standalone Model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export standalone model" }));
 
-    expect(await screen.findByText("Standalone model export ready")).toBeInTheDocument();
+    expect(await screen.findByText("Your exported model is ready.")).toBeInTheDocument();
     expect(screen.getByText("ollama create qwen3-vi -f qwen3-vi.Modelfile && ollama run qwen3-vi")).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith(
       "studio_model_export",
@@ -2009,7 +2009,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       target: { value: "10, 11" },
     });
     fireEvent.click(screen.getByLabelText("I approve writing the modified checkpoint with the source and settings shown above."));
-    fireEvent.click(screen.getByRole("button", { name: "Run Streaming Surgery" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit weights one shard at a time" }));
 
     const resultPanel = await screen.findByTestId("stream-surgery-result");
     expect(resultPanel).toHaveTextContent("/tmp/ws/studio/exports/surg-99_qwen32b");
@@ -2025,7 +2025,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
 
     // Switching to bias_shift displays reload compatibility advisory notice and surgery warnings.
-    fireEvent.change(screen.getByLabelText("Surgery mode"), { target: { value: "bias_shift" } });
+    fireEvent.change(screen.getByLabelText("Weight editing mode"), { target: { value: "bias_shift" } });
     expect(await screen.findByTestId("stream-bias-shift-notice")).toHaveTextContent("unexpected_keys");
 
     invokeMock.mockImplementationOnce(async () => ({
@@ -2055,7 +2055,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       },
     }));
     fireEvent.click(screen.getByLabelText("I approve writing the modified checkpoint with the source and settings shown above."));
-    fireEvent.click(screen.getByRole("button", { name: "Run Streaming Surgery" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit weights one shard at a time" }));
     expect(await screen.findByTestId("stream-surgery-warnings")).toHaveTextContent("unexpected_keys");
   });
 
@@ -2185,20 +2185,20 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     const fineTune = await screen.findByRole("region", { name: "Unsloth LoRA Fine-Tune" });
     const steeringRun = screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" });
     expect(studioTabs.getAllByRole("tab").map((tab) => tab.textContent))
-      .toEqual(["All cells", "Model Hub", "Model Converter", "Fine-Tune", "Steering"]);
-    expect(Array.from(container.querySelectorAll(".colab-index"), (index) => index.textContent)).toEqual(["[1]", "[2]"]);
+      .toEqual(["All cells", "Model hub", "Model conversion", "Fine-tuning", "Model steering"]);
+    expect(container.querySelectorAll(".colab-cell")).toHaveLength(2);
     expect(allCells).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("colab-compact-bar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("colab-scratchpad")).not.toBeInTheDocument();
 
-    fireEvent.click(studioTabs.getByRole("tab", { name: "Model Converter" }));
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Model conversion" }));
     expect(screen.getByRole("region", { name: "Model Converter" })).toBeVisible();
     expect(fineTune).not.toBeInTheDocument();
 
-    fireEvent.click(studioTabs.getByRole("tab", { name: "Fine-Tune" }));
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Fine-tuning" }));
     expect(screen.getByRole("region", { name: "Unsloth LoRA Fine-Tune" })).toBeVisible();
     expect(steeringRun).not.toBeInTheDocument();
-    fireEvent.click(studioTabs.getByRole("tab", { name: "Steering" }));
+    fireEvent.click(studioTabs.getByRole("tab", { name: "Model steering" }));
     expect(screen.queryByRole("region", { name: "Unsloth LoRA Fine-Tune" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run cell: Anthropic-Style Contrastive Pairs & Steering" })).toBeVisible();
 
@@ -2213,7 +2213,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     );
 
     expect(await screen.findByText("Trained LoRA Adapters (Colab Unsloth)")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Adapter Eval" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Evaluate adapter" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("Streaming 30B+ Checkpoint Weight Surgery (O(1) RAM)")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Weight Surgery" }));
@@ -2377,7 +2377,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     fireEvent.change(promptInput, { target: { value: "Explain gravity" } });
     fireEvent.click(screen.getByRole("button", { name: "Run A/B Comparison" }));
 
-    await screen.findByText("Side-by-Side Behavioral Comparison");
+    await screen.findByText("Compare model behavior side by side");
     expect(container.querySelector("mark.diff-del")?.textContent).toContain("slow");
     expect(container.querySelector("mark.diff-ins")?.textContent).toContain("fast");
 
@@ -2449,6 +2449,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "All cells" }));
     // 1. Live Loss Curve + KPI progress rendered
+    fireEvent.click((await screen.findAllByRole("button", { name: "Data, settings and evaluations" }))[0]);
     expect(await screen.findByTestId("loss-curve-chart")).toBeInTheDocument();
     expect(screen.getByText("Step 2/10")).toBeInTheDocument();
     expect(screen.getByTestId("gpu-telemetry-chart")).toBeInTheDocument();
@@ -2581,9 +2582,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     expect(screen.queryByTestId("colab-setup-surface")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("studio-colab-gear-btn"));
     const setup = within(screen.getByTestId("colab-setup-surface"));
-    expect(setup.getByText("Warm runtime: gpu_t4 · idle 12s")).toBeVisible();
+    expect(setup.getByText("Session gpu_t4 ready · Idle for 12 s")).toBeVisible();
     expect(screen.queryByTestId("colab-scratchpad")).not.toBeInTheDocument();
-    const idleSelect = setup.getByRole("combobox", { name: "Idle auto-disconnect" });
+    const idleSelect = setup.getByRole("combobox", { name: "Disconnect automatically when idle" });
     expect(idleSelect).toHaveValue("60");
     fireEvent.change(idleSelect, { target: { value: "30" } });
     fireEvent.click(setup.getByRole("button", { name: "Save Colab configuration" }));
@@ -2594,7 +2595,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
       ),
     );
 
-    const disconnect = setup.getByRole("button", { name: "Disconnect Runtime" });
+    const disconnect = setup.getByRole("button", { name: "Disconnect runtime" });
     await waitFor(() => expect(disconnect).toBeEnabled());
     expect(idleSelect).toHaveValue("30");
     fireEvent.click(disconnect);
@@ -2602,9 +2603,9 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("studio_colab_disconnect", { suppressErrors: false }),
     );
-    expect(await screen.findByText("Disconnected Colab runtime session.")).toBeInTheDocument();
-    expect(await setup.findByText("No active GPU session")).toBeVisible();
-    expect(setup.queryByRole("button", { name: "Disconnect Runtime" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Disconnected from the Colab runtime.")).toBeInTheDocument();
+    expect(await setup.findByText("No active GPU session.")).toBeVisible();
+    expect(setup.queryByRole("button", { name: "Disconnect runtime" })).not.toBeInTheDocument();
 
     const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     try {
@@ -2972,7 +2973,7 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         <ModelStudioPage ready />
       </LanguageProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Model Hub" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Model hub" }));
     const hfPanel = within(await screen.findByTestId("hf-hub-search-pull"));
     expect(invokeMock).toHaveBeenCalledWith("studio_hf_search", expect.objectContaining({ query: "__trending__" }));
 
@@ -3141,7 +3142,8 @@ describe("DataForge v2 Studio & Eval Lab pages", () => {
         expect.objectContaining({ executionMode: "local_mlx" }),
       ),
     );
-    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Run history" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Data, settings and evaluations" }))[0]);
     expect(screen.getByText(/Optimizer updates/)).toHaveTextContent("Optimizer updates: 2");
     studioView.unmount();
 

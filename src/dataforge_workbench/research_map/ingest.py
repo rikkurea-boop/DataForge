@@ -20,7 +20,7 @@ _DIRECTIVES = {
     "package_install": r"\bpip3?\s+install\b",
     "prompt_injection": r"ignore (?:all )?(?:previous|prior) instructions",
 }
-_LINK = re.compile(r"""\b(?:[a-z][\w+.-]*://|https?:)[^\s<>"')\]]*""", re.IGNORECASE)
+_LINK = re.compile(r"""\b(?:[a-z][\w+.-]*://|https?:)[^\s<>"')\]}{\\`]*""", re.IGNORECASE)
 _CLAIM = re.compile(
     r"(?<![\w./-])([\w./-]+\.(?:py|js|ts|rs|go|cpp|java|sh|ipynb))\b(?:::(\w+))?"
 )
@@ -70,10 +70,10 @@ def _repository_files(root):
                 yield file
 
 
-def _classify_source_type(source, links, repo_dir) -> str:
-    if repo_dir is not None and not links:
+def _classify_source_type(source, primary_links, repo_dir, source_path=None) -> str:
+    if repo_dir is not None and not primary_links:
         return "local_repo"
-    for link in links:
+    for link in primary_links:
         if _valid_url(link):
             host = (urlsplit(link).hostname or "").lower()
             if host == "arxiv.org" or host.endswith(".arxiv.org"):
@@ -99,6 +99,12 @@ def _classify_source_type(source, links, repo_dir) -> str:
             return "web_url"
     if isinstance(source, dict):
         return "web_url" if source.get("url") else "local_file"
+    if source_path is not None:
+        if source_path.is_dir():
+            return "local_repo"
+        if source_path.suffix.lower() == ".pdf":
+            return "pdf"
+        return "local_file"
     if repo_dir is not None:
         return "local_repo"
     return "local_file"
@@ -144,6 +150,8 @@ def ingest_paper_source(
 ) -> ResearchMap:
     """Accept a URL, {url, title, text} descriptor, UTF-8 extract or repository."""
     links = []
+    primary_links: list[str] = []
+    source_path: Path | None = None
     extraction = {}
     anchors = []
     raw_hash = ""
@@ -154,7 +162,10 @@ def ingest_paper_source(
     directory_kind: str | None = None
     if isinstance(source, dict):
         title = title or source.get("title")
-        links.append(str(source.get("url", "")))
+        url_str = str(source.get("url", ""))
+        links.append(url_str)
+        if url_str:
+            primary_links.append(url_str)
         paper = source.get("text", "")
         if not isinstance(paper, str):
             raise TypeError("Expected paper text")
@@ -162,9 +173,11 @@ def ingest_paper_source(
         r"^(?:[a-zA-Z][\w+.-]+:|https?//|www\.)", source, re.IGNORECASE
     ):
         links.append(source)
+        primary_links.append(source)
         paper = ""
     else:
         path = Path(source)
+        source_path = path
         title = title or path.name
         if path.is_dir():
             repo_dir = path
@@ -363,7 +376,7 @@ def ingest_paper_source(
         and len(urlsplit(s.url).path.strip("/").split("/")) >= 2
         for s in sources
     )
-    source_type = _classify_source_type(source, links, repo_dir)
+    source_type = _classify_source_type(source, primary_links, repo_dir, source_path)
     text_extracted = bool(paper.strip())
     text_hash = sha256(paper.encode()).hexdigest()
     findings = {

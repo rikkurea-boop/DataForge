@@ -22,14 +22,14 @@ def test_contract_baseline_and_isolated_research_profile():
     rust = root / "apps/desktop/src-tauri/src"
     live = json.loads((root / "contracts/live/methods.json").read_text(encoding="utf-8"))
     methods = {row["method"] for row in live["methods"]}
-    assert len(methods) == 97 and "shutdown" in methods
+    assert len(methods) == 109 and "shutdown" in methods
     assert "mod mcp_research;" in (rust / "lib.rs").read_text(encoding="utf-8")
     profile = (rust / "mcp_research.rs").read_text(encoding="utf-8")
     assert 'RESEARCH_PROFILE: &str = "paper2exec"' in profile
     assert 'RESEARCH_TOOL_NAME: &str = "dataforge_research"' in profile
     assert "dataforge_research" not in (rust / "mcp.rs").read_text(encoding="utf-8")
     tools = json.loads((root / "contracts/mcp/tools.json").read_text(encoding="utf-8"))
-    assert len(tools["tools"]) == 15
+    assert len(tools["tools"]) == 17
     assert "dataforge_research" not in [tool["name"] for tool in tools["tools"]]
 
 

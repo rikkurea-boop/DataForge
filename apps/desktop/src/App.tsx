@@ -1,3 +1,5 @@
+import { UnifiedSettingsPage, type SettingsTabId } from "./UnifiedSettingsPage";
+import { ThemeToggle } from "./components/ThemeToggle";
 import {
   Icon,
   routeKeys,
@@ -10,8 +12,7 @@ import {
   type AnyRouteTarget,
 } from "./shell/ShellShared";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { setBehaviorFlagNavigator } from "./behaviorFlagStore";
 import {
   DesktopIpcError,
@@ -33,7 +34,6 @@ import {
   type WorkspaceResult,
 } from "./desktopIpc";
 import { AppErrorBoundary, PaneErrorBoundary } from "./ErrorBoundary";
-import { ContextHelpDialog, type HelpRoute } from "./ContextHelp";
 import { redactSensitiveText } from "./cliRedaction";
 import { DataHubPage, type DataHubTab, type DatasetSubMode } from "./DataHubPage";
 import {
@@ -54,13 +54,13 @@ import {
 } from "./workbenchBus";
 import { useAppUpdater } from "./shell/useAppUpdater";
 import { LanguageProvider, translationCatalogs, useI18n } from "./i18n";
-import { HomePage, WorkspaceRecoveryCard, OnboardingPage, EmptyPage } from "./shell/HomeAndOnboarding";
-import { SettingsPage, usePluginInstallation } from "./shell/SettingsAndPlugins";
-export { HfTokenSettingsCard } from "./shell/SettingsAndPlugins";
+import { HomePage, OnboardingPage, EmptyPage } from "./shell/HomeAndOnboarding";
+import { usePluginInstallation } from "./shell/SettingsAndPlugins";
 
 const ResearchLabPage = lazy(() => import("./ResearchLabPage").then(m => ({ default: m.ResearchLabPage })));
+const ModelsHubPage = lazy(() => import("./ModelsHubPage").then(m => ({ default: m.ModelsHubPage })));
+const ProLabsPage = lazy(() => import("./ProLabsPage").then(m => ({ default: m.ProLabsPage })));
 const ForgeImpactPanel = lazy(() => import("./ForgeImpactPanel").then((m) => ({ default: m.ForgeImpactPanel })));
-const DiagnosticsPage = lazy(() => import("./D5Pages").then((m) => ({ default: m.DiagnosticsPage })));
 const ModelStudioPage = lazy(() => import("./studio/ModelStudioRoute"));
 const EvalLabPage = lazy(async () => {
   const [{ EvalLabPage: Page }, { StudioNavigation, SurgeryNavigation }] = await Promise.all([
@@ -83,7 +83,7 @@ const EvalLabPage = lazy(async () => {
     function openSurgery() {
       const pane = root.current;
       if (!pane) return;
-      const tab = Array.from(pane.querySelectorAll<HTMLButtonElement>('.notebook-tabs [role="tab"]'))
+      const tab = Array.from(pane.querySelectorAll<HTMLButtonElement>('.studio-notebook-bar [role="tab"]'))
         .find(item => item.textContent === t("eval.cellSurgery"));
       tab?.click();
       tab?.focus();
@@ -116,6 +116,11 @@ const routes: Route[] = [
     icon: "datasets",
   },
   {
+    id: "models",
+    label: "Model Hub",
+    icon: "search",
+  },
+  {
     id: "studio",
     label: "Model Studio",
     icon: "spark",
@@ -126,6 +131,7 @@ const routes: Route[] = [
     icon: "diagnostics",
   },
   { id: "research", label: "Paper2Exec", icon: "research" },
+  { id: "pro-labs", label: "Automation & Distributed", icon: "jobs" },
   {
     id: "impact",
     label: "Forge Impact",
@@ -152,7 +158,9 @@ const allRoutes = routes;
 
 const SIMPLE_MODE_ROUTE_IDS: readonly RouteId[] = [
   "home",
+  "models",
   "studio",
+  "eval",
   "research",
   "local-ai",
   "diagnostics",
@@ -163,16 +171,9 @@ function isSimpleModeRoute(id: RouteId): boolean {
   return SIMPLE_MODE_ROUTE_IDS.includes(id);
 }
 
-const navShort: Record<RouteId, string> = {
-  home: "HM", data: "DT", studio: "MS", eval: "EL", research: "P2",
-  impact: "FI", "local-ai": "AI", diagnostics: "SU", settings: "ST",
-};
-const navShortVi = { ...navShort, home: "TC", data: "DL", settings: "CĐ" };
-
-const themeKey = "dataforge.desktop.theme";
+const themeKey = "dataforge.desktop.theme.v2";
 const openTabsKey = "dataforge.desktop.openTabs";
 const sidebarCollapsedKey = "dataforge.desktop.sidebarCollapsed";
-const sidebarWidthKey = "dataforge.desktop.sidebarWidth";
 const panelOpenKey = "dataforge.desktop.panelOpen";
 const panelTabKey = "dataforge.desktop.panelTab";
 const panelHeightKey = "dataforge.desktop.panelHeight";
@@ -188,9 +189,6 @@ function readUiMode(): UiMode {
   return "simple";
 }
 
-const DEFAULT_SIDEBAR_WIDTH = 216;
-const MIN_SIDEBAR_WIDTH = 176;
-const MAX_SIDEBAR_WIDTH = 360;
 const DEFAULT_PANEL_HEIGHT = 220;
 const MIN_PANEL_HEIGHT = 140;
 const MAX_PANEL_HEIGHT = 420;
@@ -206,7 +204,7 @@ function readTheme(): Theme {
   } catch {
     // The shell remains usable if local preference storage is unavailable.
   }
-  return "system";
+  return "dark";
 }
 
 function readOpenTabs(initialRoute: RouteId): RouteId[] {
@@ -219,18 +217,6 @@ function readSidebarCollapsed(): boolean {
   } catch {
     return false;
   }
-}
-
-function readSidebarWidth(): number {
-  try {
-    const raw = Number(window.localStorage.getItem(sidebarWidthKey));
-    if (Number.isFinite(raw) && raw > 0) {
-      return clampNumber(raw, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
-    }
-  } catch {
-    // Fallback to default sidebar width.
-  }
-  return DEFAULT_SIDEBAR_WIDTH;
 }
 
 function readPanelOpen(): boolean {
@@ -329,7 +315,7 @@ function UpdateModal({ updater, backendVersion, onClose }: {
   const { t, language } = useI18n();
   const { updateInfo: info, updatePhase: phase, installedVersion, downloaded } = updater;
   const available = info?.updateAvailable;
-  const current = info?.currentVersion || backendVersion || "1.4.0";
+  const current = info?.currentVersion || backendVersion || "1.5.1";
   const target = available && info.latestVersion;
   const published = info?.publishedAt ? new Date(info.publishedAt) : null;
   const busy = phase === "checking" || phase === "installing";
@@ -377,135 +363,10 @@ function UpdateModal({ updater, backendVersion, onClose }: {
   );
 }
 
-function moveTab(tabs: RouteId[], from: number, to: number) {
-  const next = [...tabs];
-  next.splice(to, 0, ...next.splice(from, 1));
-  return next;
-}
-
-function useTabReorder(openTabs: RouteId[], setOpenTabs: (tabs: RouteId[]) => void) {
-  const [dragging, setDragging] = useState<RouteId | null>(null);
-  const cleanup = useRef<(() => void) | null>(null);
-  const suppressClick = useRef(false);
-  useEffect(() => () => cleanup.current?.(), []);
-
-  function start(event: ReactPointerEvent<HTMLDivElement>, id: RouteId) {
-    if (event.button !== 0 || cleanup.current || (event.target as Element).closest(".editor-tab-close")) return;
-    suppressClick.current = false;
-    const tab = event.currentTarget;
-    const list = tab.parentElement!;
-    const { pointerId, clientX: startX } = event;
-    const grabX = startX - tab.getBoundingClientRect().left;
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    let order = openTabs;
-    let active = false;
-    let offset = 0;
-
-    function move(e: PointerEvent) {
-      if (e.pointerId !== pointerId) return;
-      if (!active) {
-        if (Math.abs(e.clientX - startX) < 5) return;
-        active = true;
-        // Capture on the stable list only after the click threshold.
-        list.setPointerCapture?.(pointerId);
-        setDragging(id);
-      }
-      const bounds = list.getBoundingClientRect();
-      const rect = tab.getBoundingClientRect();
-      const desiredLeft = e.clientX - grabX;
-      const left = clampNumber(desiredLeft, bounds.left, bounds.right - rect.width);
-      // A wider tab can reach the edge before passing a narrow end tab's center.
-      const center = clampNumber(desiredLeft + rect.width / 2, bounds.left, bounds.right);
-      const from = order.indexOf(id);
-      let to = from;
-      const siblings = Array.from(list.querySelectorAll<HTMLElement>(".editor-tab"));
-      const positions = siblings.map((node, index) => {
-        const box = node.getBoundingClientRect();
-        if (node !== tab) {
-          // Compare against layout centers, ignoring any in-flight slide animation.
-          const transform = getComputedStyle(node).transform;
-          const shift = transform && transform !== "none" ? new DOMMatrix(transform).m41 : 0;
-          const midpoint = box.left - shift + box.width / 2;
-          if (index < from && center <= midpoint) to = Math.min(to, index);
-          if (index > from && center >= midpoint) to = Math.max(to, index);
-        }
-        return box.left;
-      });
-
-      if (to !== from) {
-        order = moveTab(order, from, to);
-        // Measure the new flex slots before paint, including unequal tab widths.
-        flushSync(() => setOpenTabs(order));
-        siblings.forEach((node, index) => {
-          if (node === tab || index < Math.min(from, to) || index > Math.max(from, to)) return;
-          node.getAnimations?.().filter((animation) => animation.id === "tab-slide").forEach((animation) => animation.cancel());
-          const delta = positions[index] - node.getBoundingClientRect().left;
-          node.animate?.([{ transform: `translateX(${delta}px)` }, { transform: "translateX(0)" }],
-            { id: "tab-slide", duration: 140, easing: "ease-out" });
-        });
-      }
-      // Subtract the previous translation to recover the tab's new layout anchor.
-      const anchor = (to === from ? rect : tab.getBoundingClientRect()).left - offset;
-      offset = left - anchor;
-      tab.style.transform = `translateX(${offset}px)`;
-    }
-
-    function finish(restore = false) {
-      cleanup.current?.();
-      cleanup.current = null;
-      if (!active) return;
-      if (restore) setOpenTabs(openTabs);
-      setDragging(null);
-      suppressClick.current = true;
-      window.setTimeout(() => { suppressClick.current = false; }, 0);
-    }
-    function end(e: PointerEvent) {
-      if (e.pointerId === pointerId) finish();
-    }
-    window.addEventListener("pointermove", move, options);
-    window.addEventListener("pointerup", end, options);
-    window.addEventListener("pointercancel", end, options);
-    window.addEventListener("blur", () => finish(), options);
-    window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") finish(true);
-    }, options);
-    cleanup.current = () => {
-      controller.abort();
-      if (list.hasPointerCapture?.(pointerId)) list.releasePointerCapture(pointerId);
-      tab.style.removeProperty("transform");
-    };
-  }
-
-  function reorderKey(event: ReactKeyboardEvent<HTMLButtonElement>, id: RouteId) {
-    if (!event.altKey || !event.shiftKey || cleanup.current) return;
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const from = openTabs.indexOf(id);
-    const to = from + (event.key === "ArrowLeft" ? -1 : 1);
-    if (to < 0 || to >= openTabs.length) return;
-    flushSync(() => setOpenTabs(moveTab(openTabs, from, to)));
-    event.currentTarget.focus();
-  }
-
-  function captureClick(event: ReactMouseEvent) {
-    if (!suppressClick.current) return;
-    suppressClick.current = false;
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  return { dragging, start, reorderKey, captureClick };
-}
-
 function AppShell() {
   const { t, language, setLanguage } = useI18n();
   const updater = useAppUpdater({ pushToast, t, autoCheckOnMount: true });
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  function openUpdateModal() {
-    setUpdateModalOpen(true);
-    if (updater.updatePhase === "idle") void updater.checkUpdates();
-  }
   const [initialHash] = useState(parseLocationHash);
   const [active, setActive] = useState<RouteId>(initialHash.route);
   const [dataTab, setDataTab] = useState<DataHubTab>(initialHash.dataTab);
@@ -513,14 +374,12 @@ function AppShell() {
   const [dataSearchQuery, setDataSearchQuery] = useState(initialHash.searchQuery);
   const [dataExportOpen, setDataExportOpen] = useState(initialHash.exportOpen);
   const [openTabs, setOpenTabs] = useState<RouteId[]>(() => readOpenTabs(initialHash.route));
-  const tabReorder = useTabReorder(openTabs, setOpenTabs);
   const [splitRoute, setSplitRoute] = useState<RouteId | null>(null);
-  const [splitRatio, setSplitRatio] = useState(0.5);
-  const [tabMenuOpen, setTabMenuOpen] = useState(false);
-  const [breadcrumbMenuOpen, setBreadcrumbMenuOpen] = useState(false);
+  const [, setTabMenuOpen] = useState(false);
+  const [, setBreadcrumbMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
-  const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const [uiMode, setUiMode] = useState<UiMode>(readUiMode);
+  const [trainingGroupOpen, setTrainingGroupOpen] = useState(true);
   const uiModeRef = useRef<UiMode>(uiMode);
   uiModeRef.current = uiMode;
   useEffect(() => {
@@ -562,21 +421,7 @@ function AppShell() {
   const [suggestedLocationLabel, setSuggestedLocationLabel] = useState("DataForgeProjects");
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
-  const [tuiBorder, setTuiBorder] = useState<"tui" | "hairline">(() => {
-    try {
-      return window.localStorage.getItem("dataforge.desktop.tuiBorder") === "hairline" ? "hairline" : "tui";
-    } catch {
-      return "tui";
-    }
-  });
-  const [splitMode, setSplitMode] = useState<"tab" | "overview" | "notes">("tab");
-  const [splitNotes, setSplitNotes] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem("dataforge.desktop.splitNotes") ?? "Mục tiêu phiên:\n- Kiểm tra trước khi duyệt thay đổi\n";
-    } catch {
-      return "Mục tiêu phiên:\n- Kiểm tra trước khi duyệt thay đổi\n";
-    }
-  });
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
   const [backend, setBackend] = useState<BackendStatus>({ state: "starting", diagnostic: null });
   const [backendVersion, setBackendVersion] = useState("");
   const [vramSession, setVramSession] = useState<VramSession>();
@@ -605,55 +450,31 @@ function AppShell() {
   const [selectedUrlProfile, setSelectedUrlProfile] = useState("");
   const [busy, setBusy] = useState(false);
   const busyCount = useRef(0);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [, setActionError] = useState<string | null>(null);
   const [agentAutoFollow, setAgentAutoFollow] = useState(true);
   const [liveIpcInfo, setLiveIpcInfo] = useState<LiveIpcStatus | null>(null);
-  const [agentActivity, setAgentActivity] = useState<{
-    active: boolean;
-    actor: string;
-    method: string;
-    summary: string;
-  } | null>(null);
   const [pendingGpuAction, setPendingGpuAction] = useState<{
     id: string;
     power?: "on" | "off" | "toggle";
     target?: string;
   } | null>(null);
-  const route = allRoutes.find((item) => item.id === active) ?? allRoutes[0];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousView = useRef<string | null>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
   const breadcrumbMenuRef = useRef<HTMLDivElement>(null);
   const recentMenuRef = useRef<HTMLDivElement>(null);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
   const workspaceValidRef = useRef(false);
   const activeRouteRef = useRef<RouteId>(active);
   const agentAutoFollowRef = useRef(agentAutoFollow);
   const panelOpenRef = useRef(panelOpen);
   const panelTabRef = useRef<BottomPanelTab>(panelTab);
-  const agentActivityTimerRef = useRef<number | null>(null);
   const navigateToRef = useRef<(id: AnyRouteTarget, query?: string) => void>(() => undefined);
   workspaceValidRef.current = workspace.state === "valid" && backend.state === "connected";
   activeRouteRef.current = active;
   agentAutoFollowRef.current = agentAutoFollow;
   panelOpenRef.current = panelOpen;
   panelTabRef.current = panelTab;
-  const visibleRoutes = uiMode === "simple" ? routes.filter((item) => isSimpleModeRoute(item.id)) : routes;
   const showingOnboarding = active === "home" && onboardingStep !== null;
-  const routeLabel = t(routeKeys[route.id].label);
-  const helpRoute: HelpRoute = (
-    route.id === "home"
-      ? "overview"
-      : route.id === "data"
-        ? dataTab === "datasets"
-          ? datasetMode === "review"
-            ? "review"
-            : "datasets"
-          : "data"
-        : route.id
-  );
-  const closeHelp = useCallback(() => setHelpOpen(false), []);
 
   const refreshJobs = useCallback(async function refreshJobs(): Promise<void> {
     if (workspaceRef.current.state !== "valid") return;
@@ -1019,23 +840,6 @@ function AppShell() {
   }, [theme]);
 
   useEffect(() => {
-    document.documentElement.dataset.tuiBorder = tuiBorder;
-    try {
-      window.localStorage.setItem("dataforge.desktop.tuiBorder", tuiBorder);
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [tuiBorder]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem("dataforge.desktop.splitNotes", splitNotes);
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [splitNotes]);
-
-  useEffect(() => {
     try {
       window.localStorage.setItem(openTabsKey, JSON.stringify(openTabs));
     } catch {
@@ -1050,21 +854,6 @@ function AppShell() {
       // Sidebar toggle still works for this session if storage is unavailable.
     }
   }, [sidebarCollapsed]);
-
-  useEffect(() => {
-    document.documentElement.style.setProperty(
-      "--sidebar-width",
-      `${sidebarCollapsed ? 48 : sidebarWidth}px`,
-    );
-  }, [sidebarCollapsed, sidebarWidth]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(sidebarWidthKey, String(sidebarWidth));
-    } catch {
-      // Width still works in memory if storage is unavailable.
-    }
-  }, [sidebarWidth]);
 
   useEffect(() => {
     try {
@@ -1092,22 +881,7 @@ function AppShell() {
   }, [panelHeight]);
 
   const handleAgentSyncEvent = useCallback((event: AgentSyncEvent) => {
-    if (agentActivityTimerRef.current !== null) {
-      window.clearTimeout(agentActivityTimerRef.current);
-      agentActivityTimerRef.current = null;
-    }
     const actor = redactSensitiveText(event.actor || "agent");
-    setAgentActivity({
-      active: event.phase === "started",
-      actor,
-      method: redactSensitiveText(event.method),
-      summary: redactSensitiveText(event.summary),
-    });
-    if (event.phase !== "started") {
-      agentActivityTimerRef.current = window.setTimeout(() => {
-        setAgentActivity(null);
-      }, 4500);
-    }
 
     const level =
       event.phase === "failed" ? "error" : event.phase === "completed" ? "success" : "info";
@@ -1149,6 +923,16 @@ function AppShell() {
       const nextFollow = event.targetQuery !== "off";
       agentAutoFollowRef.current = nextFollow;
       setAgentAutoFollow(nextFollow);
+    } else if (event.method === "live.ui.theme") {
+      const nextTheme = event.targetQuery;
+      if (nextTheme === "dark" || nextTheme === "light" || nextTheme === "amber" || nextTheme === "system") {
+        setTheme(nextTheme);
+      }
+    } else if (event.method === "live.ui.mode") {
+      const nextMode = event.targetQuery;
+      if (nextMode === "simple" || nextMode === "pro") {
+        setUiMode(nextMode);
+      }
     } else if (event.method === "live.workspace.open" && event.phase === "completed") {
       void refreshWorkspace()
         .then((ws) => {
@@ -1310,8 +1094,6 @@ function AppShell() {
   }, [t, handleAgentSyncEvent]);
 
   const link = (id: AnyRouteTarget) => `#/${id}`;
-  const closedRoutes = allRoutes.filter((item) => !openTabs.includes(item.id));
-  const tabMenuRoutes = closedRoutes.length > 0 ? closedRoutes : allRoutes;
 
   function navigateTo(id: AnyRouteTarget, query?: string) {
     window.location.hash = query ? `#/${id}?${query}` : `#/${id}`;
@@ -1343,26 +1125,6 @@ function AppShell() {
 
   function toggleSplitView() {
     setSplitRoute((prev) => (prev ? null : defaultSplitFor(active)));
-  }
-
-  function startSplitResize(event: ReactMouseEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setIsResizing(true);
-    const onMove = (moveEvent: MouseEvent) => {
-      const container = splitContainerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const ratio = (moveEvent.clientX - rect.left) / rect.width;
-      setSplitRatio(clampNumber(Math.round(ratio * 100) / 100, 0.28, 0.72));
-    };
-    const onUp = () => {
-      setIsResizing(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   }
 
   function closeTab(id: RouteId) {
@@ -1740,22 +1502,6 @@ function AppShell() {
     });
   }
 
-  function startSidebarResize(event: ReactMouseEvent<HTMLDivElement>) {
-    if (sidebarCollapsed) return;
-    event.preventDefault();
-    setIsResizing(true);
-    const onMove = (moveEvent: MouseEvent) => {
-      setSidebarWidth(clampNumber(moveEvent.clientX, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH));
-    };
-    const onUp = () => {
-      setIsResizing(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }
-
   function startPanelResize(event: ReactMouseEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsResizing(true);
@@ -1771,8 +1517,6 @@ function AppShell() {
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   }
-
-  const runningJobCount = jobs.filter((job) => job.state === "RUNNING" || job.state === "QUEUED").length;
 
   const paletteCommands = useMemo<CommandPaletteItem[]>(() => {
     const navGroup = t("palette.groupNavigation");
@@ -1853,6 +1597,15 @@ function AppShell() {
         shortcut: "⌘\\",
         disabled: showingOnboarding,
         run: toggleSplitView,
+      },
+      {
+        id: "wb:uiMode",
+        group: wbGroup,
+        label: uiMode === "simple"
+          ? (language === "vi" ? "Chế độ: Chuyển sang Pro" : "Mode: Switch to Pro")
+          : (language === "vi" ? "Chế độ: Chuyển sang Đơn giản" : "Mode: Switch to Simple"),
+        keywords: "mode simple pro beginner advanced",
+        run: () => setUiMode((prev) => (prev === "simple" ? "pro" : "simple")),
       },
       {
         id: "wb:theme",
@@ -2113,17 +1866,23 @@ function AppShell() {
         </div>
       );
     }
-    if (targetRouteId === "settings") {
+    if (targetRouteId === "settings" || targetRouteId === "diagnostics") {
       return (
-        <SettingsPage
+        <UnifiedSettingsPage
+          activeTab={targetRouteId === "diagnostics" ? "doctor" : settingsTab}
+          onTabChange={(nextTab) => {
+            setSettingsTab(nextTab);
+            if (targetRouteId === "diagnostics") navigateTo("settings");
+          }}
+          backend={backend}
+          workspace={workspace}
           updater={updater}
           pluginInstallation={pluginInstallation}
           ready={workspace.state === "valid" && backend.state === "connected"}
-          workspaceKey={`${workspace.workspaceId}:${workspace.state}`}
           theme={theme}
           setTheme={setTheme}
-          tuiBorder={tuiBorder}
-          setTuiBorder={setTuiBorder}
+          uiMode={uiMode}
+          setUiMode={setUiMode}
           language={language}
           setLanguage={setLanguage}
           liveIpcInfo={liveIpcInfo}
@@ -2137,580 +1896,309 @@ function AppShell() {
         />
       );
     }
-    if (targetRouteId === "diagnostics") {
-      return <DiagnosticsPage backend={backend} workspace={workspace} />;
+    if (targetRouteId === "models") {
+      return (
+        <ModelsHubPage
+          ready={backend.state === "connected"}
+          onSelectModel={() => navigateTo("studio")}
+          onOpenLocalAi={() => navigateTo("local-ai")}
+        />
+      );
+    }
+    if (targetRouteId === "pro-labs") {
+      return <ProLabsPage backend={backend} />;
     }
     return <EmptyPage route={targetRoute} />;
   }
 
+  const activePageTitle = uiMode === "simple"
+    ? (active === "studio" ? t("uiMode.navAutoForge") : active === "home" ? t("nav.overview") : t(routeKeys[active].label))
+    : t(routeKeys[active].label);
+
+  const engineDotClass = backend.state === "connected" ? "is-ok" : backend.state === "starting" ? "is-warn" : "";
+  const engineLabel = backend.state === "connected"
+    ? (language === "vi" ? "Sẵn sàng" : "Ready")
+    : backend.state === "starting"
+      ? (language === "vi" ? "Đang nối…" : "Connecting…")
+      : (language === "vi" ? "Ngoại tuyến" : "Offline");
+
   return (
-    <div className={`desktop-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}${isResizing ? " is-resizing" : ""}`}>
-      <aside className={`sidebar${sidebarCollapsed ? " collapsed" : ""}`} aria-label={t("app.localWorkspace")}>
-        <a className="brand" href={link("home")} aria-label={t("nav.overview")}>
-          <span className="brand-mark" aria-hidden="true"><Icon name="brand" size={16} /></span>
-          <span className="brand-copy">
-            <span className="brand-name">DataForge</span>
-          </span>
+    <div className={`df3-shell${isResizing ? " is-resizing" : ""}`}>
+      <aside className={`df3-sidebar${sidebarCollapsed ? " is-collapsed" : ""}`} aria-label={t("app.localWorkspace")}>
+        <a className="df3-brand-wrap" href={link("home")} aria-label={t("nav.overview")}>
+          <span className="df3-anvil" aria-hidden="true"><Icon name="brand" size={18} /></span>
+          {!sidebarCollapsed && <span className="df3-wordmark">DATAFORGE</span>}
         </a>
 
-        <nav className="primary-nav" aria-label={t("app.mainNavigation")}>
-          <div className="nav-group">
-            {!sidebarCollapsed && <div className="nav-heading">ĐIỀU HƯỚNG</div>}
-            {visibleRoutes.map((item) => {
-              const label = uiMode === "simple"
-                ? (item.id === "home"
-                  ? t("uiMode.navProjectLibrary")
-                  : item.id === "studio"
-                    ? t("uiMode.navAutoForge")
-                    : t(routeKeys[item.id].label))
-                : t(routeKeys[item.id].label);
-              return (
-                <a
-                  key={item.id}
-                  className={`nav-link${active === item.id ? " active" : ""}`}
-                  href={link(item.id)}
-                  title={label}
-                  aria-label={label}
-                  data-tooltip={sidebarCollapsed ? label : undefined}
-                  aria-current={active === item.id ? "page" : undefined}
-                >
-                  <span className="nav-link-short" aria-hidden="true">
-                    {(language === "vi" ? navShortVi : navShort)[item.id]}
-                  </span>
-                  <span className="nav-link-label">{label}</span>
-                  {active === item.id && <span className="nav-active-mark" aria-hidden="true" />}
-                </a>
-              );
-            })}
-          </div>
-        </nav>
-
-        {!sidebarCollapsed && uiMode === "pro" && (
-          <div className="sidebar-tui-footer" aria-label="System telemetry">
-            <div><span>Sandbox</span><span data-tone="ok">OFFLINE</span></div>
-            <div><span>Math Gate</span><span data-tone="info">ACTIVE</span></div>
-            <div><span>MCP</span><span>15 TOOLS</span></div>
-            <div><span>Agent CLI</span><span data-tone="ok">READY</span></div>
-          </div>
-        )}
-
         {!sidebarCollapsed && (
-          <div
-            className="sidebar-sash"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t("workbench.resizeSidebar")}
-            tabIndex={0}
-            onMouseDown={startSidebarResize}
-            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowRight") {
-                event.preventDefault();
-                setSidebarWidth((prev) => clampNumber(prev + 12, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH));
-              } else if (event.key === "ArrowLeft") {
-                event.preventDefault();
-                setSidebarWidth((prev) => clampNumber(prev - 12, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH));
-              }
-            }}
-          />
-        )}
-      </aside>
-
-      <main className="main-panel">
-        <header className="editor-tabs-bar">
-          <button
-            type="button"
-            className="sidebar-toggle"
-            aria-label={t("app.toggleSidebar")}
-            title="⌘B"
-            aria-expanded={!sidebarCollapsed}
-            onClick={() => setSidebarCollapsed((prev) => !prev)}
-          >
-            <Icon name="sidebar" size={16} />
-          </button>
-
-          <div
-            className={`editor-tabs-list${tabReorder.dragging ? " is-dragging" : ""}`}
-            role="tablist"
-            aria-label={t("app.openTabs")}
-            onClickCapture={tabReorder.captureClick}
-          >
-            {openTabs.map((tabId) => {
-              const tabRoute = allRoutes.find((item) => item.id === tabId) ?? allRoutes[0];
-              const tabLabel = t(routeKeys[tabId].label);
-              return (
-                <div
-                  key={tabId}
-                  className={`editor-tab${active === tabId ? " active" : ""}${tabReorder.dragging === tabId ? " dragging" : ""}`}
-                  onPointerDown={(event) => tabReorder.start(event, tabId)}
-                  onMouseDown={(event) => {
-                    if (event.button === 1 && openTabs.length > 1) {
-                      event.preventDefault();
-                    }
-                  }}
-                  onAuxClick={(event) => {
-                    if (event.button === 1 && openTabs.length > 1) {
-                      event.preventDefault();
-                      closeTab(tabId);
-                    }
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={active === tabId}
-                    className="editor-tab-trigger"
-                    onKeyDown={(event) => tabReorder.reorderKey(event, tabId)}
-                    onClick={() => navigateTo(tabId)}
-                  >
-                    <Icon name={tabRoute.icon} size={13} />
-                    <span>{tabLabel}</span>
-                  </button>
-                  {openTabs.length > 1 && (
-                    <button
-                      type="button"
-                      className="editor-tab-close"
-                      aria-label={t("app.closeTab", { label: tabLabel })}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        closeTab(tabId);
-                      }}
-                    >
-                      <Icon name="close" size={11} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {uiMode === "pro" && (
-            <div className="editor-tab-add-wrap" ref={tabMenuRef}>
-              <button
-                type="button"
-                className="editor-tab-add"
-                aria-label={t("app.newTab")}
-                aria-expanded={tabMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => setTabMenuOpen((prev) => !prev)}
-              >
-                <Icon name="plus" size={13} />
-              </button>
-              {tabMenuOpen && (
-                <div className="editor-tab-menu" role="menu" aria-label={t("app.newTab")}>
-                  {tabMenuRoutes.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitem"
-                      className={`editor-tab-menu-item${active === item.id ? " active" : ""}`}
-                      onClick={() => navigateTo(item.id)}
-                    >
-                      <Icon name={item.icon} size={13} />
-                      <span>{t(routeKeys[item.id].label)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="topbar-right">
-            {(liveIpcInfo?.active || agentActivity !== null || !agentAutoFollow) && (
-              <div
-                className={`agent-live-pill${agentActivity?.active ? " is-active" : ""}`}
-                title={agentActivity ? `${agentActivity.actor} · ${agentActivity.summary}` : t("live.autoFollowTitle")}
-              >
-                <span className="agent-live-dot" aria-hidden="true" />
-                <span className="agent-live-label">
-                  {agentActivity
-                    ? t("live.agentBusy", { actor: agentActivity.actor, method: agentActivity.method })
-                    : t("live.cliBadge")}
-                </span>
-                <button
-                  type="button"
-                  className={`agent-follow-btn${agentAutoFollow ? " on" : ""}`}
-                  aria-pressed={agentAutoFollow}
-                  title={t("live.autoFollowTitle")}
-                  onClick={() => {
-                    const next = !agentAutoFollow;
-                    agentAutoFollowRef.current = next;
-                    setAgentAutoFollow(next);
-                    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-                      void desktopIpc.liveSetAutoFollow(next).catch(() => undefined);
-                    }
-                  }}
-                >
-                  {agentAutoFollow ? t("live.autoFollowOn") : t("live.autoFollowOff")}
-                </button>
-              </div>
-            )}
-            {uiMode === "pro" && (
-              <button
-                type="button"
-                className={`editor-tab-split${splitRoute ? " active" : ""}`}
-                aria-label={t("workbench.splitView")}
-                aria-pressed={splitRoute !== null}
-                title="⌘\\"
-                disabled={showingOnboarding}
-                onClick={toggleSplitView}
-              >
-                <Icon name="split" size={14} />
-              </button>
-            )}
+          <div className="df3-search-wrap">
             <button
               type="button"
-              className="command-palette-trigger"
-              aria-label={t("palette.title")}
+              className="df3-search-btn"
+              aria-label={t("shell.quickSearch")}
               title="⌘K"
               onClick={() => setPaletteOpen(true)}
             >
-              <Icon name="search" size={13} />
-              <span>{t("palette.trigger")}</span>
+              <span className="df3-search-left">
+                <Icon name="search" size={14} />
+                <span>{t("shell.quickSearch")}</span>
+              </span>
               <kbd>⌘K</kbd>
             </button>
+          </div>
+        )}
+
+        <nav className="df3-nav" aria-label={t("app.mainNavigation")}>
+          <a
+            className={`df3-nav-item${active === "home" ? " is-active" : ""}`}
+            href={link("home")}
+            title={t("nav.overview")}
+            aria-current={active === "home" ? "page" : undefined}
+          >
+            <Icon name="home" size={16} />
+            {!sidebarCollapsed && <span>{t("nav.overview")}</span>}
+          </a>
+
+          <div className="df3-nav-group">
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                className="df3-nav-group-toggle"
+                aria-expanded={trainingGroupOpen}
+                onClick={() => setTrainingGroupOpen((v) => !v)}
+              >
+                <span className="df3-nav-group-label">
+                  <Icon name="spark" size={16} />
+                  <span>{t("group.trainingEdit")}</span>
+                </span>
+                <span className={`df3-nav-chevron${trainingGroupOpen ? " is-open" : ""}`} aria-hidden="true">
+                  <Icon name="chevron" size={13} />
+                </span>
+              </button>
+            )}
+
+            {(trainingGroupOpen || sidebarCollapsed) && (
+              <div className={sidebarCollapsed ? "" : "df3-nav-group-items"}>
+                <a
+                  className={`df3-nav-item${active === "studio" ? " is-active" : ""}`}
+                  href={link("studio")}
+                  title={uiMode === "simple" ? t("nav.autoForge") : t("nav.studio")}
+                  aria-current={active === "studio" ? "page" : undefined}
+                >
+                  <Icon name="spark" size={15} />
+                  {!sidebarCollapsed && <span>{uiMode === "simple" ? t("nav.autoForge") : t("nav.studio")}</span>}
+                </a>
+                <a
+                  className={`df3-nav-item${active === "models" ? " is-active" : ""}`}
+                  href={link("models")}
+                  title={t("nav.modelHub")}
+                  aria-current={active === "models" ? "page" : undefined}
+                >
+                  <Icon name="search" size={15} />
+                  {!sidebarCollapsed && <span>{t("nav.modelHub")}</span>}
+                </a>
+                <a
+                  className={`df3-nav-item${active === "eval" ? " is-active" : ""}`}
+                  href={link("eval")}
+                  title={t("nav.eval")}
+                  aria-current={active === "eval" ? "page" : undefined}
+                >
+                  <Icon name="diagnostics" size={15} />
+                  {!sidebarCollapsed && <span>{t("nav.eval")}</span>}
+                </a>
+                {uiMode === "pro" && (
+                  <>
+                    <a
+                      className={`df3-nav-item${active === "data" ? " is-active" : ""}`}
+                      href={link("data")}
+                      title={t("nav.dataHub")}
+                      aria-current={active === "data" ? "page" : undefined}
+                    >
+                      <Icon name="datasets" size={15} />
+                      {!sidebarCollapsed && <span>{t("nav.dataHub")}</span>}
+                    </a>
+                    <a
+                      className={`df3-nav-item${active === "impact" ? " is-active" : ""}`}
+                      href={link("impact")}
+                      title={t("nav.impact")}
+                      aria-current={active === "impact" ? "page" : undefined}
+                    >
+                      <Icon name="impact" size={15} />
+                      {!sidebarCollapsed && <span>{t("nav.impact")}</span>}
+                    </a>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <a
+            className={`df3-nav-item${active === "research" ? " is-active" : ""}`}
+            href={link("research")}
+            title={t("nav.research")}
+            aria-current={active === "research" ? "page" : undefined}
+          >
+            <Icon name="research" size={16} />
+            {!sidebarCollapsed && <span>{t("nav.research")}</span>}
+          </a>
+
+          {uiMode === "pro" && (
+            <a
+              className={`df3-nav-item${active === "pro-labs" ? " is-active" : ""}`}
+              href={link("pro-labs")}
+              title={t("nav.proLabs")}
+              aria-current={active === "pro-labs" ? "page" : undefined}
+            >
+              <Icon name="jobs" size={16} />
+              {!sidebarCollapsed && <span>{t("nav.proLabs")}</span>}
+            </a>
+          )}
+
+          <a
+            className={`df3-nav-item${active === "local-ai" ? " is-active" : ""}`}
+            href={link("local-ai")}
+            title={t("nav.localAi")}
+            aria-current={active === "local-ai" ? "page" : undefined}
+          >
+            <Icon name="chat" size={16} />
+            {!sidebarCollapsed && <span>{t("nav.localAi")}</span>}
+          </a>
+
+          {!sidebarCollapsed && (
+            <div className="df3-projects-section">
+              <div className="df3-projects-head">
+                <span>{t("shell.projects")}</span>
+                <button
+                  type="button"
+                  className="df3-projects-add"
+                  aria-label={language === "vi" ? "Tạo dự án mới" : "New project"}
+                  onClick={() => navigateTo("home", "create=1")}
+                >
+                  <Icon name="plus" size={14} />
+                </button>
+              </div>
+              {[...projectLibrary].sort((a, b) => Number(b.active) - Number(a.active)).slice(0, 5).map((proj) => (
+                <button
+                  key={proj.id}
+                  type="button"
+                  className="df3-project-item"
+                  aria-current={proj.active ? "true" : undefined}
+                  title={proj.displayName}
+                  onClick={() => {
+                    void openLibraryProject(proj.id);
+                  }}
+                >
+                  <span className="df3-project-dot" aria-hidden="true" />
+                  <span>{proj.active ? "✓ " : ""}{proj.displayName}</span>
+                </button>
+              ))}
+              {projectLibrary.length > 5 && (
+                <button type="button" className="df3-project-item" onClick={() => navigateTo("home")}>
+                  {language === "vi" ? "Tất cả dự án" : "All projects"} ({projectLibrary.length})
+                </button>
+              )}
+            </div>
+          )}
+        </nav>
+
+        <div className="df3-sidebar-footer">
+          <span className="df3-engine-status" title={engineLabel}>
+            <span className={`df3-engine-dot ${engineDotClass}`} aria-hidden="true" />
+            {!sidebarCollapsed && <span>{engineLabel}</span>}
+          </span>
+          {!sidebarCollapsed && (
+            <div className="df3-footer-actions">
+              <button
+                type="button"
+                className={`df3-icon-btn${active === "settings" || active === "diagnostics" ? " is-active" : ""}`}
+                aria-label={t("nav.settings")}
+                title={t("nav.settings")}
+                onClick={() => {
+                  setSettingsTab("general");
+                  navigateTo("settings");
+                }}
+              >
+                <Icon name="settings" size={15} />
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <main className="df3-main">
+        <header className="df3-topbar">
+          <div className="df3-topbar-left">
             <button
               type="button"
-              className="topbar-settings"
-              aria-label={t("app.openSettings")}
-              onClick={() => navigateTo("settings")}
+              className="df3-icon-btn"
+              aria-label={t("app.toggleSidebar")}
+              title="⌘B"
+              aria-expanded={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
             >
-              <Icon name="settings" size={16} />
+              <Icon name="sidebar" size={16} />
+            </button>
+            <h1 ref={headingRef} tabIndex={-1} className="df3-topbar-title">{showingOnboarding && onboardingStep !== "welcome" ? t(onboardingStep === "workspace" ? "onboarding.chooseWorkspace" : "onboarding.systemCheck") : activePageTitle}</h1>
+          </div>
+
+          <div className="df3-topbar-right">
+            <div className="df3-seg-group" role="group" aria-label={t("uiMode.label")}>
+              <button
+                type="button"
+                className={`df3-seg-btn${uiMode === "simple" ? " is-active" : ""}`}
+                aria-pressed={uiMode === "simple"}
+                onClick={() => setUiMode("simple")}
+              >
+                {t("uiMode.simple")}
+              </button>
+              <button
+                type="button"
+                className={`df3-seg-btn${uiMode === "pro" ? " is-active" : ""}`}
+                aria-pressed={uiMode === "pro"}
+                onClick={() => setUiMode("pro")}
+              >
+                {t("uiMode.pro")}
+              </button>
+            </div>
+            <ThemeToggle
+              theme={theme}
+              onChange={(next) => setTheme(next)}
+            />
+            <button
+              type="button"
+              className={`df3-term-btn${panelOpen ? " is-active" : ""}`}
+              aria-pressed={panelOpen}
+              title="⌘J"
+              onClick={() => setPanelOpen((prev) => !prev)}
+            >
+              <Icon name="panel" size={14} />
+              <span>Terminal</span>
+              <kbd>⌘J</kbd>
             </button>
           </div>
         </header>
 
-        <div className="breadcrumb-bar" aria-label={t("app.currentLocation")}>
-          <div className="breadcrumb" ref={breadcrumbMenuRef}>
-            <span>DataForge</span>
-            <Icon name="chevron" size={12} />
-            <div className="breadcrumb-jump-wrap">
-              <button
-                type="button"
-                className="breadcrumb-jump-btn"
-                aria-expanded={breadcrumbMenuOpen}
-                aria-haspopup="menu"
-                aria-label={t("workbench.breadcrumbJump")}
-                onClick={() => setBreadcrumbMenuOpen((prev) => !prev)}
-              >
-                <strong>{routeLabel}</strong>
-                <span aria-hidden="true">▾</span>
-              </button>
-              {breadcrumbMenuOpen && (
-                <div className="editor-tab-menu breadcrumb-jump-menu" role="menu" aria-label={t("workbench.breadcrumbJump")}>
-                  {visibleRoutes.map((item) => (
-                    <button
-                      key={`crumb-${item.id}`}
-                      type="button"
-                      role="menuitem"
-                      className={`editor-tab-menu-item${active === item.id ? " active" : ""}`}
-                      onClick={() => navigateTo(item.id)}
-                    >
-                      <Icon name={item.icon} size={13} />
-                      <span>{t(routeKeys[item.id].label)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className={splitRoute && !showingOnboarding ? "split-workspace" : "page-scroll-wrap"} ref={splitContainerRef}>
-          <div
-            className="page-scroll"
-            style={splitRoute && !showingOnboarding ? { flex: `0 0 ${splitRatio * 100}%` } : undefined}
-          >
-            <section className={`page-heading${route.id === "home" && !showingOnboarding ? " page-heading-compact" : ""}`}>
-              {route.id === "home" && !showingOnboarding ? (
-                <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t("nav.overview")}</h1>
-              ) : (
-                <div>
-                  {showingOnboarding && <div className="eyebrow">{t("onboarding.gettingStarted")}</div>}
-                  <h1 ref={headingRef} tabIndex={-1}>{showingOnboarding ? onboardingStep === "welcome" ? t("onboarding.welcome") : onboardingStep === "workspace" ? t("onboarding.chooseWorkspace") : t("onboarding.systemCheck") : routeLabel}</h1>
-                  {showingOnboarding && <p className="page-subtitle">{t("onboarding.subtitle")}</p>}
-                  {!showingOnboarding && route.id !== "data" && <p className="page-subtitle">{t(routeKeys[route.id].description)}</p>}
-                </div>
-              )}
-              <div className="page-heading-actions">
-                {route.id === "data" && !showingOnboarding && (
-                  <button
-                    type="button"
-                    className={`workspace-folder-trigger${workspace.state === "valid" ? " is-valid" : ""}`}
-                    data-testid="workspace-folder-btn"
-                    aria-label={t("data.openWorkspaceTooltip")}
-                    title={workspace.state === "valid" && workspace.displayName ? `${t("import.using", { name: workspace.displayName })} — ${t("data.openWorkspaceTooltip")}` : t("data.openWorkspaceTooltip")}
-                    disabled={busy || backend.state !== "connected"}
-                    onClick={() => void chooseWorkspace("open")}
-                  >
-                    <Icon name="folder" size={16} />
-                    {workspace.state === "valid" && <span className="workspace-folder-dot" aria-hidden="true" />}
-                  </button>
-                )}
-                <button className="help-trigger" type="button" aria-label={t("help.open")} title={t("help.open")} onClick={() => setHelpOpen(true)}>?</button>
-              </div>
-            </section>
-
-            <ContextHelpDialog route={helpRoute} open={helpOpen} onClose={closeHelp} />
-
-            {actionError && <div className="action-error" role="alert">{actionError}</div>}
-
-            {!showingOnboarding && workspaceLoaded && backend.state === "connected" && workspace.state === "valid" && (route.id === "data" || route.id === "studio" || route.id === "eval" || route.id === "research" || route.id === "impact") && (
-              <div
-                className="active-project-banner"
-                data-testid="active-project-banner"
-                data-project-id={workspace.projectId ?? ""}
-                role="status"
-                aria-label={t("activeProject.label")}
-                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "6px 12px", marginBottom: 10, border: "1px solid var(--border-subtle, rgba(128,128,128,0.25))", borderRadius: 6, fontSize: 12 }}
-              >
-                <span>
-                  <strong>{t("activeProject.label")}:</strong>{" "}
-                  <span>{workspace.displayName || t("status.workspaceReady")}</span>
-                  {workspace.projectId && (
-                    <code style={{ marginLeft: 8, opacity: 0.75 }}>{workspace.projectId.slice(0, 8)}</code>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="secondary-action"
-                  onClick={() => {
-                    setOnboardingStep("workspace");
-                    navigateTo("home");
-                  }}
-                >
-                  {t("activeProject.switch")}
-                </button>
-              </div>
-            )}
-
-            {!showingOnboarding && workspaceLoaded && backend.state === "connected" && workspace.state === "not_selected" && (route.id === "data" || route.id === "studio" || route.id === "eval" || route.id === "research" || route.id === "impact") && (
-              <div
-                className="project-gate-banner"
-                data-testid="project-gate-banner"
-                role="alert"
-                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "8px 12px", marginBottom: 10, border: "1px solid var(--status-warning, #d97706)", borderRadius: 6, fontSize: 12 }}
-              >
-                <div>
-                  <strong>{t("projectGate.bannerTitle")}:</strong>{" "}
-                  <span>{t("projectGate.bannerBody")}</span>
-                </div>
-                <button
-                  type="button"
-                  className="primary-action"
-                  data-testid="project-gate-select-btn"
-                  onClick={() => {
-                    setOnboardingStep("workspace");
-                    navigateTo("home");
-                  }}
-                >
+        <div className="df3-workspace">
+          {!showingOnboarding && workspaceLoaded && backend.state === "connected" && workspace.state === "not_selected" &&
+            ["data", "studio", "eval", "research", "impact"].includes(active) && (
+              <div className="project-gate-banner" data-testid="project-gate-banner" role="alert">
+                <strong>{t("projectGate.bannerTitle")}</strong> {t("projectGate.bannerBody")}
+                <button type="button" className="primary-action" data-testid="project-gate-select-btn"
+                  onClick={() => { setOnboardingStep("workspace"); navigateTo("home"); }}>
                   {t("projectGate.bannerAction")}
                 </button>
               </div>
             )}
-
-            {!showingOnboarding && workspaceLoaded && backend.state === "connected" && (workspace.state === "invalid" || workspace.state === "version_mismatch") && route.id !== "settings" && route.id !== "diagnostics" && (
-              <WorkspaceRecoveryCard
-                workspace={workspace}
-                recentWorkspaces={recentWorkspaces}
-                busy={busy}
-                backendReady={backend.state === "connected"}
-                onChooseWorkspace={() => void chooseWorkspace("open")}
-                onInitializeWorkspace={() => void initializeWorkspace()}
-                onClearWorkspace={() => void clearRememberedWorkspace()}
-                onSwitchRecent={(id) => void switchRecentWorkspace(id)}
-              />
-            )}
-
-            <PaneErrorBoundary
-              key={`${workspace.workspaceId}:${workspace.state}`}
-              scope="pane"
-              resetKey={`${route.id}:${workspace.state}:${workspace.workspaceId ?? ""}`}
-              onReturnHome={() => navigateTo("home")}
-            >
-              <Suspense fallback={<div className="pane-loading" role="status" aria-live="polite">{t("resilience.loadingView")}</div>}>
-                {renderRouteBody(route.id)}
-              </Suspense>
-            </PaneErrorBoundary>
-          </div>
-
-          {splitRoute && !showingOnboarding && (
-            <>
-              <div
-                className="split-sash"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t("workbench.splitView")}
-                tabIndex={0}
-                onMouseDown={startSplitResize}
-                onDoubleClick={() => setSplitRatio(0.5)}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowRight") {
-                    event.preventDefault();
-                    setSplitRatio((prev) => clampNumber(Math.round((prev + 0.04) * 100) / 100, 0.28, 0.72));
-                  } else if (event.key === "ArrowLeft") {
-                    event.preventDefault();
-                    setSplitRatio((prev) => clampNumber(Math.round((prev - 0.04) * 100) / 100, 0.28, 0.72));
-                  }
-                }}
-              />
-              <div className="page-scroll split-secondary-pane" data-testid="split-secondary-pane">
-                <div className="split-pane-header">
-                  {splitMode === "tab" ? (
-                    <select
-                      className="split-pane-select"
-                      aria-label={t("workbench.splitView")}
-                      value={splitRoute}
-                      onChange={(e) => {
-                        const nextId = e.currentTarget.value as RouteId;
-                        if (nextId === active) return;
-                        setSplitRoute(nextId);
-                      }}
-                    >
-                      {allRoutes.map((item) => (
-                        <option key={`split-${item.id}`} value={item.id} disabled={item.id === active}>
-                          {t(routeKeys[item.id].label)}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="split-pane-mode-title">
-                      {splitMode === "overview" ? "TỔNG QUAN" : "GHI CHÚ NHANH"}
-                    </span>
-                  )}
-                  <div className="split-pane-modes" role="tablist" aria-label="Split mode">
-                    <button type="button" role="tab" aria-selected={splitMode === "tab"} className={`split-mode-btn${splitMode === "tab" ? " active" : ""}`} onClick={() => setSplitMode("tab")}>Tab</button>
-                    <button type="button" role="tab" aria-selected={splitMode === "overview"} className={`split-mode-btn${splitMode === "overview" ? " active" : ""}`} onClick={() => setSplitMode("overview")}>Tổng quan</button>
-                    <button type="button" role="tab" aria-selected={splitMode === "notes"} className={`split-mode-btn${splitMode === "notes" ? " active" : ""}`} onClick={() => setSplitMode("notes")}>Ghi chú</button>
-                  </div>
-                  <div className="split-pane-actions">
-                    <button
-                      type="button"
-                      className="bottom-panel-btn"
-                      title="50% / 50%"
-                      onClick={() => setSplitRatio(0.5)}
-                    >
-                      50%
-                    </button>
-                    {splitMode === "tab" && (
-                      <button
-                        type="button"
-                        className="bottom-panel-btn"
-                        aria-label={t("workbench.swapSplit")}
-                        title={t("workbench.swapSplit")}
-                        onClick={() => {
-                          const prevPrimary = active;
-                          const prevSecondary = splitRoute;
-                          setSplitRoute(prevPrimary);
-                          setActive(prevSecondary);
-                          window.location.hash = `#/${prevSecondary}`;
-                          setOpenTabs((prev) => (prev.includes(prevSecondary) ? prev : [...prev, prevSecondary]));
-                        }}
-                      >
-                        ⇄
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="bottom-panel-btn"
-                      aria-label={t("workbench.closeSplit")}
-                      title={t("workbench.closeSplit")}
-                      onClick={() => setSplitRoute(null)}
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-                {splitMode === "overview" ? (
-                  <div className="split-companion-body">
-                    <div className="d5-panel">
-                      <h2>Trạng thái chung</h2>
-                      <dl className="split-kv-list">
-                        <div><dt>Tab đang mở</dt><dd>{openTabs.length} / {allRoutes.length}</dd></div>
-                        <div><dt>Đang xem</dt><dd data-tone="accent">{active}</dd></div>
-                        <div><dt>Backend</dt><dd data-tone={backend.state === "connected" ? "ok" : "warn"}>{backend.state}</dd></div>
-                        <div><dt>Sandbox</dt><dd data-tone="ok">offline</dd></div>
-                        <div><dt>Jobs đang chạy</dt><dd>{runningJobCount}</dd></div>
-                      </dl>
-                    </div>
-                    <div className="d5-panel">
-                      <h2>Thao tác nhanh</h2>
-                      <div className="split-quick-actions">
-                        <button type="button" className="secondary-action" onClick={() => navigateTo("diagnostics")}>Diagnostics &amp; Setup</button>
-                        <button type="button" className="secondary-action" onClick={() => navigateTo("studio")}>Model Studio</button>
-                        <button type="button" className="secondary-action" onClick={() => setPanelOpen((prev) => !prev)}>{panelOpen ? "Thu Terminal PTY" : "Mở Terminal PTY"}</button>
-                      </div>
-                    </div>
-                  </div>
-                ) : splitMode === "notes" ? (
-                  <div className="split-companion-body">
-                    <div className="d5-panel">
-                      <h2>Ghi chú phiên</h2>
-                      <textarea
-                        className="split-notes-area"
-                        value={splitNotes}
-                        onChange={(e) => setSplitNotes(e.currentTarget.value)}
-                        placeholder="Ghi chú nhanh song song với tab đang làm..."
-                      />
-                      <div className="split-quick-actions">
-                        <button
-                          type="button"
-                          className="secondary-action"
-                          onClick={() => setSplitNotes((prev) => `${prev.trimEnd()}\n[tab: ${active} · backend: ${backend.state}]`)}
-                        >
-                          Chèn ngữ cảnh tab
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-action"
-                          onClick={() => { void navigator.clipboard?.writeText(splitNotes).catch(() => undefined); }}
-                        >
-                          Sao chép
-                        </button>
-                        <button type="button" className="secondary-action" onClick={() => setSplitNotes("")}>Xóa nhanh</button>
-                      </div>
-                    </div>
-                    <div className="d5-panel">
-                      <h2>Lệnh CLI nhanh</h2>
-                      <div className="split-quick-actions">
-                        <button
-                          type="button"
-                          className="secondary-action split-cli-chip"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText("dataforge research-map list-projects --json").catch(() => undefined);
-                            setPanelOpen(true);
-                          }}
-                        >
-                          research-map list-projects
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-action split-cli-chip"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText("python3 scripts/generate_contracts.py --check").catch(() => undefined);
-                            setPanelOpen(true);
-                          }}
-                        >
-                          generate_contracts --check
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <PaneErrorBoundary
-                    key={`${workspace.workspaceId}:${workspace.state}`}
-                    scope="split"
-                    resetKey={`${splitRoute}:${workspace.state}:${workspace.workspaceId ?? ""}`}
-                    onReturnHome={() => setSplitRoute(null)}
-                  >
-                    <Suspense fallback={<div className="pane-loading" role="status" aria-live="polite">{t("resilience.loadingView")}</div>}>
-                      {renderRouteBody(splitRoute)}
-                    </Suspense>
-                  </PaneErrorBoundary>
-                )}
-              </div>
-            </>
-          )}
+          <PaneErrorBoundary
+            key={`${workspace.workspaceId}:${workspace.state}:${active}`}
+            scope="pane"
+            resetKey={`${active}:${workspace.state}:${workspace.workspaceId ?? ""}`}
+            onReturnHome={() => navigateTo("home")}
+          >
+            <Suspense fallback={<div className="pane-loading" role="status" aria-live="polite">{t("resilience.loadingView")}</div>}>
+              {renderRouteBody(active)}
+            </Suspense>
+          </PaneErrorBoundary>
         </div>
 
         <BottomPanel
@@ -2741,13 +2229,13 @@ function AppShell() {
           onRunCliCommand={(command, mode) => desktopIpc.cliRunCommand(command, mode, agentAutoFollow)}
         />
 
-        <div className="statusbar">
+        <footer className="df3-statusbar statusbar" role="contentinfo" aria-label={language === "vi" ? "Thanh trạng thái" : "Status bar"}>
           <div className="statusbar-left">
             <div className="statusbar-workspace-wrap" ref={recentMenuRef}>
               <button
                 type="button"
                 className={`statusbar-workspace${workspace.state === "valid" ? " is-valid" : workspace.state === "invalid" || workspace.state === "version_mismatch" ? " is-attention" : ""}`}
-                aria-label={t("statusbar.switchWorkspace")}
+                aria-label={t("statusbar.switchWorkspace")} data-testid="workspace-folder-btn"
                 aria-expanded={recentWorkspaces.length > 0 ? recentMenuOpen : undefined}
                 aria-haspopup={recentWorkspaces.length > 0 ? "menu" : undefined}
                 disabled={backend.state !== "connected"}
@@ -2802,86 +2290,104 @@ function AppShell() {
                 </div>
               )}
             </div>
-            <span className={`statusbar-engine statusbar-engine-${backend.state}`} role="status" aria-live="polite">
+            <span role="status" className={`statusbar-engine statusbar-engine-${backend.state}`} title={engineLabel}>
               <span className="statusbar-dot" aria-hidden="true" />
-              {backend.state === "connected"
-                ? t("statusbar.engineConnected")
-                : backend.state === "starting"
-                  ? t("statusbar.engineStarting")
-                  : t("statusbar.engineAttention")}
+              <span>DataForge Engine · {engineLabel}</span>
             </span>
-            <button
-              type="button"
-              className={`statusbar-panel-toggle${panelOpen ? " active" : ""}`}
-              aria-label={t("panel.toggle")}
-              aria-expanded={panelOpen}
-              title="⌘J"
-              onClick={() => {
-                setPanelOpen((prev) => {
-                  const next = !prev;
-                  if (next && runningJobCount > 0) setPanelTab("jobs");
-                  return next;
-                });
-              }}
-            >
-              <Icon name="panel" size={12} />
-              <span>{t("panel.toggle")}</span>
-              {runningJobCount > 0 && <span className="statusbar-job-badge">{runningJobCount}</span>}
-            </button>
+            {vramSession && (
+              <span className="statusbar-item" title={vramSession.id}>
+                VRAM · {vramSession.objective ? (language === "vi" ? "Tự động" : "Auto") : "Legacy"}
+              </span>
+            )}
+            {liveIpcInfo?.active && (
+              <button
+                type="button"
+                className="statusbar-item"
+                title="Live IPC · Auto-follow"
+                onClick={() => {
+                  const next = !agentAutoFollow;
+                  agentAutoFollowRef.current = next;
+                  setAgentAutoFollow(next);
+                  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+                    void desktopIpc.liveSetAutoFollow(next).catch(() => undefined);
+                  }
+                }}
+              >
+                IPC :{liveIpcInfo.port} · {agentAutoFollow ? "Follow ON" : "Follow OFF"}
+              </button>
+            )}
           </div>
           <div className="statusbar-right">
-            <div className="ui-mode-toggle statusbar-mode-toggle" role="group" aria-label={t("uiMode.label")} data-testid="ui-mode-toggle">
+            {jobs.filter((j) => {
+              const st = String(j.state || "").toUpperCase();
+              return st === "RUNNING" || st === "QUEUED";
+            }).length > 0 && (
               <button
                 type="button"
-                data-testid="ui-mode-simple"
-                className={`ui-mode-toggle-btn${uiMode === "simple" ? " is-active" : ""}`}
-                aria-pressed={uiMode === "simple"}
-                onClick={() => setUiMode("simple")}
+                className="statusbar-panel-toggle active"
+                onClick={() => {
+                  setPanelTab("jobs");
+                  setPanelOpen(true);
+                }}
               >
-                {t("uiMode.simple")}
+                <span>{language === "vi" ? "Tác vụ" : "Jobs"}</span>
+                <span className="statusbar-job-badge">
+                  {jobs.filter((j) => {
+                    const st = String(j.state || "").toUpperCase();
+                    return st === "RUNNING" || st === "QUEUED";
+                  }).length}
+                </span>
               </button>
-              <button
-                type="button"
-                data-testid="ui-mode-pro"
-                className={`ui-mode-toggle-btn${uiMode === "pro" ? " is-active" : ""}`}
-                aria-pressed={uiMode === "pro"}
-                onClick={() => setUiMode("pro")}
-              >
-                {t("uiMode.pro")}
-              </button>
-            </div>
+            )}
             <button
               type="button"
-              className="statusbar-item"
-              aria-label="Toggle TUI border mode"
-              title={tuiBorder === "tui" ? "Viền: TUI Legend" : "Viền: Hairline Grid"}
-              onClick={() => setTuiBorder((prev) => (prev === "tui" ? "hairline" : "tui"))}
+              className={`statusbar-panel-toggle${panelOpen && panelTab === "output" ? " active" : ""}`}
+              onClick={() => {
+                if (panelOpen && panelTab === "output") setPanelOpen(false);
+                else { setPanelTab("output"); setPanelOpen(true); }
+              }}
             >
-              <span>{tuiBorder === "tui" ? "TUI" : "Grid"}</span>
+              Output
             </button>
             <button
               type="button"
-              className="statusbar-item"
-              aria-label={t("statusbar.toggleLanguage")}
-              onClick={toggleLanguage}
+              className={`statusbar-panel-toggle${panelOpen && panelTab === "terminal" ? " active" : ""}`}
+              onClick={() => {
+                if (panelOpen && panelTab === "terminal") setPanelOpen(false);
+                else { setPanelTab("terminal"); setPanelOpen(true); }
+              }}
             >
-              {language.toUpperCase()}
+              Terminal
             </button>
             <button
               type="button"
-              className="statusbar-item"
-              aria-label={t("statusbar.cycleTheme")}
-              onClick={cycleTheme}
+              className={`statusbar-panel-toggle${panelOpen && panelTab === "agent" ? " active" : ""}`}
+              onClick={() => {
+                if (panelOpen && panelTab === "agent") setPanelOpen(false);
+                else { setPanelTab("agent"); setPanelOpen(true); }
+              }}
             >
-              <span aria-hidden="true">{theme === "system" ? "Auto" : theme === "light" ? "Light" : theme === "amber" ? "Warm" : "Dark"}</span>
+              Agent CLI
             </button>
-            <button type="button" className="statusbar-version-btn" aria-label={t("statusbar.checkUpdatesAria")} onClick={openUpdateModal}>
-              <span className="statusbar-version-hash" aria-hidden="true">#</span>
-              <span className="statusbar-version">{backendVersion ? `DataForge ${backendVersion}` : "DataForge"}</span>
-              {updater.updateInfo?.updateAvailable && <span className="statusbar-update-tag">({t("statusbar.updateAvailableTag")})</span>}
+            <button
+              type="button"
+              className="statusbar-version-btn" aria-label={t("statusbar.checkUpdatesAria")}
+              title={t("palette.checkUpdates")}
+              onClick={() => {
+                setUpdateModalOpen(true);
+                if (updater.updatePhase === "idle") void updater.checkUpdates();
+              }}
+            >
+              <span className="statusbar-version">v{backendVersion || "1.5.1"}</span>
+              {updater.updateInfo?.updateAvailable && (
+                <span className="statusbar-update-tag">
+                  {language === "vi" ? "Có bản mới" : "Update"}
+                </span>
+              )}
             </button>
           </div>
-        </div>
+        </footer>
+
       </main>
 
       {updateModalOpen && <UpdateModal updater={updater} backendVersion={backendVersion} onClose={() => setUpdateModalOpen(false)} />}

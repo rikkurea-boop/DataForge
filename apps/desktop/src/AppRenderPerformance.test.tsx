@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { resetWorkbenchBus } from "./workbenchBus";
@@ -13,15 +13,6 @@ vi.mock("./DatasetReviewPages", async () => {
     return <p data-testid="page">{t("nav.datasets")}</p>;
   }
   return { DatasetsPage: Page, ReviewPage: Page, HomeDataSummary: Page };
-});
-vi.mock("./D5Pages", async () => {
-  const { useI18n } = await import("./i18n");
-  function Page({ ready }: { ready: boolean }) {
-    const { t } = useI18n();
-    renderPage(ready);
-    return <p data-testid="page">{t("nav.datasets")}</p>;
-  }
-  return { SearchPage: Page, ExportPage: Page, DiagnosticsPage: () => null };
 });
 
 beforeEach(() => {
@@ -52,8 +43,14 @@ it.each(["datasets", "review", "search", "export", "home"])(
     renderPage.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
     expect(renderPage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Switch language" }));
-    expect(screen.getByTestId("page")).toHaveTextContent("Bộ dữ liệu");
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tiếng Việt" }));
+    act(() => {
+      window.location.hash = `#/${route}`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByTestId("page")).toHaveTextContent("Bộ dữ liệu");
     expect(renderPage).toHaveBeenCalled();
   },
 );

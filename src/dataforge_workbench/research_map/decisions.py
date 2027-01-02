@@ -178,8 +178,15 @@ def validate_decision_selection(units, selection):
     for u in units:
         if not any(
             type(env[u.id]) is type(c) and env[u.id] == c for c in u.choices
-        ) or not all(safe_eval_constraint(expr, env) for expr in u.constraints):
-            raise ValueError(f"Invalid selection for {u.id}")
+        ):
+            raise ValueError(
+                f"Invalid selection for {u.id}: {env[u.id]!r} not in {u.choices!r}"
+            )
+        for expr in u.constraints:
+            if not safe_eval_constraint(expr, env):
+                raise ValueError(
+                    f"Invalid selection for {u.id}: violates constraint '{expr}'"
+                )
     return env
 
 

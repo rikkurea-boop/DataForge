@@ -4,6 +4,35 @@ All notable changes to **DataForge** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2027-01-02
+
+### Added
+- **Paper2Exec Offline Sandbox Autonomy & Verification:**
+  - Added human-granted, broker HMAC-SHA256 signed `sandbox_auto` workspace policy (`allow_network=False`, bounded timeout/output) controlled via Desktop UI toggle or CLI (`autonomy-get`, `autonomy-set`), keeping `manual` fail-closed by default.
+  - Added real offline OS-sandbox `unittest` execution inside `SandboxedResearchRunner` with AST alias import bootstrap, fail-closed policy revocation, automatic broker receipt signing, and eligible `SPEC_LOCKED → VERIFIED` claim promotion.
+  - Added read-only MCP `autonomy_status` (forbidding agent `autonomy_set` / `approve_bundle` / `sign_receipt`) and Paper2Skill `--overwrite` / `overwrite: true` with verified check counts in `SKILL.md` and manifest.
+- **Desktop UI v3/v4 Polish & Unified Settings:**
+  - Merged Settings & Diagnostics into 5-tab `UnifiedSettingsPage`, added `ModelsHubPage`, upgraded `ProLabsPage` to 3 tabs, aligned 5-column `RunHistory` table and dark `ForkTree` grid, added Light/Dark/Warm Forge theme system, refined Simple/Pro mode parity, and applied 219+ EN/VI copy updates with narrow-viewport fixes.
+
+### Fixed
+- **Paper2Exec, Paper2Skill & MCP:** Resolved 7 live QA bugs across MCP/ingest/decision/compatibility, fixed `local_repo` directory `Path` ingestion, fixed Paper2Skill reference test imports, scalar decision cells, title escaping, and multi-source citations.
+- **CI Stability & Contract Parity:** Improved workspace selection and Labs wiring, isolated `self_improvement` clock jitter from CI load, isolated missing Lean runtime tests on Windows PATH, and regenerated canonical CLI contracts.
+
+## [1.5.0] - 2027-01-01
+
+### Added
+- **100% MCP Coverage (`18` Default-Profile Tools):**
+  - Added `dataforge_labs` exposing all 12 `labs/` modules (`auto_repair`, `budget_optimizer`, `experiment_editor`, `forge_hub`, `intelligence_lab`, `mergekit_preview`, `model_git`, `multi_adapter`, `node_graph`, `notebook_sync`, `self_improvement`, `studio_bridge`) to both Desktop App UI and MCP clients.
+  - Added `dataforge_pro` exposing Multi-Worker status (`pro.multiworker.status`), Agent Sandbox policy/audit/exec (`pro.sandbox.policy_get`, `pro.sandbox.audit_list`, `pro.sandbox.exec`), and Local AI serving status (`live.local_serve.status`).
+  - Expanded `dataforge_eval` with 6 Benchmark & Optimization actions (`settings_finder`, `quant_plan`, `mlx_eval`, `moe_cache_eval`, `pareto_eval`, `lora_merge`).
+  - Expanded `dataforge_hub` (+`hf_auth`, `plugin_invoke`, `plugin_remove`, `plugin_repo_inspect`, `plugin_repo_install`, `plugin_capability_install`, `plugin_trust_revision`, `plugin_developer_mode_set`), `dataforge_studio` (+`whisper_finetune_launch`, `estimate_vram`, `export_training_preset`, `import_training_preset`, `colab_login`, `colab_exec_cell`, `colab_download_file`, `kaggle_*`), and `dataforge_ui` (+`theme`, `ui_mode`).
+  - Exposed `dataforge_research` (Paper2Exec) in the default MCP profile alongside `--profile paper2exec` strict isolation.
+- **Merged Desktop UI (Simple + Pro Modes):**
+  - Upgraded `ProLabsPage` into a live 3-tab Pro workspace: *Labs Hub · 12 Modules (App + MCP)*, *Multi-Worker & Lease*, and *Agent Sandbox & Policy*.
+  - Added inline `auto_repair` diagnostic action and Kaggle reattach action to `RunHistoryCell` while preserving the 5-column aligned `rh-table` layout.
+  - Added one-click `settings_finder` optimal config recommendation strip in `AutoForgeWizard` and Benchmark & Optimization runner in `EvalLabPage`.
+- **Version Parity:** Synced `src/dataforge_workbench/__init__.py` (`__version__ = "1.5.0"`), `contracts/mcp/tools.json`, and desktop runtime contracts.
+
 ## [1.4.2] - 2026-12-29
 
 ### Added
@@ -336,6 +365,9 @@ All seven passed the anchor gate. TSV led on both task scores, but its SQL margi
 ### Security
 - **Local-Only Credentials & Stdlib Sidecar:** OAuth credentials remain isolated in `<workspace>/.secrets/` (`0600`) with automatic log redaction; packaged sidecar contains only Python 3.12 stdlib modules verified at build time.
 
+[1.5.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.5.1
+[1.5.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.5.0
+[1.4.2]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.4.2
 [1.4.1]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.4.1
 [1.2.0]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.2.0
 [1.1.2]: https://github.com/rikkurea-boop/DataForge/compare/v1.0.0...v1.1.2

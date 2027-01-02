@@ -83,15 +83,16 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
     });
 
     render(<App />);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Local engine"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Ready"));
 
     // Settings and Diagnostics must remain completely accessible without a project.
-    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(window.location.hash).toBe("#/settings"));
     expect(screen.queryByTestId("project-gate-banner")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("link", { name: "Setup" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/diagnostics"));
+    fireEvent.click(await screen.findByRole("tab", { name: /Kiểm tra môi trường/ }));
+    expect(screen.getByRole("tab", { name: /Kiểm tra môi trường/ })).toHaveAttribute("aria-selected", "true");
+
     expect(screen.queryByTestId("project-gate-banner")).not.toBeInTheDocument();
 
     // Data route shows explicit gate banner and redirects to project selection.
@@ -129,10 +130,10 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole("link", { name: "Data" }));
-    const banner = await screen.findByTestId("active-project-banner");
-    expect(banner).toHaveTextContent("Project Alpha");
-    expect(banner).toHaveTextContent("proj-alp");
-    expect(banner).toHaveAttribute("data-project-id", PROJ_A.projectId);
+    const banner = screen.getByTestId("workspace-folder-btn");
+    await waitFor(() => expect(banner).toHaveTextContent("Project Alpha"));
+    expect(banner.textContent).not.toContain(PROJ_A.projectId);
+
     expect(banner.textContent).not.toContain("/Users/");
     expect(banner.textContent).not.toContain("C:\\");
   });
@@ -179,8 +180,8 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole("link", { name: "Data" }));
-    const bannerA = await screen.findByTestId("active-project-banner");
-    expect(bannerA).toHaveTextContent("Project Alpha");
+    const bannerA = screen.getByTestId("workspace-folder-btn");
+    await waitFor(() => expect(bannerA).toHaveTextContent("Project Alpha"));
     await waitFor(() => expect(eventHandlers.has("dataforge:file-dropped")).toBe(true));
 
     // 1. Start two concurrent requests scoped to Project A (import + drop, both stay in flight).
@@ -201,7 +202,7 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
     fireEvent.click(menuItemB);
 
     await waitFor(() => {
-      expect(screen.getByTestId("active-project-banner")).toHaveTextContent("Project Beta");
+      expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("Project Beta");
     });
 
     // Resolve B's jobs list concurrently with A's late responses.
@@ -236,7 +237,7 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
     });
 
     // Project B MUST NOT leak A's imported pairs or A's error!
-    expect(screen.getByTestId("active-project-banner")).toHaveTextContent("Project Beta");
+    expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("Project Beta");
     expect(screen.queryByText(/ALPHA_SECRET_PAIRS/)).not.toBeInTheDocument();
     expect(screen.queryByText(/ALPHA_LATE_FAILURE/)).not.toBeInTheDocument();
     expect(document.querySelector(".action-error")).not.toBeInTheDocument();
@@ -248,12 +249,36 @@ describe("DF-123 Project gating & A->B->A isolation", () => {
     fireEvent.click(menuItemA);
 
     await waitFor(() => {
-      expect(screen.getByTestId("active-project-banner")).toHaveTextContent("Project Alpha");
+      expect(screen.getByTestId("workspace-folder-btn")).toHaveTextContent("Project Alpha");
     });
     await act(async () => {
       jobsA2Deferred.resolve({ jobs: [] });
     });
     expect(screen.queryByText(/ALPHA_SECRET_PAIRS/)).not.toBeInTheDocument();
     expect(screen.queryByText("job-beta-1")).not.toBeInTheDocument();
+  });
+
+  it("DF-199 opens the workspace from the sidebar and opens the new project form", async () => {
+    let current = PROJ_A;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "backend_initialize") return { state: "connected", diagnostic: null };
+      if (cmd === "health_ping") return { state: "healthy", dataforgeVersion: "2.0.0" };
+      if (cmd === "workspace_check") return current;
+      if (cmd === "project_library_list") return {
+        projects: LIBRARY_ITEMS.map(item => ({ ...item, active: item.id === current.workspaceId })),
+      };
+      if (cmd === "project_library_open") return current = PROJ_B;
+      if (cmd === "job_list_recent") return { jobs: [] };
+      if (cmd === "dataset_list") return { datasets: [] };
+      if (cmd === "review_list") return { items: [] };
+      return {};
+    });
+    render(<App />);
+    const beta = await screen.findByText("Project Beta", { selector: ".df3-project-item span" }).then(label => label.closest("button")!);
+    fireEvent.click(beta);
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("project_library_open", { id: "ws-beta" }));
+    await waitFor(() => expect(beta).toHaveAttribute("aria-current", "true"));
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    expect(await screen.findByTestId("project-create-form")).toBeVisible();
   });
 });

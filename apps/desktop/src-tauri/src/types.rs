@@ -54,6 +54,15 @@ impl DesktopDiagnostic {
             plugin_invocation: None,
         }
     }
+
+    pub(super) fn with_summary(code: &'static str, summary: impl Into<String>) -> Self {
+        Self {
+            code: code.to_owned(),
+            severity: diagnostic_severity(code).to_owned(),
+            summary: summary.into(),
+            plugin_invocation: None,
+        }
+    }
 }
 
 pub(super) fn diagnostic_summary(code: &str) -> &'static str {

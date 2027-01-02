@@ -2853,6 +2853,7 @@ pub fn run() {
             studio_kaggle_probe,
             studio_kaggle_poll_run,
             studio_kaggle_reattach_run,
+            sidecar_labs_pro_rpc,
             secrets_status,
             secrets_set,
             secrets_delete,

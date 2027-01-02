@@ -38,7 +38,7 @@ it.each(["en", "vi"])("renders empty-first Paper2Exec landing without inline Age
   fireEvent.change(urlInput, { target: { value: "https://x.com/researcher/status/12345" } });
   expect(screen.getByTestId("paper2exec-detected-mode").textContent).toContain("x_post");
   expect(
-    screen.getByLabelText(vn ? "Nội dung bài viết / thread (tùy chọn)" : "Post / thread text (optional)"),
+    screen.getByLabelText(vn ? "Nội dung bài đăng hoặc chuỗi thảo luận (không bắt buộc)" : "Post or thread text (optional)"),
   ).toBeTruthy();
 });
 
@@ -274,7 +274,7 @@ it("shows compact agent status chip without agent gate card, registers MCP direc
   window.location.hash = "#/research";
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
   const chip = await screen.findByRole("button", { name: /Agent connected · Lab/ });
-  expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect an agent via MCP or CLI" })).toBeNull();
   expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
   fireEvent.click(chip);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("mcp_setup_install", { client: "all" }));
@@ -283,7 +283,7 @@ it("shows compact agent status chip without agent gate card, registers MCP direc
   active = false;
   fireEvent.focus(window);
   expect(await screen.findByText(/Waiting for Agent/)).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect an agent via MCP or CLI" })).toBeNull();
 });
 
 it("shows four fidelity states, resolves discrepancies and prepares point edits", async () => {
@@ -468,7 +468,7 @@ it("renders math formulas cleanly without dumping raw JSON keys like entries", a
   });
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
-  const summaries = await screen.findAllByText(/Claim details/);
+  const summaries = await screen.findAllByText(/Assessment\ details/);
   expect(summaries[0].textContent).toContain("claim-routing");
   expect(summaries[1].textContent).toContain("review");
   fireEvent.click(summaries[0]);
@@ -505,7 +505,7 @@ it("keeps only the compact connected agent chip in an open project and registers
   render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   const chip = await screen.findByRole("button", { name: /Connected CLI · Fairy-CLI/ });
-  expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect an agent via MCP or CLI" })).toBeNull();
   expect(document.querySelector(".paper2exec-agent-gate")).toBeNull();
   fireEvent.click(chip);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("mcp_setup_install", { client: "all" }));
@@ -544,6 +544,57 @@ it("refreshes Phase 3 artifacts after verify failure and allows re-running appro
   expect(await screen.findByText("approved")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Run in Sandbox" })).toBeTruthy();
   expect(screen.getByText("bounds_check: missing")).toBeTruthy();
+});
+
+it("toggles workspace offline sandbox auto-approval policy and displays test_summary", async () => {
+  const p = { ...demoProject("m2n2"), id: "p3-auto", revision: 2, map: { ...demoProject("m2n2").map, schema_version: "2.0" } };
+  let policyMode: "manual" | "sandbox_auto" = "manual";
+  invoke.mockImplementation(async (_, { request }) => {
+    switch (request.action) {
+      case "list": return { projects: [p] };
+      case "inspect": return p;
+      case "sessions": return { sessions: [] };
+      case "autonomy_get":
+        return { mode: policyMode, active: policyMode === "sandbox_auto", allow_network: false };
+      case "autonomy_set":
+        policyMode = request.mode;
+        return { mode: policyMode, active: policyMode === "sandbox_auto", allow_network: false, granted_by: request.actor };
+      case "compile_get":
+        return { artifacts: [{ artifact_id: "auto-op", state: "awaiting_approval", bundle_sha256: "abcd1234".repeat(8) }] };
+      case "approve_bundle":
+        return { state: "approved" };
+      case "verify_run":
+        return {
+          verified: true,
+          approval_mode: "workspace_sandbox_auto",
+          test_summary: { tests_run: 5, passed: 5, failures: 0, errors: 0 },
+          parsed_output: { checks: { unit_tests: "passed" } },
+        };
+      default: return {};
+    }
+  });
+  render(<LanguageProvider><ResearchLabPage ready /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+  expect(await screen.findByText("Manual approval")).toBeTruthy();
+  const toggle = screen.getByLabelText("Agent auto-approve & Sandbox verify (Offline)") as HTMLInputElement;
+  expect(toggle.checked).toBe(false);
+
+  fireEvent.click(toggle);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("research_map", {
+    project: "p3-auto",
+    request: { action: "autonomy_set", mode: "sandbox_auto", actor: "desktop-user" },
+  }));
+  expect(await screen.findByText("Sandbox Auto · Offline")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Approve & Run in Sandbox" }));
+  expect(await screen.findByText("tests: 5/5 passed")).toBeTruthy();
+
+  fireEvent.click(toggle);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("research_map", {
+    project: "p3-auto",
+    request: { action: "autonomy_set", mode: "manual", actor: "desktop-user" },
+  }));
+  expect(await screen.findByText("Manual approval")).toBeTruthy();
 });
 
 it("reconnects an idle session in one click via session_heartbeat and collapses to green pill", async () => {
@@ -595,7 +646,7 @@ it("reconnects an idle session in one click via session_heartbeat and collapses 
     },
   }));
   expect(await screen.findByText(/Connected CLI · Fairy-CLI/)).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "Connect an Agent (MCP or CLI)" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Connect an agent via MCP or CLI" })).toBeNull();
 });
 
 it.each(["en", "vi"])("accepts all dropped browser files and auto-switches to batch mode (%s)", (language) => {
