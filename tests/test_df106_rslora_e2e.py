@@ -435,14 +435,22 @@ def test_rslora_compile_separation_and_preflight_guards(tmp_path: Path) -> None:
     assert variants["rslora"]["verification_status"] == "synthetic_verified"
 
 
+def _write_rslora_script(tmp_path: Path, script_text: str, name: str = "rslora_runner.py") -> Path:
+    """Write compiled script to a file so Windows CreateProcess never hits the 32 KiB cmdline limit."""
+    script_path = tmp_path / name
+    script_path.write_text(script_text, encoding="utf-8")
+    return script_path
+
+
 def test_rslora_plan_only_and_missing_deps_fail_closed(tmp_path: Path) -> None:
     plan = _compile_rslora_plan()
+    script_path = _write_rslora_script(tmp_path, plan.script_text)
 
     # --plan-only writes plan_manifest.json with trained=False and never emits job.done.
     plan_dir = tmp_path / "plan"
     plan_dir.mkdir()
     plan_proc = subprocess.run(
-        [sys.executable, "-c", plan.script_text, "--plan-only", "--output-dir", str(plan_dir)],
+        [sys.executable, str(script_path), "--plan-only", "--output-dir", str(plan_dir)],
         capture_output=True,
         text=True,
         check=False,
@@ -460,7 +468,7 @@ def test_rslora_plan_only_and_missing_deps_fail_closed(tmp_path: Path) -> None:
     exec_dir = tmp_path / "no_deps"
     exec_dir.mkdir()
     exec_proc = subprocess.run(
-        [sys.executable, "-c", plan.script_text, "--execute", "--output-dir", str(exec_dir)],
+        [sys.executable, str(script_path), "--execute", "--output-dir", str(exec_dir)],
         capture_output=True,
         text=True,
         check=False,
@@ -504,6 +512,7 @@ def test_rslora_synthetic_e2e_train_save_reload_infer_and_holdout(
     )
 
     plan = _compile_rslora_plan()
+    script_path = _write_rslora_script(tmp_path, plan.script_text)
     out_dir = tmp_path / f"out_{int(with_dataforge_on_path)}"
     py_paths = [str(mock_root)]
     if with_dataforge_on_path:
@@ -514,8 +523,7 @@ def test_rslora_synthetic_e2e_train_save_reload_infer_and_holdout(
     proc = subprocess.run(
         [
             sys.executable,
-            "-c",
-            plan.script_text,
+            str(script_path),
             "--execute",
             "--output-dir",
             str(out_dir),
@@ -597,10 +605,11 @@ def test_rslora_no_holdout_stays_not_checked(tmp_path: Path) -> None:
     _install_mock_ml_stack(mock_root)
     train_file = _write_jsonl(tmp_path / "train.jsonl", [{"text": "Sample rsLoRA row."}])
     plan = _compile_rslora_plan({"max_steps": 1})
+    script_path = _write_rslora_script(tmp_path, plan.script_text)
     out_dir = tmp_path / "out_no_holdout"
     env = {**os.environ, "PYTHONPATH": str(mock_root)}
     proc = subprocess.run(
-        [sys.executable, "-c", plan.script_text, "--execute", "--output-dir", str(out_dir), "--train-file", str(train_file)],
+        [sys.executable, str(script_path), "--execute", "--output-dir", str(out_dir), "--train-file", str(train_file)],
         env=env,
         capture_output=True,
         text=True,
@@ -633,11 +642,12 @@ def test_rslora_runner_fails_closed_on_missing_step_outputs_config_or_reload(
     _install_mock_ml_stack(mock_root)
     train_file = _write_jsonl(tmp_path / "train.jsonl", [{"text": "Sample rsLoRA row."}])
     plan = _compile_rslora_plan({"max_steps": 1})
+    script_path = _write_rslora_script(tmp_path, plan.script_text)
     out_dir = tmp_path / env_flag.lower()
     env = {**os.environ, "PYTHONPATH": str(mock_root), env_flag: "1"}
 
     proc = subprocess.run(
-        [sys.executable, "-c", plan.script_text, "--execute", "--output-dir", str(out_dir), "--train-file", str(train_file)],
+        [sys.executable, str(script_path), "--execute", "--output-dir", str(out_dir), "--train-file", str(train_file)],
         env=env,
         capture_output=True,
         text=True,

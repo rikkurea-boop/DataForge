@@ -891,7 +891,14 @@ impl McpServer {
         };
 
         if !opts.headless {
-            let connect_secs = if opts.launch { 8 } else { 3 };
+            let default_connect_secs = if opts.launch {
+                8
+            } else if cfg!(target_os = "windows") {
+                10
+            } else {
+                3
+            };
+            let connect_secs = opts.timeout_s.unwrap_or(default_connect_secs);
             let deadline = Instant::now() + Duration::from_secs(connect_secs);
             if let Ok(mut conn) = LiveConn::connect_until(&opts, opts.launch, deadline) {
                 if let Ok(live_status) = conn.request("live.status", json!({})) {
