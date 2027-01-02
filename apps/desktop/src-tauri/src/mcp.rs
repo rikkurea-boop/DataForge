@@ -833,7 +833,14 @@ impl McpServer {
         if self.cfg.opts.headless {
             return Ok(PathBuf::from("."));
         }
-        let connect_secs = if self.cfg.opts.launch { 8 } else { 3 };
+        let default_connect_secs = if self.cfg.opts.launch {
+            8
+        } else if cfg!(target_os = "windows") {
+            10
+        } else {
+            3
+        };
+        let connect_secs = self.cfg.opts.timeout_s.unwrap_or(default_connect_secs);
         let deadline = Instant::now() + Duration::from_secs(connect_secs);
         let mut conn = LiveConn::connect_until(&self.cfg.opts, self.cfg.opts.launch, deadline)
             .map_err(|_| {
