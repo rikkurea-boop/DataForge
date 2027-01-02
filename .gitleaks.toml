@@ -19,6 +19,7 @@ paths = [
     '''^tests/studio/test_eval_lab\.py$''',
     '''^tests/test_v070_hf_model_browser\.py$''',
     '''^tests/plugins/test_p205_redaction\.py$''',
+    '''^tests/test_df113_local_long_memory\.py$''',
 ]
 regexes = [
     '''ya29\.super-secret-token-value''',
@@ -30,4 +31,6 @@ regexes = [
     '''-----BEGIN OPENSSH PRIVATE KEY-----\r?\ntest\r?\n-----END OPENSSH PRIVATE KEY-----''',
     '''eval-614be59c916463ac''',
     '''eval-889a4bc3565e12b8''',
+    '''approx_chars_div_4''',
+    '''hf_ABCDEFGHIJKLMNOP123456''',
 ]
